@@ -27,7 +27,7 @@ fn swirl(x: vec3f, k: f32, t: f32) -> vec2f { let p = vec3f(x.xy * k, t); let n 
   let i = g.x + g.y * 65536u; if (i >= P.maxD) { return; } var q = dif[i]; if (q.life <= 0.0) { return; }
   // Foam and bubbles feel the slow forces every other step, one half of them at a time; in between they drift with the water.
   if ((q.bits & 3u) != 0u && (((i >> 8u) ^ P.step) & 1u) == 1u) { dif[i].x = q.x + q.v * P.dt; return; }
-  let long = 2.0 * P.dt; let was = q.bits & 3u; let rnd = q.bits >> 2u; let f = tri_fill(q.x); let dt = P.dt; let buried = f >= 0.80 || (f > 0.55 && tri_fill(q.x + vec3f(0, 0, 2.0 * P.dx)) > 0.6); let air = f < 0.10 && (was == 0u || tri_fill(q.x - vec3f(0, 0, 1.2 * P.dx)) < 0.10); // foam riding just above the surface is still foam
+  let long = 2.0 * P.dt; let was = q.bits & 3u; let rnd = q.bits >> 2u; let f = tri_fill(q.x); let dt = P.dt; let buried = f >= 0.80 || (f > 0.55 && tri_fill(q.x + vec3f(0, 0, 2.0 * P.dx)) > 0.6); let air = f < 0.10 && (was == 0u || (f < 0.05 && tri_fill(q.x - vec3f(0, 0, 1.4 * P.dx)) < 0.05)); // foam riding just above the surface is still foam
   let kind = select(select(1u, 2u, buried), 0u, air);
   if (kind == 0u) {
     q.v *= 1.0 - (0.9 / (0.35 + hash1(rnd))) * dt * 0.6 * P.drag; q.v.z -= 9.81 * dt; q.x += q.v * dt; q.life -= dt * 0.3; if (was != 0u) { q.life = min(q.life, 1.0); }
@@ -37,14 +37,15 @@ fn swirl(x: vec3f, k: f32, t: f32) -> vec2f { let p = vec3f(x.xy * k, t); let n 
     var m = v; if (gl > 6.0) { m += gr / gl * clamp((0.45 - f) / gl, -0.6 * P.dx, 0.6 * P.dx) * min(12.0, 1.0 / long); }
     let u = 0.040 + 0.065 * min(length(v), 2.0); let h = 0.005; let r = vec2f(hash1(rnd ^ (P.step * 31u)), hash1(rnd ^ (P.step * 57u))) * 2.0 - 1.0;
     var push = vec2f(pull_at(q.x.xy + vec2f(h, 0)) - pull_at(q.x.xy - vec2f(h, 0)), pull_at(q.x.xy + vec2f(0, h)) - pull_at(q.x.xy - vec2f(0, h))) / (-2.0 * h);
-    let fc = min(vec2u(max(q.x.xy, vec2f(0)) / P.foamCell), P.fn_ - 1u); let held = min(P.cohesion, 1.0) * step2(0.15, 0.7, raft[fc.y * P.fn_.x + fc.x]); // inside a raft
+    let fc = min(vec2u(max(q.x.xy, vec2f(0)) / P.foamCell), P.fn_ - 1u); let held = step2(0.10, 0.9, raft[fc.y * P.fn_.x + fc.x]); // inside a raft
     push *= 0.32 / max(length(push), 0.32);
     var curl = vec2f(0); if ((((P.step >> 1u) ^ rnd) & 1u) == 0u) { curl = swirl(q.x, 24.0, P.time * 1.6) * 2.0; } else { curl = swirl(q.x + 3.0, 62.0, P.time * 3.0) * 1.5; } // one of the two scales at a time, twice as strong
     m += vec3f(curl * (u * P.spread * (1.0 - 0.6 * held)) + push + r * 1.7 * sqrt(1.2e-4 / long) * (1.0 - 0.75 * held), 0.0);
     let size = dome_radius(rnd, q.life); if (size > 0.0) { let e = elbow(q.x, size) * 10.0; m += vec3f(e * min(1.0, 0.15 / max(length(e), 1e-6)), 0.0); }
     if (size > 0.0) { m += vec3f(push * 0.8 * P.cohesion, 0.0); }
-    q.v = v; q.x += v * dt + (m - v) * long; q.life -= long / P.foamLife * mix(1.0 + select(0.7, 16.0, dome_radius(rnd, 1.0) > 0.0) * min(P.cohesion, 1.0), 0.7, held); // loose bubbles pop first
-  } else { q.v = velocity(q.x, q.v) + vec3f(0, 0, (0.22 + 0.22 * hash1(rnd)) * P.rise); q.x += q.v * dt; q.life -= long * 0.7 / P.bubbleLife; }
+    q.v = v; q.x += v * dt + (m - v) * long; q.life -= long / P.foamLife * mix(select(1.5, 9.0, dome_radius(rnd, 1.0) > 0.0), 0.65, held); // foam only dies at the surface: thick foam drains slowly, a thin film tears, loose bubbles pop first
+  } else { // big bubbles rise fast, fine ones linger as a milky cloud; few die before they surface
+    q.v = velocity(q.x, q.v) + vec3f(0, 0, (0.06 + 0.32 * pow(hash1(rnd), 2.0)) * P.rise); q.x += q.v * dt; q.life -= long * 0.12 / P.bubbleLife; }
   let d = tri_solid(q.x); if (d < 0.0) { if (kind == 0u) { q.life = -1.0; } else { q.x += solid_normal(q.x) * min(-d, P.dx); } }
   if (any(q.x < vec3f(1.5 * P.dx)) || any(q.x > DOMAIN - 1.6 * P.dx)) { q.life = -1.0; }
   q.bits = kind | (rnd << 2u); dif[i] = q;

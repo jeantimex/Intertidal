@@ -3,7 +3,8 @@
   let ip = vec2i(fc.xy); let d = ray(fc.xy); let nn = textureLoad(tN, ip, 0); let water = nn.w > 0.5; let tr = textureLoad(tRock, ip, 0).r; let misc = textureLoad(tMisc, ip, 0);
   var t = tr; if (water) { t = textureLoad(tT, ip, 0).r; } let pos = V.eye + d * t; let n = nn.xyz; let near = t < 30.0;
   let raw = textureLoad(tFoam, ip, 0); let foam = raw.r; let wide = textureSampleLevel(tWide, lin, fc.xy / V.res, 0.0).r; var a = 0.0; var nf = n;
-  if (near && foam > 0.02) { let e = 1.0 + 0.22 * noise(pos * 210.0) + 0.12 * noise(pos * 520.0); a = step2(0.30, 0.74, foam * e * mix(0.35, 1.05, step2(0.06, 0.50, wide))) * select(0.6, 1.0, water); }
+  if (near && foam > 0.02) { let e = 1.0 + 0.22 * noise(pos * 210.0) + 0.12 * noise(pos * 520.0); // One sheet where foam is dense. As it thins, holes open where the specks have drifted apart, and the last of it is a faint film.
+    let body = step2(0.45, 1.30, wide); let fine = step2(0.28, 0.72, foam * e); a = mix(fine, 1.0, body) * select(0.6, 1.0, water); }
   if (water && !inside_box(pos.xy)) { let p = vec3f(pos.xy - DIR * 0.45 * V.time, V.time * 0.05) * 5.0; let q = p + noise(p * 1.3) * 0.7; a = max(a, step2(0.55, 1.0, (1.0 - abs(noise(q * 1.7) * 2.2)) * 0.65 + (1.0 - abs(noise(q * 4.3 + 3.0) * 2.2)) * 0.45) * step2(-0.05, 0.35, fbm(p * 0.6 + 20.0, 3)) * step2(-0.3, 0.3, noise(pos * 180.0)) * 0.9); }
   if (a > 0.0) {
     let s = V.px * t * 2.0; let g = vec2f(hgt(ip + vec2i(1, 0)) - hgt(ip - vec2i(1, 0)), hgt(ip - vec2i(0, 1)) - hgt(ip + vec2i(0, 1))) / s; let b0 = noise(pos * 330.0) + 0.6 * noise(pos * 800.0); let ex = pos + V.right * 5e-4; let ey = pos + V.up * 5e-4;

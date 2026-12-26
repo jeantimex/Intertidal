@@ -65,6 +65,21 @@ try {
     report(diff < 0.12, 'Rock picture', `largest change ${(diff * 100).toFixed(1)}% of mean brightness (12% allowed)`);
   }
 
+  // Rock depth is carried from frame to frame while the view turns. It must end up the same as depth traced from nothing, or water shows through.
+  const stale = await page.evaluate(async () => {
+    const r = app.renderer, { device } = app.gpu, frames = async (n) => { for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame); };
+    const depth = async () => {
+      const { tex } = r.t[`rock${r.flip}`], row = Math.ceil(tex.width * 4 / 256) * 256, buf = device.createBuffer({ size: row * tex.height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); const e = device.createCommandEncoder();
+      e.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow: row }, [tex.width, tex.height]); device.queue.submit([e.finish()]); await buf.mapAsync(GPUMapMode.READ); return { data: new Float32Array(buf.getMappedRange()), row: row / 4, w: tex.width, h: tex.height };
+    };
+    app.setPaused(true); app.cam.home(); app.cam.cur.target = [...app.cam.goal.target]; await frames(60); const from = { ...app.cam.goal }, to = { yaw: -0.7, pitch: 0.7, dist: 0.8 };
+    for (let i = 1; i <= 90; i++) { for (const k in to) app.cam.goal[k] = from[k] + (to[k] - from[k]) * i / 90; await frames(1); }
+    await frames(120); const used = await depth(); r.prev = null; r.samples = 0; await frames(40); const fresh = await depth(); let bad = 0;
+    for (let y = 0; y < used.h; y++) for (let x = 0; x < used.w; x++) { const a = used.data[y * used.row + x], b = fresh.data[y * fresh.row + x]; if (Math.abs(a - b) > 0.02 * Math.min(a, b)) bad++; }
+    return 100 * bad / (used.w * used.h);
+  });
+  report(stale < 0.2, 'Rock after a turn', `${stale.toFixed(3)}% of pixels at the wrong depth (0.2% allowed)`);
+
   const level = await page.evaluate(async () => {
     const { gpu, sim } = app, all = [];
     for (let i = 0; i < 32; i++) {

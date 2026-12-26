@@ -56,7 +56,7 @@ export function createPanel(hooks: Hooks): Panel {
   slide(foam, 'foam', 'coverage', 'Coverage', 3, 'How opaque the foam looks.');
   slide(foam, 'foam', 'size', 'Size', 2.5, 'Size of each foam speck.', 0.3);
   slide(foam, 'foam', 'bubbles', 'Bubble size', 3, 'Size of the bubbles you can see in the foam.');
-  slide(foam, 'foam', 'cohesion', 'Cohesion', 2, 'How strongly foam clings together into rafts and threads. 0 leaves it scattered.');
+  slide(foam, 'foam', 'cohesion', 'Cohesion', 8, 'How strongly thin foam draws together. High values pull it into ropes and threads.');
   slide(foam, 'foam', 'lifetime', 'Lifetime', 4, 'How long foam lasts.', 0.1);
   slide(foam, 'foam', 'spread', 'Swirl', 3, 'How strongly foam is stirred into lacy patterns.');
   const bubbles = group('Bubbles', white, false);

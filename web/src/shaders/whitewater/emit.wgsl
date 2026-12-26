@@ -1,4 +1,7 @@
-// Whitewater birth where near-surface water shears (trapped air), plus foam drifting in from the open sea.
+// Whitewater is born where water traps air: near the surface, where streams run into each other or a crest tumbles, the more so the
+// faster it moves (after Ihmsen et al. 2012, "Unified Spray, Foam and Bubbles for Particle-Based Fluids"). Water that only slides
+// along a wall counts for little. The air is carried down as bubbles, and the harder the crash, the longer its foam lasts.
+// More foam drifts in from the open sea.
 struct Pos { x: vec3f, id: u32 }
 struct Motion { v: vec3f, ax: f32, a: vec2f, b: vec2f, bz: f32, cx: f32, c: vec2f } // velocity and its gradient, row by row
 struct Dif { x: vec3f, life: f32, v: vec3f, bits: u32 } // bits: kind (0 spray 1 foam 2 bubble) | random << 2
@@ -36,14 +39,17 @@ fn patches(x: vec2f, r: f32) -> bool {
   let per = f32(P.maxD) / 1.0e6 * 1.3e6 / f32(P.maxP); // keep areal foam density independent of tier
   if (w > 0.05) { if (w < 0.7 && r.x < 14.0 * P.dt * per * P.swell.w * P.seaFoam && lace(q.x.xy - DIR * 0.45 * P.time, r.y)) { put(q.x, 0.4 + 2.6 * r.z, m.v, 1u, h); } return; }
   // Calm water keeps slowly drifting patches of old foam.
-  if (P.calm > 0.0 && f < 0.6 && r.x < 5.0 * P.calm * P.dt * per * P.swell.w * P.seaFoam && patches(q.x.xy - DIR * 0.04 * P.time, r.y)) { put(q.x, 3.0 + 6.0 * r.z, m.v, 1u, h); }
-  let sd = 0.42 * P.dx * length(vec3f(length(vec3f(m.ax, m.a)), length(vec3f(m.b, m.bz)), length(vec3f(m.cx, m.c)))) * sqrt(0.012 / P.dx); let sp = length(m.v);
-  let rate = 140.0 * per * P.swell.w * step2(0.06 * P.shear, 0.40 * P.shear, sd) * step2(0.15 * P.fast, 1.2 * P.fast, sp);
+  if (P.calm > 0.0 && f < 0.6 && r.x < 9.0 * P.calm * P.dt * per * P.swell.w * P.seaFoam && patches(q.x.xy - DIR * 0.04 * P.time, r.y)) { put(q.x, 3.0 + 6.0 * r.z, m.v, 1u, h); }
+  // Velocity gradient, rows (ax, a), (b, bz), (cx, c): squeezing counts in full, shear and spin for less.
+  let squeeze = min(vec3f(m.ax, m.b.y, m.c.y), vec3f(0)); let sheer = vec3f(m.a.x + m.b.x, m.a.y + m.cx, m.bz + m.c.x) * 0.5; let spin = vec3f(m.a.x - m.b.x, m.a.y - m.cx, m.bz - m.c.x) * 0.5;
+  let sd = 0.42 * P.dx * sqrt(2.6 * dot(squeeze, squeeze) + 0.8 * dot(sheer, sheer) + 0.5 * dot(spin, spin)) * sqrt(0.012 / P.dx); let sp = length(m.v);
+  let rate = 150.0 * per * P.swell.w * step2(0.06 * P.shear, 0.40 * P.shear, sd) * step2(0.15 * P.fast, 1.2 * P.fast, sp);
+  let force = step2(0.10 * P.shear, 0.60 * P.shear, sd) * step2(0.3, 2.0, sp); // how hard the crash is
   var k = i32(rate * P.dt + r.x);
   while (k > 0) {
     let h2 = hash3(i32(h), k, 3); let e = vec3f(hash1(h2), hash1(h2 + 1u), hash1(h2 + 2u)); let j = e * 2.0 - 1.0; let u = hash1(h2 + 3u);
-    if (f < 0.36 && sp > 0.9 && u < 0.50 * P.spray) { put(q.x + j * 0.35 * P.dx, 3.0, m.v * (1.0 + 0.25 * e.x) + j.yzx * 0.22 * sp, 0u, h2); }
-    else { put(q.x + j * 0.35 * P.dx, select(1.6 + 6.5 * e.y, 0.3 + 0.9 * e.y, e.z < 0.45), m.v, 1u, h2); }
+    if (f < 0.36 && sp > 0.9 && u < 0.46 * P.spray) { put(q.x + j * 0.35 * P.dx, 3.0, m.v * (1.0 + 0.25 * e.x) + j.yzx * 0.22 * sp, 0u, h2); }
+    else { put(q.x + j * 0.35 * P.dx - vec3f(0, 0, 0.09 * force * e.z * e.z), (1.4 + 5.0 * force) * -log(max(1.0 - 0.95 * e.y, 1e-3)) + 0.25, m.v, 1u, h2); }
     k--;
   }
 }

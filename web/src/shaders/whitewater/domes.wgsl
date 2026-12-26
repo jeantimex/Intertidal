@@ -7,10 +7,10 @@ struct Dif { x: vec3f, life: f32, v: vec3f, bits: u32 }
 @group(0) @binding(3) var depthT: texture_2d<f32>;
 struct VO { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) ball: vec4f, @location(1) @interpolate(flat) milk: f32 } // centre from the eye, radius
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
-  var o: VO; o.pos = vec4f(2, 2, 2, 1); let q = dif[domes[ii]]; let r = dome_radius(q.bits >> 2u, q.life); let p = project(q.x); let px = r / (p.z * V.px);
-  if (p.z < 0.1 || px < 0.9 || any(p.xy < vec2f(0)) || any(p.xy >= V.res)) { return o; }
+  var o: VO; o.pos = vec4f(2, 2, 2, 1); let q = dif[domes[ii]]; var r = dome_radius(q.bits >> 2u, q.life); let p = project(q.x);
+  if (p.z < 0.1 || any(p.xy < vec2f(0)) || any(p.xy >= V.res)) { return o; }
   // Seat it on the surface that is drawn, which the particle itself only follows to within a cell or so.
-  let d = ray(p.xy); let t = textureLoad(depthT, vec2i(p.xy), 0).r; let s = V.eye + d * t; if (abs(s.z - q.x.z) > 1.6 * P.dx || distance(s, q.x) > 0.05) { return o; }
+  let d = ray(p.xy); let t = textureLoad(depthT, vec2i(p.xy), 0).r; let s = V.eye + d * t; r *= (1.0 - step2(0.6 * P.dx, 1.8 * P.dx, abs(s.z - q.x.z))) * (1.0 - step2(0.03, 0.06, distance(s, q.x))); let px = r / (p.z * V.px); if (px < 0.7) { return o; }
   let k = vec2f(max(px, 2.0), 0); let far = vec2f(V.res) - 1.0; // sink it along the slope of the water around it
   let ax = clamp(p.xy + k.xy, vec2f(0), far); let ay = clamp(p.xy + k.yx, vec2f(0), far);
   let ex = ray(ax) * textureLoad(depthT, vec2i(ax), 0).r - d * t; let ey = ray(ay) * textureLoad(depthT, vec2i(ay), 0).r - d * t;

@@ -34,11 +34,16 @@ fn carried_t(ip: vec2i, d: vec3f) -> f32 {
   }
   return 0.0;
 }
+/// Whether no nearer rock has moved in front of a carried distance. Without this, water shows through the rock after a turn, and stays.
+fn in_sight(d: vec3f, t0: f32, t1: f32) -> bool {
+  var s = t0; let e = t1 - 0.02; for (var i = 0; i < 48; i++) { if (s >= e) { return true; } let c = rock_sd(V.eye + d * s); if (c < -0.002) { return false; } s += max(c, 0.004); }
+  return false; // not settled: trace it properly
+}
 @fragment fn main(@builtin(position) fc: vec4f) -> Out {
   let ip = vec2i(fc.xy); let d = ray(fc.xy + V.jitter); var out: Out; let k = V.samples; let mine = my_turn(ip) && (k > 0.0 || textureLoad(pN, ip, 0).w < 0.5); // under water the kept picture will do
   if (k > 0.0 && !mine) { return Out(textureLoad(pDry, ip, 0), textureLoad(pWet, ip, 0), textureLoad(pMisc, ip, 0), textureLoad(pT, ip, 0)); }
   var t = 1e4; var m = 0.0; let b = box(V.eye, safe_inv(d), ROCK_ORG + 0.004, ROCK_ORG + ROCK_SIZE - 0.004);
-  if (k == 0.0 && !mine && V.history > 0.0) { let c = carried_t(ip, d); if (c > 0.0) { t = c; } }
+  if (k == 0.0 && !mine && V.history > 0.0) { let c = carried_t(ip, d); if (c > 0.0 && in_sight(d, max(b.x, 0.05), c)) { t = c; } }
   if (t > 1e3 && b.y > max(b.x, 0.0)) {
     var s = max(b.x, 0.05); var have = false; var i = 0;
     for (; i < 190 && s < b.y; i++) {
@@ -81,6 +86,7 @@ fn carried_t(ip: vec2i, d: vec3f) -> f32 {
   } else { dry = backdrop(d); wet = dry; }
   out.dry = vec4f(dry, 1); out.wet = vec4f(wet, off); out.misc = vec4f(clay, ao, select(0.0, 1.0, t < 1e3), 1); out.t = vec4f(t, 0, 0, 1);
   if (kept) { let w = 0.5; out.dry = mix(was.dry, out.dry, w); out.wet = mix(was.wet, vec4f(min(out.wet.rgb, vec3f(3)), out.wet.a), w); out.misc = mix(was.misc, out.misc, w); }
+  let old = textureLoad(pT, ip, 0).r; if (k == 1.0 && abs(old - t) > 0.02 * min(old, t)) { return out; } // the view has just come to rest: correct what was carried wrongly
   if (k > 0.0) { let w = 1.0 / (k + 1.0 + V.history); out.dry = mix(textureLoad(pDry, ip, 0), out.dry, w); out.wet = mix(textureLoad(pWet, ip, 0), out.wet, w); out.misc = mix(textureLoad(pMisc, ip, 0), out.misc, w); out.t = textureLoad(pT, ip, 0); }
   return out;
 }

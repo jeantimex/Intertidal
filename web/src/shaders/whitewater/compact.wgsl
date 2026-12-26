@@ -17,12 +17,15 @@ fn dens(x: vec3f) -> f32 { let c = min(vec3u(x / P.vox), P.rn - 1u); return surf
 fn add(d: Drop) { let i = atomicAdd(&draw[0].inst, 1u); if (i < arrayLength(&drops)) { drops[i] = d; } else { atomicSub(&draw[0].inst, 1u); } }
 @compute @workgroup_size(256) fn liquid(@builtin(global_invocation_id) g: vec3u) {
   let i = g.x + g.y * 65536u; if (i >= P.maxP) { return; } let q = pos[i]; if (q.x.x <= 0.0 || band(q.x.xy) > 0.5) { return; }
-  if (dens(q.x) > 0.30) { return; } let h = hash1(q.id); add(Drop(q.x, (0.5 + 2.2 * h * h * h) * 1e-3, mom[i].v, q.id));
+  // Only what is clear of the water counts, and it fades in: particles in the surface hover around any single limit and would blink.
+  let o = 2.5 * P.vox; var near = max(dens(q.x), dens(q.x - vec3f(0, 0, o))); if (near > 0.2) { return; }
+  near = max(near, max(max(dens(q.x + vec3f(o, 0, 0)), dens(q.x - vec3f(o, 0, 0))), max(dens(q.x + vec3f(0, o, 0)), dens(q.x - vec3f(0, o, 0)))));
+  let clear = 1.0 - step2(0.05, 0.20, near); if (clear <= 0.02) { return; } let h = hash1(q.id); add(Drop(q.x, (0.5 + 2.2 * h * h * h) * 1e-3 * clear, mom[i].v, q.id));
 }
 @compute @workgroup_size(256) fn white(@builtin(global_invocation_id) g: vec3u) {
   let i = g.x + g.y * 65536u; if (i >= P.maxD) { return; } let q = dif[i]; if (q.life <= 0.0) { return; }
   if ((q.bits & 3u) == 0u) { atomicAdd(&draw[2].inst, 1u); let h = hash1(q.bits >> 2u); add(Drop(q.x, (0.4 + 1.2 * h * h * h) * 1e-3, q.v, q.bits >> 2u)); } else {
     foam[atomicAdd(&draw[1].inst, 1u)] = i;
-    if ((q.bits & 3u) == 1u && dome_radius(q.bits >> 2u, q.life) > 0.0) { let k = atomicAdd(&draw[3].inst, 1u); if (k < arrayLength(&domes)) { domes[k] = i; } else { atomicSub(&draw[3].inst, 1u); } }
+    if (dome_radius(q.bits >> 2u, q.life) > 0.0) { let k = atomicAdd(&draw[3].inst, 1u); if (k < arrayLength(&domes)) { domes[k] = i; } else { atomicSub(&draw[3].inst, 1u); } }
   }
 }

@@ -47,9 +47,26 @@ fn rock_albedo(p: vec3f, m: f32) -> vec3f {
 }
 /// Cheap radiance of rock seen by reflected or refracted rays.
 fn rock_far(p: vec3f) -> vec3f { let n = rock_n(p, 0.006); let m = step2(-0.12, 0.16, fbm(p * vec3f(3.2, 4.6, 6.0) + vec3f(7, 1, 3), 3)); let c = rock_albedo(p, m) * (0.75 + 0.35 * noise(p * 95.0)); return c * 0.75 * (ambient(n) * 0.55 + SUN * (max(dot(n, SUN_DIR), 0.0) * 0.25)); }
+/// Slope of the fine ripples the solver cannot resolve. Each octave is a scatter of short wave packets with random
+/// heading, length and phase; summing endless plane waves instead makes their crests interlock into a visible weave.
 fn ripples(p: vec2f, t: f32) -> vec2f {
-  let w = p + vec2f(noise(vec3f(p * 9.0, t * 0.9)), noise(vec3f(p * 9.0 + vec2f(40, 0), t * 0.9))) * 0.010; let gust = 0.35 + 0.9 * step2(-0.35, 0.45, noise(vec3f(p * 5.0 + vec2f(-0.5, 0.7) * t, 3.0))); var s = vec2f(0);
-  for (var i = 0; i < 13; i++) { let h = hash1(u32(i) * 7u + 3u); let g = hash1(u32(i) * 13u + 5u); let k = 6.2832 / (0.0048 * pow(1.20, f32(i)) * (0.9 + 0.2 * h)); let a = 1.75 + 4.4 * (g - 0.5); let d = vec2f(cos(a), sin(a));
-    s += d * 0.066 * cos(dot(w, d) * k - sqrt(9.81 * k + 7.3e-5 * k * k * k) * t + h * 40.0) * step2(0.35, 0.15, V.px * 1.3 * k / 6.2832); }
+  let gust = 0.35 + 0.9 * step2(-0.35, 0.45, noise(vec3f(p * 5.0 + vec2f(-0.5, 0.7) * t, 3.0))); var s = vec2f(0); var lam = 0.0062;
+  for (var o = 0; o < 6; o++) {
+    let fade = step2(0.35, 0.15, V.px * 1.3 / lam);
+    if (fade > 0.0) {
+      let k0 = 6.2832 / lam; let cell = lam * 2.3; let w0 = sqrt(9.81 * k0 + 7.3e-5 * k0 * k0 * k0); let group = 0.5 * (9.81 + 2.19e-4 * k0 * k0) / w0;
+      let a = f32(o) * 2.4; let rot = mat2x2f(cos(a), sin(a), -sin(a), cos(a)); // no two octaves share cell axes
+      let q = rot * (p - vec2f(-0.18, 0.98) * group * t) / cell; let c = floor(q); let f = q - c;
+      for (var i = 0; i < 9; i++) {
+        let g = vec2f(f32(i % 3), f32(i / 3)) - 1.0; let h = hash3(i32(c.x + g.x), i32(c.y + g.y), o); let h2 = hash3(bitcast<i32>(h), o, 7);
+        let r = vec4f(vec4u(h & 255u, (h >> 8u) & 255u, (h >> 16u) & 255u, h >> 24u)) / 255.0; let d = (f - g - r.xy) * cell; let e = 1.0 - dot(d, d) / (cell * cell); if (e <= 0.0) { continue; }
+        let spread = r.z + f32(h2 & 255u) / 255.0 - 1.0; let b = 1.75 + 1.5 * spread; let dir = vec2f(cos(b), sin(b)); let k = k0 * (0.78 + 0.5 * r.w);
+        let along = dot(d * rot, dir); // d is in the rotated cell frame
+        let w = sqrt(9.81 * k + 7.3e-5 * k * k * k) - k * group * dot(dir, vec2f(-0.18, 0.98)); // phase speed relative to the drifting packet
+        s += dir * (0.150 * fade * e * e * e * cos(along * k - w * t + f32(h2 >> 8u) * 3.7451e-7));
+      }
+    }
+    lam *= 1.68;
+  }
   return s * gust;
 }

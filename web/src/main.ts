@@ -1,10 +1,10 @@
 import './style.css';
-import { Camera } from './camera';
-import { Census } from './census';
-import { Gpu } from './gpu';
-import { MODES, Renderer } from './renderer';
-import { QUALITY, Sim, type QualityName } from './sim';
-import { Timer } from './timer';
+import { Camera } from './render/camera';
+import { Census } from './sim/census';
+import { Gpu } from './core/gpu';
+import { MODES, Renderer } from './render/renderer';
+import { QUALITY, Sim, type QualityName } from './sim/sim';
+import { Timer } from './core/timer';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('view'), status = $('status'), bar = $('bar'), stats = $('stats');
@@ -15,6 +15,8 @@ const nextFrame = () => new Promise<number>(requestAnimationFrame);
 /** Simulated seconds run before the picture appears, so the first surge is already on its way in. */
 const WARMUP = 1.6;
 const SEA = 0.34;
+/** The inlet is only a few metres wide, so waves at their physical rate look rushed. Normal speed on screen is half of it. */
+const FILM = 0.5;
 
 async function main(): Promise<void> {
   say('Starting WebGPU');
@@ -25,7 +27,7 @@ async function main(): Promise<void> {
 
   const query = new URLSearchParams(location.search); const name = query.get('quality'); let quality: QualityName = name && name in QUALITY ? name as QualityName : 'medium';
   const cam = new Camera(); const timer = new Timer(gpu, 3), census = new Census(gpu); say('Compiling shaders'); const renderer = await Renderer.create(gpu, format);
-  let sim!: Sim; let ready = false, paused = false, speed = 0.5, scale = 0.75, acc = 0, epoch = 0;
+  let sim!: Sim; let ready = false, paused = false, speed = FILM, scale = 0.75, acc = 0, epoch = 0;
 
   const fillInlet = async (id: number) => {
     const total = Math.round(WARMUP / sim.q.dt);
@@ -33,8 +35,8 @@ async function main(): Promise<void> {
     if (id === epoch) { status.hidden = true; ready = true; wake(); setTimeout(dropHint, 9000); }
   };
   const load = async (q: QualityName) => {
-    const id = ++epoch; ready = false; say('Carving the rock'); quality = q; await gpu.device.queue.onSubmittedWorkDone(); await renderer.bakeRock(QUALITY[q].rockVox, (f) => say('Carving the rock', f));
-    if (id !== epoch) return; sim?.destroy(); const s = await Sim.create(gpu, QUALITY[q]); if (id !== epoch) { s.destroy(); return; }
+    const id = ++epoch; ready = false; say('Carving the rock'); quality = q; await gpu.device.queue.onSubmittedWorkDone(); await renderer.rock.bake(QUALITY[q].rockVox, (f) => say('Carving the rock', f));
+    if (id !== epoch) return; sim?.destroy(); const s = await Sim.create(gpu, QUALITY[q], renderer.rock.view, renderer.lin); if (id !== epoch) { s.destroy(); return; }
     s.waveSize = +$<HTMLInputElement>('waves').value; sim = s; await fillInlet(id);
   };
   const restart = () => { if (!sim) return; const id = ++epoch; ready = false; sim.reset(); fillInlet(id).catch(fail); };
@@ -59,10 +61,14 @@ async function main(): Promise<void> {
     for (const [text, v] of options) { const l = document.createElement('label'), r = document.createElement('input'); r.type = 'radio'; r.name = id; r.checked = v === value; r.onchange = () => pick(v); l.append(r, text); box.append(l); }
     $(id).append(box);
   };
-  choice('speed', [['Quarter', 0.25], ['Half', 0.5], ['Real time', 1]], speed, (v) => { speed = v; });
   choice<QualityName>('quality', [['Low', 'low'], ['Medium', 'medium'], ['High', 'high'], ['Ultra', 'ultra']], quality, (v) => { load(v).catch(fail); });
   choice('resolution', [['50%', 0.5], ['75%', 0.75], ['100%', 1]], scale, (v) => { scale = v; });
-  const waves = $<HTMLInputElement>('waves'); const showWaves = () => { $('waves-out').textContent = `${Math.round(+waves.value * 100)}%`; waves.style.setProperty('--f', `${(+waves.value - 0.3) / 1.2 * 100}%`); if (sim) sim.waveSize = +waves.value; }; waves.oninput = showWaves; showWaves();
+  const slider = (id: string, text: (v: number) => string, set: (v: number) => void) => {
+    const s = $<HTMLInputElement>(id); const show = () => { const v = +s.value; $(`${id}-out`).textContent = text(v); s.setAttribute('aria-valuetext', text(v)); s.style.setProperty('--f', `${(v - +s.min) / (+s.max - +s.min) * 100}%`); set(v); };
+    s.oninput = show; s.ondblclick = () => { s.value = s.defaultValue; show(); }; show();
+  };
+  slider('waves', (v) => `${Math.round(v * 100)}%`, (v) => { if (sim) sim.waveSize = v; });
+  slider('speed', (v) => `${v.toFixed(2)}×`, (v) => { speed = v * FILM; });
   const panel = $('panel'), settings = $('settings'); const togglePanel = (open = panel.hidden) => { panel.hidden = !open; settings.setAttribute('aria-expanded', String(open)); }; settings.onclick = () => togglePanel();
   // Fade the dock while nobody is touching anything, and drop the hint after the first drag.
   let rest = 0; const wake = () => { document.body.classList.remove('idle'); clearTimeout(rest); rest = window.setTimeout(() => document.body.classList.add('idle'), 3500); }; for (const e of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(e, wake, { passive: true }); wake();
@@ -72,7 +78,7 @@ async function main(): Promise<void> {
   for (const box of [$('dock'), panel]) box.addEventListener('click', (e) => e.detail > 0 && setTimeout(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }));
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLElement && /^(SELECT|INPUT|BUTTON)$/.test(e.target.tagName) && e.key === ' ')) return;
-    if (e.key === ' ') { e.preventDefault(); setPaused(!paused); } else if (e.key >= '1' && e.key <= '4') setMode(+e.key - 1); else if (e.key === 'r') restart(); else if (e.key === 'c') cam.home(); else if (e.key === 's') togglePanel(); else if (e.key === 'Escape') togglePanel(false); else if (e.key === 'h') document.body.classList.toggle('bare');
+    if (e.key === ' ') { e.preventDefault(); setPaused(!paused); } else if (e.key >= '1' && e.key <= '5') setMode(+e.key - 1); else if (e.key === 'r') restart(); else if (e.key === 'c') cam.home(); else if (e.key === 's') togglePanel(); else if (e.key === 'Escape') togglePanel(false); else if (e.key === 'h') document.body.classList.toggle('bare');
   });
 
   // Drag orbits; right-drag or Shift-drag stirs the water.
@@ -109,7 +115,7 @@ async function main(): Promise<void> {
     if (now - shown > 400) { shown = now; const [a, b, c] = timer.ms; stats.textContent = `${Math.round(fps)} fps at ${renderer.width}×${renderer.height}` + (gpu.timestamps ? `\nGPU: step ${a!.toFixed(1)}, surface ${b!.toFixed(1)}, render ${c!.toFixed(1)} ms` : ''); }
   };
   requestAnimationFrame(loop);
-  if (import.meta.env.DEV) Object.assign(window, { app: { gpu, cam, renderer, timer, setPaused, setMode, get sim() { return sim; }, get ready() { return ready; }, advance: (seconds: number) => { for (let i = 0; i < Math.round(seconds / sim.q.dt); i++) sim.step(); drawn = false; } } });
+  if (import.meta.env.MODE !== 'production') Object.assign(window, { app: { gpu, cam, renderer, timer, setPaused, setMode, get sim() { return sim; }, get ready() { return ready; }, advance: (seconds: number) => { for (let i = 0; i < Math.round(seconds / sim.q.dt); i++) sim.step(); drawn = false; } } });
   await load(quality);
 }
 main().catch(fail);

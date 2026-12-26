@@ -12,7 +12,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @
   let r = i.s.x; let hl = i.s.y; let q = vec2f(i.q.x - clamp(i.q.x, -hl, hl), i.q.y); let cov = clamp(r - length(q) + 0.5, 0.0, 1.0); let dir = ray(i.pos.xy);
   if (cov <= 0.0 || i.s.z > textureLoad(depthT, vec2i(i.pos.xy), 0).r * dot(dir, V.fwd) + 0.002) { discard; }
   let m = q / r; let nz = sqrt(max(1.0 - dot(m, m), 0.0)); let s = i.axis * m.x + vec2f(-i.axis.y, i.axis.x) * m.y; let n = normalize(V.right * s.x - V.up * s.y - V.fwd * nz);
-  let mode = mode_at(i.pos.xy); if (mode == 3.0) { discard; }
+  let mode = mode_at(i.pos.xy); if (mode >= 3.0) { discard; }
   if (mode == 1.0) { return vec4f(vec3f(0.62 * (0.50 + 0.22 * n.z + 0.62 * max(dot(n, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0))), cov); }
   if (mode == 2.0) { return vec4f(mix(vec3f(1.0, 0.30, 0.04), vec3f(1.0, 0.92, 0.55), clamp(i.s.w / 3.0, 0.0, 1.0)) * (0.35 + 0.65 * nz), cov); }
   let up = step2(-0.2, 0.9, -n.z); let h9 = hash1(i.id ^ 9u); let gl = min(ggx(n, -dir, SUN_DIR, 0.2) * 0.10 + 0.05 * pow(hash1(i.id ^ 5u), 6.0), 1.5);

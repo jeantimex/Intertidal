@@ -37,6 +37,7 @@ button:hover { background: var(--hover); }
 .v1 { background: linear-gradient(155deg, #4b4b4b 42%, #e2e2e2 43% 52%, #a2a2a2 53%, #8a8a8a); }
 .v2 { background: radial-gradient(circle at 30% 30%, var(--spray) 2px, transparent 2.6px), radial-gradient(circle at 66% 24%, var(--foam) 1.6px, transparent 2.2px), radial-gradient(circle at 48% 56%, var(--foam) 2px, transparent 2.6px), radial-gradient(circle at 76% 62%, #3a7bff 2px, transparent 2.6px), radial-gradient(circle at 26% 76%, #3a7bff 1.8px, transparent 2.4px), #0b1c2a; }
 .v3 { background: linear-gradient(155deg, #ee8f35 42%, #cdeedd 43% 52%, #22a0ad 53%, #14507c); }
+.v4 { background: repeating-linear-gradient(60deg, #7be0e6 0 1px, transparent 1px 8px), repeating-linear-gradient(-60deg, #7be0e6 0 1px, transparent 1px 8px), repeating-linear-gradient(0deg, #7be0e6 0 1px, transparent 1px 7px), #12323c; }
 
 /* Settings */
 #panel { position: fixed; right: 22px; bottom: 92px; width: 296px; max-height: calc(100dvh - 114px); overflow: auto; padding: 18px 18px 16px; border-radius: 18px; }

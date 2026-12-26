@@ -1,9 +1,13 @@
 /// <reference types="@webgpu/types" />
 // Thin WebGPU layer: bind groups are matched to WGSL declarations by variable name.
 
-const files = import.meta.glob<string>('./shaders/*.wgsl', { query: '?raw', import: 'default', eager: true });
+/** Shader files by name; the folders under shaders/ only organise them, so names must be unique. */
+const files: Record<string, string> = {};
+for (const [path, code] of Object.entries(import.meta.glob<string>('../shaders/**/*.wgsl', { query: '?raw', import: 'default', eager: true }))) {
+  const name = path.split('/').at(-1)!.replace('.wgsl', ''); if (name in files) throw new Error(`Two shaders are called ${name}.wgsl`); files[name] = code;
+}
 const source = (names: string[]) => names.map((n) => {
-  const s = files[`./shaders/${n}.wgsl`];
+  const s = files[n];
   if (s === undefined) throw new Error(`Missing shader ${n}.wgsl`);
   return s;
 }).join('\n');

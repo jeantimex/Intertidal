@@ -3,7 +3,8 @@
 @group(1) @binding(4) var occTex: texture_3d<f32>;
 const ISO = 0.36;
 fn water_f(p: vec3f) -> f32 { return ISO - textureSampleLevel(surfTex, lin, p / (vec3f(P.rn) * P.vox), 0.0).r; }
-fn inside_box(p: vec2f) -> bool { return p.y > 3.0 * P.dx && p.x < DOMAIN.x - 3.0 * P.dx; }
+/// Solver box plus the land around it. The open sea is drawn everywhere else, also behind the rocks.
+fn inside_box(p: vec2f) -> bool { let far = ROCK_ORG.xy + ROCK_SIZE.xy; return p.y > 3.0 * P.dx && p.x < DOMAIN.x - 3.0 * P.dx && p.x > ROCK_ORG.x && p.y < far.y; }
 /// March until sgn * f changes to <= 0. Returns t1 when it does not.
 fn water_march(o: vec3f, d: vec3f, t0: f32, t1: f32, sgn: f32) -> f32 {
   let inv = safe_inv(d); let b = box(o, inv, vec3f(P.dx, 3.0 * P.dx, P.dx), DOMAIN - vec3f(3.0, 1.0, 1.0) * P.dx); var t = max(t0, b.x + 1e-4); let e = min(t1, b.y - 1e-4); let bs = 8.0 * P.vox; var last = -1.0; var lv = 0.0;

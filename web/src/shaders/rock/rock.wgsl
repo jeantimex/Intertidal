@@ -44,7 +44,7 @@ fn sharp(tex: texture_2d<f32>, xy: vec2f) -> vec4f {
     wet += min(SUN * (max(sh, 0.55) * step2(-0.25, 0.35, noise(p * 21.0)) * (ggx(nf, v, SUN_DIR, 0.05) * 0.9 + ggx(nw, v, SUN_DIR, 0.25) * 0.14) * fr), vec3f(9));
     off = 0.22 * noise(p * 38.0) + 0.10 * noise(p * 120.0);
     let cn = normalize(n * 0.7 + fine * 0.3); clay = mix(0.165, 0.085, m) * ao * (0.50 + 0.22 * cn.z + 0.62 * max(dot(cn, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0));
-  } else { dry = mix(vec3f(0.10, 0.19, 0.27), vec3f(0.22, 0.32, 0.40), step2(-0.3, 0.3, noise(d * 60.0))); if (d.z > 0.0) { dry = sky(d); } wet = dry; }
+  } else { dry = backdrop(d); wet = dry; }
   out.dry = vec4f(dry, 1); out.wet = vec4f(wet, off); out.misc = vec4f(clay, ao, select(0.0, 1.0, t < 1e3), 1); out.t = vec4f(t, 0, 0, 1);
   if (k == 0.0 && V.history > 0.0 && t < 1e3) {
     let e = V.eye + d * t - V.prevEye; let z = dot(e, V.prevFwd); let xy = vec2f(dot(e, V.prevRight), -dot(e, V.prevUp)) / (z * V.px) + V.res * 0.5;

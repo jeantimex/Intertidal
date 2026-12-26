@@ -1,4 +1,4 @@
-import type { Gpu } from './gpu';
+import type { Gpu } from '../core/gpu';
 import type { Sim } from './sim';
 
 export interface Counts { water: number; foam: number; spray: number }

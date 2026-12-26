@@ -1,4 +1,4 @@
-import { Gpu, linear, type Kernel, type Resources } from './gpu';
+import { Gpu, linear, type Kernel, type Resources } from '../core/gpu';
 import { START_TIME, writeWaves } from './waves';
 
 export const DOMAIN = [2.076, 1.74, 0.876] as const;
@@ -54,12 +54,12 @@ export class Sim {
     this.volTex = tex('volume', this.wn, 'rgba16float', GPUTextureUsage.STORAGE_BINDING);
   }
 
-  static async create(gpu: Gpu, q: Quality): Promise<Sim> {
+  static async create(gpu: Gpu, q: Quality, rock: GPUTextureView, lin: GPUSampler): Promise<Sim> {
     const need = Math.ceil(q.particles / 65536) * 65536 * PARTICLE_BYTES;
     if (need > gpu.device.limits.maxStorageBufferBindingSize) throw new Error('This graphics card does not allow buffers large enough for this quality level. Choose a lower one.');
     const s = new Sim(gpu, q); const c = (shaders: string[], entry?: string, constants?: Record<string, number>) => gpu.compute(['common', ...shaders], entry, constants);
     const make = {
-      field: c(['terrain', 'solidgrid'], 'sample_field'), sblur: c(['solidblur'], 'blur'), faces: c(['solidface'], 'faces'),
+      field: c(['rockbox', 'solidgrid'], 'sample_field'), sblur: c(['solidblur'], 'blur'), faces: c(['solidface'], 'faces'),
       reset: c(['waves', 'seed'], 'reset'), init: c(['waves', 'seed'], 'main', { INIT: 1 }), seed: c(['waves', 'seed']),
       tally: c(['sort'], 'tally'), blockSum: c(['sort'], 'block_sum'), scan: c(['sort'], 'scan'), spread: c(['sort'], 'spread'), freeCount: c(['sort'], 'free_count'), place: c(['sort'], 'place'),
       p2g: c(['p2g']), fill: c(['fill']), level: c(['waves', 'level']), grid: c(['waves', 'gridupdate']), matrix: c(['matrix']), args: c(['args']),
@@ -69,7 +69,7 @@ export class Sim {
     };
     s.k = Object.fromEntries(await Promise.all(Object.entries(make).map(async ([name, k]) => [name, await k]))) as Record<string, Kernel>;
     s.upload(); const e = gpu.device.createCommandEncoder(); const pass = e.beginComputePass(); const r = s.res;
-    gpu.run(pass, s.k.field!, { ...r, A: r.solid! }, s.n);
+    gpu.run(pass, s.k.field!, { ...r, A: r.solid!, rockTex: rock, lin }, s.n);
     gpu.run(pass, s.k.sblur!, { ...r, A: r.solid!, B: r.fill! }, s.n); gpu.run(pass, s.k.sblur!, { ...r, A: r.fill!, B: r.solid! }, s.n);
     gpu.run(pass, s.k.faces!, { ...r, A: r.solid! }, s.n); pass.end(); gpu.device.queue.submit([e.finish()]); s.reset(); return s;
   }

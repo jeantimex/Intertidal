@@ -1,4 +1,4 @@
-// The basalt inlet, ported from rust/src/terrain.rs. Negative inside rock.
+// The basalt inlet, ported from rust/src/terrain.rs (without its loose flake). Negative inside rock.
 var<private> LEFT: array<vec2f, 13> = array(vec2f(-1.5, -1.5), vec2f(0.56, -1.5), vec2f(0.62, 0.15), vec2f(0.70, 0.40), vec2f(0.84, 0.50), vec2f(0.905, 0.69), vec2f(0.87, 0.88), vec2f(0.77, 1.04), vec2f(0.63, 1.24), vec2f(0.46, 1.5), vec2f(0.3, 2.0), vec2f(0.2, 3.6), vec2f(-1.5, 3.6));
 var<private> BUTT: array<vec2f, 10> = array(vec2f(1.05, 0.81), vec2f(1.16, 0.92), vec2f(1.215, 1.15), vec2f(1.28, 1.5), vec2f(1.4, 3.6), vec2f(0.4, 3.6), vec2f(0.48, 1.85), vec2f(0.70, 1.42), vec2f(0.86, 1.13), vec2f(0.95, 0.95));
 var<private> BACK: array<vec2f, 8> = array(vec2f(1.1, 1.22), vec2f(1.3, 1.13), vec2f(1.45, 1.17), vec2f(1.62, 1.11), vec2f(1.85, 1.18), vec2f(3.5, 1.10), vec2f(3.5, 3.6), vec2f(1.1, 3.6));
@@ -35,9 +35,7 @@ fn warp(p: vec3f) -> vec3f { return p + vec3f(noise(p * 9.0), noise(p * 9.0 + 40
 /// Macro shape plus displacement the baked volume can resolve.
 fn field_coarse(p: vec3f) -> f32 {
   let e = 0.004; let h = height(p.xy); let g2 = vec2f(height(p.xy + vec2f(e, 0)) - h, height(p.xy + vec2f(0, e)) - h) / e;
-  var g = (p.z - h) / sqrt(1.0 + dot(g2, g2));
-  var c = p - vec3f(0.80, 0.80, 0.530); c = vec3f(c.x * 0.96 + c.y * 0.28, c.y * 0.96 - c.x * 0.28, c.z + c.x * 0.12);
-  g = min(g, (length(c / vec3f(0.085, 0.050, 0.011)) - 1.0) * 0.011);
+  let g = (p.z - h) / sqrt(1.0 + dot(g2, g2));
   if (abs(g) > 0.09) { return g - 0.045 * sign(g); }
   let q = warp(p);
   return g - 0.050 * fbm(p * 5.0, 3) - strata(q, 0.034, 0.022, 3) - 0.014 * (ridged(q * vec3f(14, 17, 26), 3) - 0.35);
@@ -49,5 +47,5 @@ fn detail(p: vec3f, m: f32) -> f32 {
   d += mix(0.0034, 0.0110, m) * (ridged(q * vec3f(58, 66, 90), 3) - 0.32);
   d += mix(0.0022, 0.0042, m) * (ridged(p * vec3f(170, 190, 240), 2) - 0.3) + 0.0018 * fbm(p * 110.0, 3);
   let c = abs(noise(q * vec3f(3.5, 6.0, 21.0) + 11.0)); let gate = step2(-0.05, 0.25, noise(p * 13.0 + 4.0));
-  return d - 0.009 * gate * step2(0.030, 0.0, c);
+  return d - 0.0025 * gate * step2(0.030, 0.0, c);
 }

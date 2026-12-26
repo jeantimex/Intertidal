@@ -28,12 +28,13 @@
     <section id="panel" class="glass" aria-label="Settings" hidden>
       <label class="row" for="waves"><span>Waves</span><output id="waves-out" for="waves">100%</output></label>
       <input id="waves" type="range" min="0.3" max="1.5" step="0.05" value="1" />
-      <fieldset id="speed"><legend>Speed</legend></fieldset>
+      <label class="row" for="speed"><span>Speed</span><output id="speed-out" for="speed">1.00×</output></label>
+      <input id="speed" type="range" min="0.1" max="2" step="0.05" value="1" />
       <fieldset id="quality"><legend>Simulation detail</legend></fieldset>
       <fieldset id="resolution"><legend>Render resolution</legend></fieldset>
       <p id="stats"></p>
       <dl>
-        <div><dt>Views</dt><dd><kbd>1</kbd>–<kbd>4</kbd></dd></div>
+        <div><dt>Views</dt><dd><kbd>1</kbd>–<kbd>5</kbd></dd></div>
         <div><dt>Play or pause</dt><dd><kbd>Space</kbd></dd></div>
         <div><dt>Restart</dt><dd><kbd>R</kbd></dd></div>
         <div><dt>Reset camera</dt><dd><kbd>C</kbd></dd></div>

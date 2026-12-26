@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" width="960" height="330" role="img" aria-label="Red-black over-relaxation" font-family="'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif">
+<title>Red-black over-relaxation</title>
+<rect width="960" height="330" rx="14" fill="#10181d"/>
+<text x="40.0" y="44.0" font-size="16" fill="#e8eff2" text-anchor="start" font-weight="600" >Half sweep 1: red cells</text>
+<rect x="40.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="80.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="120.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="160.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="200.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="240.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="40.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="80.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="120.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="160.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="200.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="240.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="40.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="80.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="120.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="160.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="200.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="240.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="40.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="80.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="120.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="160.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="200.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="240.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="40.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="80.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="120.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="160.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="200.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="240.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="40.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="80.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="120.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="160.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<rect x="200.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#1a262d" stroke="#34454f" stroke-width="1" />
+<rect x="240.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#7a3a1b" stroke="#34454f" stroke-width="1" />
+<line x1="178.0" y1="166.0" x2="160.0" y2="166.0" stroke="#e8eff2" stroke-width="2" />
+<path d="M152.0,166.0L160.0,162.0L160.0,170.0Z" fill="#e8eff2"/>
+<line x1="102.0" y1="166.0" x2="120.0" y2="166.0" stroke="#e8eff2" stroke-width="2" />
+<path d="M128.0,166.0L120.0,170.0L120.0,162.0Z" fill="#e8eff2"/>
+<line x1="140.0" y1="204.0" x2="140.0" y2="186.0" stroke="#e8eff2" stroke-width="2" />
+<path d="M140.0,178.0L144.0,186.0L136.0,186.0Z" fill="#e8eff2"/>
+<line x1="140.0" y1="128.0" x2="140.0" y2="146.0" stroke="#e8eff2" stroke-width="2" />
+<path d="M140.0,154.0L136.0,146.0L144.0,146.0Z" fill="#e8eff2"/>
+<circle cx="140.0" cy="166.0" r="7.0" fill="#00a888" stroke="none" stroke-width="1.5" />
+<text x="350.0" y="44.0" font-size="16" fill="#e8eff2" text-anchor="start" font-weight="600" >Half sweep 2: black cells</text>
+<rect x="350.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="390.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="430.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="470.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="510.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="550.0" y="66.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="350.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="390.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="430.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="470.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="510.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="550.0" y="106.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="350.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="390.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="430.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="470.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="510.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="550.0" y="146.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="350.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="390.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="430.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="470.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="510.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="550.0" y="186.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="350.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="390.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="430.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="470.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="510.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="550.0" y="226.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="350.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="390.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="430.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="470.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<rect x="510.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#243640" stroke="#34454f" stroke-width="1" />
+<rect x="550.0" y="266.0" width="40.0" height="40.0" rx="0" fill="#3a2a22" stroke="#34454f" stroke-width="1" />
+<line x1="528.0" y1="166.0" x2="510.0" y2="166.0" stroke="#e8eff2" stroke-width="2" />
+<path d="M502.0,166.0L510.0,162.0L510.0,170.0Z" fill="#e8eff2"/>
+<line x1="452.0" y1="166.0" x2="470.0" y2="166.0" stroke="#e8eff2" stroke-width="2" />
+<path d="M478.0,166.0L470.0,170.0L470.0,162.0Z" fill="#e8eff2"/>
+<line x1="490.0" y1="204.0" x2="490.0" y2="186.0" stroke="#e8eff2" stroke-width="2" />
+<path d="M490.0,178.0L494.0,186.0L486.0,186.0Z" fill="#e8eff2"/>
+<line x1="490.0" y1="128.0" x2="490.0" y2="146.0" stroke="#e8eff2" stroke-width="2" />
+<path d="M490.0,154.0L486.0,146.0L494.0,146.0Z" fill="#e8eff2"/>
+<circle cx="490.0" cy="166.0" r="7.0" fill="#00a888" stroke="none" stroke-width="1.5" />
+<text x="660.0" y="92.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >A cell only reads its neighbours,</text>
+<text x="660.0" y="115.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >and those all have the other</text>
+<text x="660.0" y="138.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >colour. So every cell of one colour</text>
+<text x="660.0" y="161.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >can be updated at the same time,</text>
+<text x="660.0" y="184.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >without conflicts and always with</text>
+<text x="660.0" y="207.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >the same result.</text>
+<text x="660.0" y="230.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" ></text>
+<text x="660.0" y="253.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >In 3D: colour = (i + j + k) mod 2,</text>
+<text x="660.0" y="276.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >and six neighbours.</text>
+</svg>

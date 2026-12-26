@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 350" width="960" height="350" role="img" aria-label="A bubble resting in the water" font-family="'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif">
+<title>A bubble resting in the water</title>
+<rect width="960" height="350" rx="14" fill="#10181d"/>
+<rect x="40.0" y="30.0" width="420.0" height="290.0" rx="12" fill="#18242b" stroke="#34454f" stroke-width="1.5" />
+<path d="M41,160H459V308a11,11 0 0 1 -11,11H52a11,11 0 0 1 -11,-11Z" fill="#338ced" fill-opacity="0.25"/>
+<circle cx="250.0" cy="180.2" r="92.0" fill="none" stroke="#9fb0b8" stroke-width="1.5" stroke-dasharray="5 5"/>
+<path d="M160.3,160A92,92 0 0 1 339.7,160" fill="#00a888" fill-opacity="0.25" stroke="#00a888" stroke-width="3"/>
+<line x1="41.0" y1="160.0" x2="459.0" y2="160.0" stroke="#338ced" stroke-width="2" />
+<circle cx="250.0" cy="180.2" r="4.0" fill="#e8eff2" stroke="none" stroke-width="1.5" />
+<line x1="250.0" y1="180.2" x2="323.7" y2="220.5" stroke="#e8eff2" stroke-width="1.8" />
+<path d="M330.7,224.3L321.8,224.0L325.6,217.0Z" fill="#e8eff2"/>
+<text x="288.0" y="222.2" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" >r</text>
+<line x1="210.0" y1="160.0" x2="210.0" y2="180.2" stroke="#e8eff2" stroke-width="1.8" />
+<line x1="205.0" y1="180.2" x2="215.0" y2="180.2" stroke="#e8eff2" stroke-width="1.8" />
+<text x="202.0" y="179.0" font-size="14" fill="#e8eff2" text-anchor="end" font-weight="400" >0.22 r</text>
+<text x="56.0" y="150.0" font-size="13.5" fill="#9fb0b8" text-anchor="start" font-weight="400" >water surface</text>
+<text x="250.0" y="306.0" font-size="13.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >hidden by the water in front</text>
+<text x="500.0" y="74.0" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" >The sphere is real, not a drawn half circle.</text>
+<text x="500.0" y="97.0" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" ></text>
+<text x="500.0" y="120.0" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" >Its centre sits 0.22 r below the water, measured along</text>
+<text x="500.0" y="143.0" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" >the local slope, so it tilts with the wave.</text>
+<text x="500.0" y="166.0" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" ></text>
+<text x="500.0" y="189.0" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" >The part above the water is a cap 0.78 r high,</text>
+<text x="500.0" y="212.0" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" >39 % of the sphere's area.</text>
+<text x="500.0" y="235.0" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" ></text>
+<text x="500.0" y="258.0" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" >A depth buffer decides which of two neighbours is in</text>
+<text x="500.0" y="281.0" font-size="15" fill="#e8eff2" text-anchor="start" font-weight="400" >front, so crowded bubbles meet in clean creases.</text>
+</svg>

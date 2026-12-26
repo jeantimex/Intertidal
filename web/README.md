@@ -8,6 +8,7 @@ npm run dev      # development server
 npm run build    # type-check and build to dist/
 npm run preview  # serve the build
 npm run check    # regression check in headless Chrome, about a minute
+npm run deploy   # build and publish to GitHub Pages (branch gh-pages)
 ```
 
 Needs a browser with WebGPU and a reasonably capable graphics card. If it runs slowly, lower **Detail** or **Resolution** in the settings (the gear at the top left). Both, and the view, are kept in the address: `?view=mesh&detail=high&resolution=100`.
@@ -23,6 +24,8 @@ Needs a browser with WebGPU and a reasonably capable graphics card. If it runs s
 The panel also tunes the water (color, clarity, PIC to APIC), the sun (direction, height, strength, or a day cycle), and how whitewater forms and looks. **Wave size** 0 is a calm sea with drifting foam. Double-click a row to put its default back; changed values are tinted.
 
 ## How it works
+
+The [main README](../README.md) explains the simulation in depth, with formulas and pictures. This is the short version.
 
 Everything below runs in compute and fragment shaders; TypeScript only schedules it.
 

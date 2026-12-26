@@ -7,10 +7,12 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "check": "node test/check.mjs"
+    "check": "node test/check.mjs",
+    "deploy": "npm run build -- --base=./ && gh-pages --dist dist --nojekyll"
   },
   "devDependencies": {
     "@webgpu/types": "^0.1.74",
+    "gh-pages": "^6.3.0",
     "puppeteer-core": "^26.3.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"

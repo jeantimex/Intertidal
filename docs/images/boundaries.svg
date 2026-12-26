@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" role="img" aria-label="Partly open cells and the free surface" font-family="'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif">
+<title>Partly open cells and the free surface</title>
+<rect width="960" height="430" rx="14" fill="#10181d"/>
+<text x="40.0" y="44.0" font-size="16" fill="#e8eff2" text-anchor="start" font-weight="600" >Rock: each face is open by a fraction</text>
+<clipPath id="c"><rect x="40" y="78" width="328" height="287.0"/></clipPath>
+<rect x="40.0" y="78.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="122.0" y="78.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="204.0" y="78.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="286.0" y="78.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="40.0" y="160.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="122.0" y="160.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="204.0" y="160.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="286.0" y="160.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="40.0" y="242.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="122.0" y="242.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="204.0" y="242.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="286.0" y="242.0" width="82.0" height="82.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="40.0" y="324.0" width="82.0" height="41.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="122.0" y="324.0" width="82.0" height="41.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="204.0" y="324.0" width="82.0" height="41.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<rect x="286.0" y="324.0" width="82.0" height="41.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1" />
+<path d="M40.0,181.5L368.0,376.7L368.0,488.0L40.0,488.0Z" fill="#5b524b" stroke="#5b524b" stroke-width="0" stroke-linejoin="round" clip-path="url(#c)" fill-opacity="0.8"/>
+<line x1="122.0" y1="81.0" x2="122.0" y2="157.0" stroke="#338ced" stroke-width="5" />
+<line x1="122.0" y1="163.0" x2="122.0" y2="230.3" stroke="#338ced" stroke-width="5" />
+<text x="131.0" y="182.0" font-size="13.5" fill="#e8eff2" text-anchor="start" font-weight="600" >0.86</text>
+<text x="131.0" y="264.0" font-size="13.5" fill="#e8eff2" text-anchor="start" font-weight="600" >0</text>
+<line x1="204.0" y1="81.0" x2="204.0" y2="157.0" stroke="#338ced" stroke-width="5" />
+<line x1="204.0" y1="163.0" x2="204.0" y2="239.0" stroke="#338ced" stroke-width="5" />
+<line x1="204.0" y1="245.0" x2="204.0" y2="279.1" stroke="#338ced" stroke-width="5" />
+<text x="213.0" y="264.0" font-size="13.5" fill="#e8eff2" text-anchor="start" font-weight="600" >0.45</text>
+<line x1="286.0" y1="81.0" x2="286.0" y2="157.0" stroke="#338ced" stroke-width="5" />
+<line x1="286.0" y1="163.0" x2="286.0" y2="239.0" stroke="#338ced" stroke-width="5" />
+<line x1="286.0" y1="245.0" x2="286.0" y2="321.0" stroke="#338ced" stroke-width="5" />
+<text x="80.0" y="348.6" font-size="15" fill="#e8eff2" text-anchor="middle" font-weight="400" >rock</text>
+<text x="245.0" y="127.2" font-size="15" fill="#e8eff2" text-anchor="middle" font-weight="400" >water</text>
+<text x="40.0" y="392.0" font-size="13.5" fill="#9fb0b8" text-anchor="start" font-weight="400" >Blue: open part of the vertical faces. Fluxes through</text>
+<text x="40.0" y="412.0" font-size="13.5" fill="#9fb0b8" text-anchor="start" font-weight="400" >a face are multiplied by it, so the rock is not a staircase.</text>
+<text x="480.0" y="44.0" font-size="16" fill="#e8eff2" text-anchor="start" font-weight="600" >Air: the surface lies between two cell centres</text>
+<rect x="500.0" y="78.0" width="200.0" height="92.0" rx="0" fill="#17344a" stroke="#34454f" stroke-width="1.5" />
+<rect x="700.0" y="78.0" width="200.0" height="92.0" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1.5" />
+<circle cx="590.0" cy="124.0" r="6.0" fill="#e8eff2" stroke="none" stroke-width="1.5" />
+<circle cx="810.0" cy="124.0" r="6.0" fill="#e8eff2" stroke="none" stroke-width="1.5" />
+<text x="590.0" y="105.0" font-size="14" fill="#e8eff2" text-anchor="middle" font-weight="400" >liquid cell c</text>
+<text x="810.0" y="105.0" font-size="14" fill="#e8eff2" text-anchor="middle" font-weight="400" >air cell n</text>
+<line x1="706.5" y1="78.0" x2="706.5" y2="340.0" stroke="#00a888" stroke-width="2" stroke-dasharray="5 5"/>
+<line x1="590.0" y1="150.0" x2="699.5" y2="150.0" stroke="#e8eff2" stroke-width="1.5" />
+<path d="M706.5,150.0L699.5,153.5L699.5,146.5Z" fill="#e8eff2"/>
+<text x="648.2" y="165.0" font-size="14" fill="#e8eff2" text-anchor="middle" font-weight="400" >θ h</text>
+<line x1="500.0" y1="340.0" x2="900.0" y2="340.0" stroke="#26343c" stroke-width="1" />
+<text x="492.0" y="344.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0</text>
+<line x1="500.0" y1="275.0" x2="900.0" y2="275.0" stroke="#26343c" stroke-width="1" />
+<text x="492.0" y="279.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0.5</text>
+<line x1="500.0" y1="210.0" x2="900.0" y2="210.0" stroke="#26343c" stroke-width="1" />
+<text x="492.0" y="214.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >1</text>
+<path d="M500.0,213.9L590.0,228.2L810.0,316.6L900.0,333.5" fill="none" stroke="#338ced" stroke-width="2.5" stroke-linejoin="round" />
+<circle cx="590.0" cy="228.2" r="5.0" fill="#338ced" stroke="#10181d" stroke-width="2" />
+<circle cx="810.0" cy="316.6" r="5.0" fill="#338ced" stroke="#10181d" stroke-width="2" />
+<circle cx="706.5" cy="275.0" r="6.0" fill="#00a888" stroke="#10181d" stroke-width="2" />
+<text x="584.0" y="216.2" font-size="13.5" fill="#e8eff2" text-anchor="middle" font-weight="400" >φ = 0.86</text>
+<text x="818.0" y="304.6" font-size="13.5" fill="#e8eff2" text-anchor="start" font-weight="400" >φ = 0.18</text>
+<text x="716.5" y="265.0" font-size="13.5" fill="#e8eff2" text-anchor="start" font-weight="400" >surface: φ = 0.5</text>
+<text x="480.0" y="194.0" font-size="13" fill="#9fb0b8" text-anchor="start" font-weight="400" >fill fraction φ</text>
+<text x="480.0" y="392.0" font-size="13.5" fill="#9fb0b8" text-anchor="start" font-weight="400" >Here θ = (0.86 − 0.5) / (0.86 − 0.18) = 0.53. Pressure is zero</text>
+<text x="480.0" y="412.0" font-size="13.5" fill="#9fb0b8" text-anchor="start" font-weight="400" >at the dashed line, not at the centre of the air cell.</text>
+</svg>

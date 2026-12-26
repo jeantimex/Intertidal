@@ -5,5 +5,8 @@ target/
 # simulation caches and renders (tens of GB)
 cache*/
 out/
-# third-party reference material
+# third-party reference material, and videos anywhere
 reference/
+*.mp4
+*.mov
+*.webm

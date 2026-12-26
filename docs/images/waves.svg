@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" role="img" aria-label="Incoming surge and forcing band" font-family="'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif">
+<title>Incoming surge and forcing band</title>
+<rect width="960" height="430" rx="14" fill="#10181d"/>
+<text x="40.0" y="44.0" font-size="16" fill="#e8eff2" text-anchor="start" font-weight="600" >One surge passing a fixed point</text>
+<line x1="80.0" y1="352.0" x2="460.0" y2="352.0" stroke="#26343c" stroke-width="1" />
+<text x="72.0" y="356.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >-0.4</text>
+<line x1="80.0" y1="277.7" x2="460.0" y2="277.7" stroke="#26343c" stroke-width="1" />
+<text x="72.0" y="281.7" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0</text>
+<line x1="80.0" y1="203.4" x2="460.0" y2="203.4" stroke="#26343c" stroke-width="1" />
+<text x="72.0" y="207.4" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0.4</text>
+<line x1="80.0" y1="129.1" x2="460.0" y2="129.1" stroke="#26343c" stroke-width="1" />
+<text x="72.0" y="133.1" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0.8</text>
+<text x="80.0" y="371.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >-6</text>
+<line x1="80.0" y1="352.0" x2="80.0" y2="356.0" stroke="#34454f" stroke-width="1" />
+<text x="134.3" y="371.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >-4</text>
+<line x1="134.3" y1="352.0" x2="134.3" y2="356.0" stroke="#34454f" stroke-width="1" />
+<text x="188.6" y="371.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >-2</text>
+<line x1="188.6" y1="352.0" x2="188.6" y2="356.0" stroke="#34454f" stroke-width="1" />
+<text x="242.9" y="371.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0</text>
+<line x1="242.9" y1="352.0" x2="242.9" y2="356.0" stroke="#34454f" stroke-width="1" />
+<text x="297.1" y="371.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >2</text>
+<line x1="297.1" y1="352.0" x2="297.1" y2="356.0" stroke="#34454f" stroke-width="1" />
+<text x="351.4" y="371.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >4</text>
+<line x1="351.4" y1="352.0" x2="351.4" y2="356.0" stroke="#34454f" stroke-width="1" />
+<text x="405.7" y="371.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >6</text>
+<line x1="405.7" y1="352.0" x2="405.7" y2="356.0" stroke="#34454f" stroke-width="1" />
+<text x="460.0" y="371.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >8</text>
+<line x1="460.0" y1="352.0" x2="460.0" y2="356.0" stroke="#34454f" stroke-width="1" />
+<line x1="80.0" y1="352.0" x2="460.0" y2="352.0" stroke="#34454f" stroke-width="1.5" />
+<text x="270.0" y="392.0" font-size="13" fill="#9fb0b8" text-anchor="middle" font-weight="400" >time since the crest, in widths w</text>
+<text x="80.0" y="80.0" font-size="13" fill="#9fb0b8" text-anchor="start" font-weight="400" >height / amplitude</text>
+<path d="M80.0,280.1L81.4,280.2L82.7,280.4L84.1,280.6L85.4,280.7L86.8,281.0L88.1,281.2L89.5,281.4L90.9,281.6L92.2,281.9L93.6,282.2L94.9,282.5L96.3,282.8L97.6,283.1L99.0,283.5L100.4,283.8L101.7,284.2L103.1,284.7L104.4,285.1L105.8,285.6L107.1,286.1L108.5,286.6L109.9,287.2L111.2,287.7L112.6,288.4L113.9,289.0L115.3,289.7L116.6,290.4L118.0,291.2L119.4,292.0L120.7,292.8L122.1,293.7L123.4,294.6L124.8,295.6L126.1,296.6L127.5,297.6L128.9,298.7L130.2,299.8L131.6,300.9L132.9,302.1L134.3,303.3L135.6,304.6L137.0,305.9L138.4,307.2L139.7,308.5L141.1,309.9L142.4,311.2L143.8,312.6L145.1,314.0L146.5,315.4L147.9,316.7L149.2,318.1L150.6,319.4L151.9,320.7L153.3,321.9L154.6,323.1L156.0,324.2L157.4,325.3L158.7,326.2L160.1,327.1L161.4,327.9L162.8,328.5L164.1,329.1L165.5,329.5L166.9,329.8L168.2,329.9L169.6,329.9L170.9,329.8L172.3,329.5L173.6,329.0L175.0,328.4L176.4,327.5L177.7,326.6L179.1,325.4L180.4,324.1L181.8,322.6L183.1,320.9L184.5,319.1L185.9,317.0L187.2,314.9L188.6,312.5L189.9,309.9L191.3,307.2L192.6,304.3L194.0,301.2L195.4,297.9L196.7,294.5L198.1,290.8L199.4,286.9L200.8,282.8L202.1,278.5L203.5,274.0L204.9,269.2L206.2,264.1L207.6,258.9L208.9,253.3L210.3,247.5L211.6,241.4L213.0,235.1L214.4,228.4L215.7,221.6L217.1,214.4L218.4,207.1L219.8,199.5L221.1,191.8L222.5,184.0L223.9,176.1L225.2,168.2L226.6,160.3L227.9,152.6L229.3,145.1L230.6,137.9L232.0,131.0L233.4,124.7L234.7,119.0L236.1,113.9L237.4,109.6L238.8,106.1L240.1,103.5L241.5,101.8L242.9,101.0L244.2,101.3L245.6,102.4L246.9,104.5L248.3,107.5L249.6,111.3L251.0,115.8L252.4,121.0L253.7,126.8L255.1,133.0L256.4,139.6L257.8,146.5L259.1,153.6L260.5,160.9L261.9,168.1L263.2,175.4L264.6,182.5L265.9,189.5L267.3,196.4L268.6,203.0L270.0,209.3L271.4,215.4L272.7,221.3L274.1,226.8L275.4,232.1L276.8,237.0L278.1,241.7L279.5,246.2L280.9,250.3L282.2,254.3L283.6,257.9L284.9,261.4L286.3,264.6L287.6,267.7L289.0,270.5L290.4,273.2L291.7,275.7L293.1,278.1L294.4,280.3L295.8,282.4L297.1,284.4L298.5,286.2L299.9,287.9L301.2,289.6L302.6,291.1L303.9,292.5L305.3,293.9L306.6,295.1L308.0,296.3L309.4,297.3L310.7,298.3L312.1,299.2L313.4,300.1L314.8,300.8L316.1,301.5L317.5,302.1L318.9,302.6L320.2,303.0L321.6,303.4L322.9,303.7L324.3,303.9L325.6,304.0L327.0,304.1L328.4,304.1L329.7,304.0L331.1,303.9L332.4,303.7L333.8,303.4L335.1,303.1L336.5,302.8L337.9,302.4L339.2,302.0L340.6,301.5L341.9,301.0L343.3,300.4L344.6,299.9L346.0,299.3L347.4,298.7L348.7,298.1L350.1,297.4L351.4,296.8L352.8,296.1L354.1,295.5L355.5,294.8L356.9,294.2L358.2,293.6L359.6,292.9L360.9,292.3L362.3,291.7L363.6,291.1L365.0,290.5L366.4,289.9L367.7,289.4L369.1,288.8L370.4,288.3L371.8,287.8L373.1,287.3L374.5,286.8L375.9,286.4L377.2,285.9L378.6,285.5L379.9,285.1L381.3,284.7L382.6,284.3L384.0,284.0L385.4,283.7L386.7,283.3L388.1,283.0L389.4,282.7L390.8,282.5L392.1,282.2L393.5,281.9L394.9,281.7L396.2,281.5L397.6,281.3L398.9,281.1L400.3,280.9L401.6,280.7L403.0,280.5L404.4,280.4L405.7,280.2L407.1,280.1L408.4,279.9L409.8,279.8L411.1,279.7L412.5,279.6L413.9,279.5L415.2,279.4L416.6,279.3L417.9,279.2L419.3,279.1L420.6,279.0L422.0,278.9L423.4,278.9L424.7,278.8L426.1,278.7L427.4,278.7L428.8,278.6L430.1,278.6L431.5,278.5L432.9,278.5L434.2,278.4L435.6,278.4L436.9,278.3L438.3,278.3L439.6,278.3L441.0,278.2L442.4,278.2L443.7,278.2L445.1,278.1L446.4,278.1L447.8,278.1L449.1,278.1L450.5,278.0L451.9,278.0L453.2,278.0L454.6,278.0L455.9,278.0L457.3,278.0L458.6,277.9L460.0,277.9" fill="none" stroke="#338ced" stroke-width="2.5" stroke-linejoin="round" />
+<text x="263.2" y="118.0" font-size="13.5" fill="#e8eff2" text-anchor="start" font-weight="400" >steep crest</text>
+<text x="172.3" y="344.6" font-size="13.5" fill="#e8eff2" text-anchor="middle" font-weight="400" >water draws back first</text>
+<text x="367.7" y="324.1" font-size="13.5" fill="#e8eff2" text-anchor="middle" font-weight="400" >shallow trough</text>
+<text x="530.0" y="44.0" font-size="16" fill="#e8eff2" text-anchor="start" font-weight="600" >The solver box from above</text>
+<rect x="530.0" y="78.0" width="373.7" height="313.2" rx="0" fill="#18242b" stroke="#34454f" stroke-width="1.5" />
+<rect x="530" y="389.4" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.600"/>
+<rect x="867.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.000"/>
+<rect x="530" y="387.6" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.600"/>
+<rect x="869.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.005"/>
+<rect x="530" y="385.8" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.600"/>
+<rect x="870.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.021"/>
+<rect x="530" y="384.0" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.600"/>
+<rect x="872.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.044"/>
+<rect x="530" y="382.2" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.600"/>
+<rect x="873.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.076"/>
+<rect x="530" y="380.4" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.600"/>
+<rect x="875.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.113"/>
+<rect x="530" y="378.6" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.595"/>
+<rect x="876.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.156"/>
+<rect x="530" y="376.8" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.581"/>
+<rect x="878.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.202"/>
+<rect x="530" y="375.0" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.560"/>
+<rect x="879.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.250"/>
+<rect x="530" y="373.2" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.531"/>
+<rect x="881.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.300"/>
+<rect x="530" y="371.4" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.497"/>
+<rect x="882.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.350"/>
+<rect x="530" y="369.6" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.458"/>
+<rect x="884.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.398"/>
+<rect x="530" y="367.8" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.416"/>
+<rect x="885.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.444"/>
+<rect x="530" y="366.0" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.370"/>
+<rect x="887.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.487"/>
+<rect x="530" y="364.2" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.324"/>
+<rect x="888.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.524"/>
+<rect x="530" y="362.4" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.276"/>
+<rect x="890.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.556"/>
+<rect x="530" y="360.6" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.230"/>
+<rect x="891.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.579"/>
+<rect x="530" y="358.8" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.184"/>
+<rect x="893.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.595"/>
+<rect x="530" y="357.0" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.142"/>
+<rect x="894.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.600"/>
+<rect x="530" y="355.2" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.103"/>
+<rect x="896.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.600"/>
+<rect x="530" y="353.4" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.069"/>
+<rect x="897.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.600"/>
+<rect x="530" y="351.6" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.040"/>
+<rect x="899.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.600"/>
+<rect x="530" y="349.8" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.019"/>
+<rect x="900.7" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.600"/>
+<rect x="530" y="348.0" width="373.7" height="2.3" fill="#338ced" fill-opacity="0.005"/>
+<rect x="902.2" y="78" width="1.8" height="270.0" fill="#338ced" fill-opacity="0.600"/>
+<line x1="701.0" y1="369.6" x2="673.4" y2="310.1" stroke="#e8eff2" stroke-width="2.5" />
+<path d="M669.2,301.0L678.0,308.0L668.9,312.2Z" fill="#e8eff2"/>
+<line x1="800.0" y1="369.6" x2="772.4" y2="310.1" stroke="#e8eff2" stroke-width="2.5" />
+<path d="M768.2,301.0L777.0,308.0L767.9,312.2Z" fill="#e8eff2"/>
+<line x1="863.0" y1="369.6" x2="835.4" y2="310.1" stroke="#e8eff2" stroke-width="2.5" />
+<path d="M831.2,301.0L840.0,308.0L830.9,312.2Z" fill="#e8eff2"/>
+<text x="605.6" y="256.2" font-size="15" fill="#e8eff2" text-anchor="middle" font-weight="400" >free simulation</text>
+<text x="641.6" y="375.0" font-size="14" fill="#e8eff2" text-anchor="middle" font-weight="400" >forcing band</text>
+<text x="716.8" y="415.2" font-size="13" fill="#9fb0b8" text-anchor="middle" font-weight="400" >2.076 m × 1.74 m; still water level 0.34 m above the floor</text>
+</svg>

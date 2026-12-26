@@ -1,5 +1,5 @@
 // Camera, sky, rock and water tracing shared by all render passes.
-struct View { eye: vec3f, time: f32, fwd: vec3f, mode: f32, right: vec3f, px: f32, up: vec3f, samples: f32, res: vec2f, jitter: vec2f, foamR: f32, dropR: f32, exposure: f32, moving: f32 }
+struct View { eye: vec3f, time: f32, fwd: vec3f, mode: f32, right: vec3f, px: f32, up: vec3f, samples: f32, res: vec2f, jitter: vec2f, foamR: f32, dropR: f32, split: f32, slope: f32 }
 @group(1) @binding(0) var<uniform> V: View;
 @group(1) @binding(1) var lin: sampler;
 @group(1) @binding(2) var rockTex: texture_3d<f32>;
@@ -9,6 +9,8 @@ const SUN_DIR = vec3f(-0.27229, 0.56273, 0.78055);
 const SUN = vec3f(4.95, 4.75, 4.4);
 const SIG = vec3f(17.0, 7.0, 6.2);
 
+/// View mode at a pixel: left of the split is always Beauty, right of it the chosen mode.
+fn mode_at(p: vec2f) -> f32 { return select(V.mode, 0.0, p.x < V.split + (0.5 * V.res.y - p.y) * V.slope); }
 fn ray(xy: vec2f) -> vec3f { let q = (xy - V.res * 0.5) * V.px; return normalize(V.fwd + V.right * q.x - V.up * q.y); }
 /// Pixel position and view depth.
 fn project(p: vec3f) -> vec3f { let d = p - V.eye; let z = dot(d, V.fwd); return vec3f(vec2f(dot(d, V.right), -dot(d, V.up)) / (z * V.px) + V.res * 0.5, z); }
@@ -50,23 +52,24 @@ fn rock_far(p: vec3f) -> vec3f { let n = rock_n(p, 0.006); let m = step2(-0.12, 
 /// Slope of the fine ripples the solver cannot resolve. Each octave is a scatter of short wave packets with random
 /// heading, length and phase; summing endless plane waves instead makes their crests interlock into a visible weave.
 fn ripples(p: vec2f, t: f32) -> vec2f {
-  let gust = 0.35 + 0.9 * step2(-0.35, 0.45, noise(vec3f(p * 5.0 + vec2f(-0.5, 0.7) * t, 3.0))); var s = vec2f(0); var lam = 0.0062;
-  for (var o = 0; o < 6; o++) {
+  let gust = 0.22 + 0.95 * step2(-0.30, 0.50, noise(vec3f(p * 5.0 + vec2f(-0.5, 0.7) * t, 3.0))); var s = vec2f(0); var lam = 0.0040; var amp = 0.21;
+  for (var o = 0; o < 7; o++) {
     let fade = step2(0.35, 0.15, V.px * 1.3 / lam);
     if (fade > 0.0) {
-      let k0 = 6.2832 / lam; let cell = lam * 2.3; let w0 = sqrt(9.81 * k0 + 7.3e-5 * k0 * k0 * k0); let group = 0.5 * (9.81 + 2.19e-4 * k0 * k0) / w0;
+      // Packets are kept short: longer ones hold several parallel crests and read as fingerprints.
+      let k0 = 6.2832 / lam; let cell = lam * 1.5; let w0 = sqrt(9.81 * k0 + 7.3e-5 * k0 * k0 * k0); let group = 0.5 * (9.81 + 2.19e-4 * k0 * k0) / w0;
       let a = f32(o) * 2.4; let rot = mat2x2f(cos(a), sin(a), -sin(a), cos(a)); // no two octaves share cell axes
       let q = rot * (p - vec2f(-0.18, 0.98) * group * t) / cell; let c = floor(q); let f = q - c;
       for (var i = 0; i < 9; i++) {
         let g = vec2f(f32(i % 3), f32(i / 3)) - 1.0; let h = hash3(i32(c.x + g.x), i32(c.y + g.y), o); let h2 = hash3(bitcast<i32>(h), o, 7);
         let r = vec4f(vec4u(h & 255u, (h >> 8u) & 255u, (h >> 16u) & 255u, h >> 24u)) / 255.0; let d = (f - g - r.xy) * cell; let e = 1.0 - dot(d, d) / (cell * cell); if (e <= 0.0) { continue; }
-        let spread = r.z + f32(h2 & 255u) / 255.0 - 1.0; let b = 1.75 + 1.5 * spread; let dir = vec2f(cos(b), sin(b)); let k = k0 * (0.78 + 0.5 * r.w);
+        let spread = r.z + f32(h2 & 255u) / 255.0 - 1.0; let b = 1.75 + 2.1 * spread; let dir = vec2f(cos(b), sin(b)); let k = k0 * (0.6 + 0.9 * r.w);
         let along = dot(d * rot, dir); // d is in the rotated cell frame
         let w = sqrt(9.81 * k + 7.3e-5 * k * k * k) - k * group * dot(dir, vec2f(-0.18, 0.98)); // phase speed relative to the drifting packet
-        s += dir * (0.150 * fade * e * e * e * cos(along * k - w * t + f32(h2 >> 8u) * 3.7451e-7));
+        s += dir * (amp * fade * e * e * e * cos(along * k - w * t + f32(h2 >> 8u) * 3.7451e-7));
       }
     }
-    lam *= 1.68;
+    lam *= 1.55; amp *= 0.80; // the solver already carries the longer waves
   }
   return s * gust;
 }

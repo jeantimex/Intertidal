@@ -29,7 +29,7 @@ fn shade_water(x: vec3f, n0: vec3f, d: vec3f, t: f32, seed: f32) -> vec3f {
     lum += tr3 * (vec3f(0.030, 0.310, 0.335) * 0.55 + vec3f(0.62, 0.90, 0.95) * (b * 0.24)) * li / ext * (1.0 - at); tr3 *= at;
   }
   tr3 *= exp(-SIG * max(len - far, 0.0));
-  return refl * fz + (lum + behind * tr3) * (1.0 - fz) + min(SUN * (sunlit * ggx(n, v, SUN_DIR, 0.034 + 14.0 * V.px * t * 2.0) * schlick(dot(normalize(v + SUN_DIR), v), 0.02) * 0.23), vec3f(8));
+  return refl * fz + (lum + behind * tr3) * (1.0 - fz) + min(SUN * (sunlit * 0.62 * ggx(n, v, SUN_DIR, 0.020 + 9.0 * V.px * t) * schlick(dot(normalize(v + SUN_DIR), v), 0.02) * 0.23), vec3f(8));
 }
 fn hgt(ip: vec2i) -> f32 { let q = clamp(ip, vec2i(0), vec2i(V.res) - 1); let uv = (vec2f(q) + 0.5) / V.res; return 0.0013 * (1.0 - exp(-textureLoad(tFoam, q, 0).r * 0.55)) + 0.0075 * (1.0 - exp(-textureSampleLevel(tWide, lin, uv, 0.0).r * 0.30)); }
 @fragment fn main(@builtin(position) fc: vec4f) -> @location(0) vec4f {
@@ -42,7 +42,7 @@ fn hgt(ip: vec2i) -> f32 { let q = clamp(ip, vec2i(0), vec2i(V.res) - 1); let uv
     let s = V.px * t * 2.0; let g = vec2f(hgt(ip + vec2i(1, 0)) - hgt(ip - vec2i(1, 0)), hgt(ip - vec2i(0, 1)) - hgt(ip + vec2i(0, 1))) / s; let b0 = noise(pos * 330.0) + 0.6 * noise(pos * 800.0); let ex = pos + V.right * 5e-4; let ey = pos + V.up * 5e-4;
     let bx = vec2f(noise(ex * 330.0) + 0.6 * noise(ex * 800.0) - b0, noise(ey * 330.0) + 0.6 * noise(ey * 800.0) - b0) * 1.2; let k = clamp(g + bx, vec2f(-1.6), vec2f(1.6)); nf = normalize(select(vec3f(0, 0, 1), n, water) - V.right * k.x - V.up * k.y);
   }
-  var c = vec3f(0); let mode = V.mode;
+  var c = vec3f(0); let mode = mode_at(fc.xy);
   if (mode == 1.0) {
     if (water) { let ao = select(1.0, clamp(0.45 + 0.55 * step2(-0.05, ISO, water_f(pos + n * 1.7 * P.vox)), 0.3, 1.0), inside_box(pos.xy)); c = vec3f(mix(0.30, 0.56, a) * ao * (0.50 + 0.22 * nf.z + 0.62 * max(dot(nf, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0))); }
     else { c = vec3f(mix(misc.r, 0.5 * (0.6 + 0.4 * misc.g), a)); }

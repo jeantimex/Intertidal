@@ -13,6 +13,17 @@ button:hover { background: rgb(255 255 255 / 9%); }
 button[aria-pressed='true'] { background: var(--accent); color: #0c1a1d; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input[type='range'] { width: 84px; accent-color: var(--accent); }
+#split { --lean: 0rad; position: fixed; top: -10vh; bottom: -10vh; transform: rotate(var(--lean)); left: 50%; width: 44px; margin-left: -22px; cursor: ew-resize; touch-action: none; user-select: none; outline: none; }
+#split::before { content: ''; position: absolute; top: 0; bottom: 0; left: 21px; width: 2px; background: #fff; box-shadow: 0 0 6px rgb(0 0 0 / 60%); }
+.knob, .side { rotate: calc(-1 * var(--lean)); }
+.knob { position: absolute; top: 50%; left: 0; width: 44px; height: 44px; margin-top: -22px; display: grid; place-items: center; border-radius: 50%; color: #0c1a1d; background: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / 50%); transition: transform 0.15s; }
+#split:hover .knob, #split.dragging .knob { transform: scale(1.1); }
+#split:focus-visible .knob { outline: 3px solid var(--accent); outline-offset: 2px; }
+.side { position: absolute; top: calc(10vh + 44px); padding: 3px 9px; border-radius: 5px; background: var(--panel); white-space: nowrap; pointer-events: none; }
+.side.left { right: 32px; }
+.side.right { left: 32px; }
+.bare .knob, .bare .side { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .knob { transition: none; } }
 #stats { position: fixed; top: 12px; left: 14px; color: var(--ink); font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000; }
 #hint { position: fixed; top: 12px; right: 14px; color: var(--ink); text-shadow: 0 1px 3px #000; }
 .bare #controls, .bare #stats, .bare #hint { display: none; }

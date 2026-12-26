@@ -16,6 +16,7 @@ Needs a browser with WebGPU and a reasonably capable graphics card. If it runs s
 | Drag / scroll or pinch | Orbit / zoom |
 | Right-drag or Shift-drag | Stir the water |
 | `1` to `4` | Beauty, Clay, Particles, Wetness |
+| Drag the divider | In any view but Beauty: compare Beauty (left) with that view (right); double-click to centre |
 | Space, `R`, `C`, `H` | Pause, restart, reset camera, hide controls |
 
 ## How it works

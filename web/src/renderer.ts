@@ -5,6 +5,7 @@ import type { Sim } from './sim';
 export const MODES = ['Beauty', 'Clay', 'Particles', 'Wetness'] as const;
 /** Jittered rock samples accumulated while the camera rests. */
 const ROCK_SAMPLES = 24;
+const SPLIT_LEAN = Math.tan(12 * Math.PI / 180);
 const ROCK_ORG = [-0.92, -0.30, 0.0], ROCK_SIZE = [3.84, 3.60, 0.96] as const;
 const HDR: GPUTextureFormat = 'rgba16float';
 const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
@@ -12,14 +13,17 @@ const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /
 interface Target { tex: GPUTexture; view: GPUTextureView }
 
 export class Renderer {
-  mode = 0; exposure = 1; width = 0; height = 0;
+  mode = 0; /** Fraction of the width, from the left, that stays Beauty when another mode is chosen. */ split = 0.5; width = 0; height = 0;
   private samples = 0; private flip = 0; private t: Record<string, Target> = {}; private rockTex?: GPUTexture; private rockView!: GPUTextureView; private rockVox = 0;
   private readonly view: GPUBuffer; private readonly post: GPUBuffer; private readonly lin: GPUSampler; private p!: Record<string, Draw>;
 
   private constructor(private readonly gpu: Gpu) {
-    this.view = gpu.uniform('view', 96); this.post = gpu.uniform('post', 16);
+    this.view = gpu.uniform('view', 96); this.post = gpu.uniform('post', 32);
     this.lin = gpu.device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
   }
+
+  /** Lean of the split line (horizontal per vertical). It straightens near the sides so either view can fill the screen. */
+  slope(aspect: number): number { return Math.min(SPLIT_LEAN, 2 * aspect * Math.min(this.split, 1 - this.split)); }
 
   static async create(gpu: Gpu, format: GPUTextureFormat): Promise<Renderer> {
     const r = new Renderer(gpu); const t = (...f: GPUTextureFormat[]) => f.map((format) => ({ format }));
@@ -27,7 +31,7 @@ export class Renderer {
     const water = ['common', 'waves', 'view', 'water'];
     const make = {
       rock: gpu.render(['common', 'terrain', 'view', 'rock'], t(HDR, HDR, HDR, 'r32float')), water: gpu.render([...water, 'waterg'], t(HDR, 'r32float')),
-      foam: gpu.render(['common', 'view', 'foam'], [{ format: 'r16float', blend: add }], { vs: 'vs', fs: 'fs', strip: true }), points: gpu.render(['common', 'view', 'foam'], [{ format: HDR, blend: add }], { vs: 'vs', fs: 'points', strip: true }),
+      foam: gpu.render(['common', 'view', 'foam'], [{ format: 'r16float', blend: add }], { vs: 'vs', fs: 'fs', strip: true }), points: gpu.render(['common', 'view', 'foam'], [{ format: HDR, blend: add }], { vs: 'vs_points', fs: 'points', strip: true }),
       drops: gpu.render(['common', 'view', 'drops'], [{ format: HDR, blend: over }], { vs: 'vs', fs: 'fs', strip: true }), shade: gpu.render([...water, 'shade'], t(HDR)),
       downF: gpu.render(['blur'], t('r16float'), { fs: 'down' }), blurFx: gpu.render(['blur'], t('r16float'), { constants: { AXIS: 0 } }), blurFy: gpu.render(['blur'], t('r16float'), { constants: { AXIS: 1 } }),
       downB: gpu.render(['blur'], t(HDR), { fs: 'down', constants: { BRIGHT: 1 } }), blurBx: gpu.render(['blur'], t(HDR), { constants: { AXIS: 0 } }), blurBy: gpu.render(['blur'], t(HDR), { constants: { AXIS: 1 } }),
@@ -65,8 +69,8 @@ export class Renderer {
   frame(e: GPUCommandEncoder, sim: Sim, cam: Camera, moved: boolean, out: GPUTextureView, outSize: [number, number], ts?: { first: GPURenderPassTimestampWrites; last: GPURenderPassTimestampWrites }): void {
     const { gpu, p, t } = this; if (moved) this.samples = 0; const px = 2 * Math.tan(cam.fov / 2) / this.height; const n = this.samples;
     const jitter = n ? [halton(n, 2) - 0.5, halton(n, 3) - 0.5] : [0, 0]; const rd = Math.sqrt(2.5e6 / sim.maxD);
-    gpu.device.queue.writeBuffer(this.view, 0, new Float32Array([...cam.eye, sim.time, ...cam.fwd, this.mode, ...cam.right, px, ...cam.up, n, this.width, this.height, ...jitter, 0.00095 * rd, 0.85, 1, moved ? 1 : 0]));
-    gpu.device.queue.writeBuffer(this.post, 0, new Float32Array([...outSize, this.mode, this.exposure]));
+    gpu.device.queue.writeBuffer(this.view, 0, new Float32Array([...cam.eye, sim.time, ...cam.fwd, this.mode, ...cam.right, px, ...cam.up, n, this.width, this.height, ...jitter, 0.00095 * rd, 0.85, this.split * this.width, this.slope(this.width / this.height)]));
+    gpu.device.queue.writeBuffer(this.post, 0, new Float32Array([...outSize, this.mode, this.split, this.slope(outSize[0] / outSize[1]), 0, 0, 0]));
     const v = (name: string) => t[name]!.view; const r: Resources = { ...sim.res, V: this.view, lin: this.lin, smp: this.lin, rockTex: this.rockView, surfTex: sim.view(sim.surfTex), occTex: sim.view(sim.occTex), volTex: sim.view(sim.volTex) };
     if (n < ROCK_SAMPLES) { const a = this.flip, b = 1 - a; this.pass(e, p.rock!, { ...r, pDry: v(`dry${a}`), pWet: v(`wet${a}`), pMisc: v(`misc${a}`), pT: v(`rock${a}`) }, [`dry${b}`, `wet${b}`, `misc${b}`, `rock${b}`]); this.flip = b; this.samples++; }
     const f = this.flip; const draw = sim.res.draw as GPUBuffer;
@@ -75,7 +79,7 @@ export class Renderer {
     this.pass(e, p.downF!, { ...r, src: v('foam') }, ['wide0']); this.pass(e, p.blurFx!, { ...r, src: v('wide0') }, ['wide1']); this.pass(e, p.blurFy!, { ...r, src: v('wide1') }, ['wide0']);
     this.pass(e, p.shade!, { ...r, tDry: v(`dry${f}`), tWet: v(`wet${f}`), tMisc: v(`misc${f}`), tRock: v(`rock${f}`), tN: v('n'), tT: v('depth'), tFoam: v('foam'), tWide: v('wide0') }, ['hdr']);
     if (this.mode === 2) this.pass(e, p.points!, { ...r, list: sim.res.foam!, depthT: v('depth') }, ['hdr'], { load: true, indirect: [draw, 16] });
-    if (this.mode !== 3) this.pass(e, p.drops!, { ...r, depthT: v('depth') }, ['hdr'], { load: true, indirect: [draw, 0] });
+    this.pass(e, p.drops!, { ...r, depthT: v('depth') }, ['hdr'], { load: true, indirect: [draw, 0] });
     this.pass(e, p.downB!, { ...r, src: v('hdr') }, ['bloom0']); this.pass(e, p.blurBx!, { ...r, src: v('bloom0') }, ['bloom1']); this.pass(e, p.blurBy!, { ...r, src: v('bloom1') }, ['bloom0']);
     this.pass(e, p.post!, { hdr: v('hdr'), bloom: v('bloom0'), smp: this.lin, U: this.post }, [out], { ts: ts?.last });
   }

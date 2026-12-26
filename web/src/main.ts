@@ -40,7 +40,18 @@ async function main(): Promise<void> {
 
   // Controls
   const modes = $('modes'); MODES.forEach((label, i) => { const b = document.createElement('button'); b.textContent = label; b.type = 'button'; b.setAttribute('aria-pressed', String(i === 0)); b.onclick = () => setMode(i); modes.append(b); });
-  const setMode = (i: number) => { renderer.mode = i; [...modes.children].forEach((b, k) => b.setAttribute('aria-pressed', String(k === i))); };
+  const setMode = (i: number) => { renderer.mode = i; [...modes.children].forEach((b, k) => b.setAttribute('aria-pressed', String(k === i))); split.hidden = i === 0; $('split-name').textContent = MODES[i]!; };
+
+  // Comparison divider: Beauty on the left, the chosen view on the right.
+  const split = $('split');
+  const setSplit = (f: number) => { renderer.split = Math.min(Math.max(f, 0), 1); split.style.left = `${renderer.split * 100}%`; split.style.setProperty('--lean', `${Math.atan(renderer.slope(innerWidth / innerHeight))}rad`); split.setAttribute('aria-valuenow', String(Math.round(renderer.split * 100))); };
+  let grab: number | null = null;
+  split.onpointerdown = (e) => { if (e.button !== 0) return; split.setPointerCapture(e.pointerId); grab = e.clientX - renderer.split * innerWidth; split.classList.add('dragging'); };
+  split.onpointermove = (e) => { if (grab !== null) setSplit((e.clientX - grab) / innerWidth); };
+  split.onpointerup = split.onpointercancel = () => { grab = null; split.classList.remove('dragging'); };
+  split.ondblclick = () => setSplit(0.5);
+  addEventListener('resize', () => setSplit(renderer.split)); setSplit(renderer.split);
+  split.onkeydown = (e) => { const f = { ArrowLeft: renderer.split - 0.02, ArrowRight: renderer.split + 0.02, Home: 0, End: 1 }[e.key]; if (f !== undefined) { e.preventDefault(); setSplit(f); } };
   const pause = $('pause'); const setPaused = (p: boolean) => { paused = p; pause.textContent = p ? 'Play' : 'Pause'; };
   const qSel = $<HTMLSelectElement>('quality'), rSel = $<HTMLSelectElement>('resolution'), sSel = $<HTMLSelectElement>('speed'); qSel.value = quality;
   qSel.onchange = () => { load(qSel.value as QualityName).catch(fail); }; rSel.onchange = () => { scale = +rSel.value; }; sSel.onchange = () => { speed = +sSel.value; }; scale = +rSel.value; speed = +sSel.value;

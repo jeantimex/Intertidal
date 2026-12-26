@@ -8,6 +8,10 @@
   </head>
   <body>
     <canvas id="view" aria-label="Real-time simulation of waves breaking over basalt rocks"></canvas>
+    <div id="split" role="slider" tabindex="0" aria-label="Beauty comparison split" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" hidden>
+      <span class="side left">Beauty</span><span class="side right" id="split-name"></span>
+      <span class="knob" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M9 6l-6 6 6 6M15 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
+    </div>
     <div id="stats"></div>
     <div id="hint">Drag to orbit, scroll to zoom, right-drag to stir, H hides controls</div>
     <div id="controls">

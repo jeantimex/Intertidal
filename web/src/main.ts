@@ -1,4 +1,3 @@
-import './style.css';
 import { Camera } from './render/camera';
 import { Census } from './sim/census';
 import { Gpu } from './core/gpu';
@@ -10,8 +9,9 @@ import { createPanel } from './ui/panel';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('view'), status = $('status'), bar = $('bar');
-const say = (text: string, f = 0) => { status.hidden = false; status.classList.remove('error'); $('message').textContent = text; bar.style.transform = `scaleX(${f})`; };
-const fail = (e: unknown) => { status.hidden = false; status.classList.add('error'); $('message').textContent = e instanceof Error ? e.message : String(e); console.error(e); };
+/** Show the loading screen. `f` is the share of all the loading that is done. */
+const say = (text: string, f: number) => { document.body.classList.add('loading'); status.classList.remove('error'); if ($('message').textContent !== text) $('message').textContent = text; bar.style.strokeDashoffset = String(1 - Math.max(f, 0.06)); };
+const fail = (e: unknown) => { document.body.classList.add('loading'); status.classList.add('error'); $('message').textContent = e instanceof Error ? e.message : String(e); console.error(e); };
 const nextFrame = () => new Promise<number>(requestAnimationFrame);
 
 /** Simulated seconds run before the picture appears, so the first surge is already on its way in. */
@@ -22,7 +22,7 @@ const FILM = 0.5;
 const SCALES = [0.5, 0.75, 1];
 
 async function main(): Promise<void> {
-  say('Starting WebGPU');
+  say('Starting WebGPU', 0);
   const gpu = await Gpu.create(); let lost = false;
   void gpu.device.lost.then((i) => { lost = true; fail(new Error(`The graphics device stopped responding. Reload the page to restart. (${i.message || i.reason})`)); });
   gpu.device.addEventListener('uncapturederror', (e) => console.error(e.error.message));
@@ -31,18 +31,18 @@ async function main(): Promise<void> {
   // Shareable state: ?view=mesh&detail=high&resolution=100. Unknown values are ignored and defaults are left out of the address.
   const query = new URLSearchParams(location.search); const name = (query.get('detail') ?? query.get('quality') ?? '').toLowerCase(); let quality: QualityName = Object.hasOwn(QUALITY, name) ? name as QualityName : 'medium';
   const remember = (key: string, value: string, usual: string) => { const u = new URL(location.href); if (key === 'detail') u.searchParams.delete('quality'); if (value === usual) u.searchParams.delete(key); else u.searchParams.set(key, value); history.replaceState(null, '', u); };
-  const cam = new Camera(); const timer = new Timer(gpu, 3), census = new Census(gpu); say('Compiling shaders'); const renderer = await Renderer.create(gpu, format);
+  const cam = new Camera(); const timer = new Timer(gpu, 3), census = new Census(gpu); say('Compiling shaders', 0.08); const renderer = await Renderer.create(gpu, format);
   let sim!: Sim; let ready = false, paused = false, speed = FILM, scale = SCALES.find((v) => String(v * 100) === query.get('resolution')) ?? 0.75, acc = 0, epoch = 0;
 
-  const fillInlet = async (id: number) => {
+  const fillInlet = async (id: number, from = 0) => {
     const total = Math.round(WARMUP / sim.q.dt);
-    while (sim.steps < total && id === epoch) { for (let i = 0; i < 12; i++) sim.step(); say('Filling the inlet', sim.steps / total); await gpu.device.queue.onSubmittedWorkDone(); await nextFrame(); }
-    if (id === epoch) { status.hidden = true; ready = true; wake(); setTimeout(dropHint, 9000); }
+    while (sim.steps < total && id === epoch) { for (let i = 0; i < 12; i++) sim.step(); say('Filling the inlet', from + (1 - from) * sim.steps / total); await gpu.device.queue.onSubmittedWorkDone(); await nextFrame(); }
+    if (id === epoch) { document.body.classList.remove('loading'); ready = true; wake(); setTimeout(dropHint, 9000); }
   };
   const load = async (q: QualityName) => {
-    const id = ++epoch; ready = false; say('Carving the rock'); quality = q; await gpu.device.queue.onSubmittedWorkDone(); await renderer.rock.bake(QUALITY[q].rockVox, (f) => say('Carving the rock', f));
+    const id = ++epoch; ready = false; say('Carving the rock', 0.15); quality = q; await gpu.device.queue.onSubmittedWorkDone(); await renderer.rock.bake(QUALITY[q].rockVox, (f) => say('Carving the rock', 0.15 + 0.5 * f));
     if (id !== epoch) return; sim?.destroy(); const s = await Sim.create(gpu, QUALITY[q], renderer.rock.view, renderer.lin); if (id !== epoch) { s.destroy(); return; }
-    sim = s; await fillInlet(id);
+    sim = s; await fillInlet(id, 0.65);
   };
   const restart = () => { if (!sim) return; const id = ++epoch; ready = false; sim.reset(); fillInlet(id).catch(fail); };
 
@@ -65,7 +65,7 @@ async function main(): Promise<void> {
   addEventListener('resize', () => setSplit(renderer.split)); setSplit(renderer.split);
   const view = MODES.findIndex((m) => m.toLowerCase() === query.get('view')?.toLowerCase()); if (view > 0) setMode(view);
   split.onkeydown = (e) => { const f = { ArrowLeft: renderer.split - 0.02, ArrowRight: renderer.split + 0.02, Home: 0, End: 1 }[e.key]; if (f !== undefined) { e.preventDefault(); setSplit(f); } };
-  // Fade a closed panel and the credit while nobody is touching anything, and drop the hint after the first drag.
+  // Hide the pointer while nobody is touching anything, and drop the hint after the first drag.
   let rest = 0; const wake = () => { document.body.classList.remove('idle'); clearTimeout(rest); rest = window.setTimeout(() => document.body.classList.add('idle'), 3500); }; for (const e of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(e, wake, { passive: true }); wake();
   const dropHint = () => $('hint').classList.add('gone'); canvas.addEventListener('pointerdown', dropHint);
   addEventListener('keydown', (e) => {
@@ -104,7 +104,7 @@ async function main(): Promise<void> {
     if (lost) return; requestAnimationFrame(loop); const dt = Math.min((now - last) / 1000, 0.1); last = now; if (!ready) { drawn = false; acc = 0; return; }
     fps += ((1 / Math.max(dt, 1e-3)) - fps) * 0.05; let steps = 0; const dts = sim.q.dt; if (!paused) { acc += dt * speed; steps = Math.min(Math.floor(acc / dts + 0.02), 4); acc = steps === 4 ? 0 : acc - steps * dts; }
     draw(steps, cam.update(dt));
-    if (now - shown > 400) { shown = now; const [a, b, c] = timer.ms; panel.showStats(`${Math.round(fps)} fps at ${renderer.width}×${renderer.height}` + (gpu.timestamps ? `\nGPU: step ${a!.toFixed(1)}, surface ${b!.toFixed(1)}, render ${c!.toFixed(1)} ms` : '')); }
+    if (now - shown > 400) { shown = now; const [a, b, c] = timer.ms; panel.showStats(`${Math.round(fps)} fps`, `${renderer.width}×${renderer.height}` + (gpu.timestamps ? `, GPU ${(a! + b! + c!).toFixed(1)} ms` : '')); panel.showGpu(gpu.timestamps ? `Step ${a!.toFixed(1)}, surface ${b!.toFixed(1)}, render ${c!.toFixed(1)} ms` : ''); }
   };
   requestAnimationFrame(loop);
   if (import.meta.env.MODE !== 'production') Object.assign(window, { app: { settings, gpu, cam, renderer, timer, setPaused, setMode, get sim() { return sim; }, get ready() { return ready; }, advance: (seconds: number) => { for (let i = 0; i < Math.round(seconds / sim.q.dt); i++) sim.step(); drawn = false; } } });

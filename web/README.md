@@ -10,7 +10,7 @@ npm run preview  # serve the build
 npm run check    # regression check in headless Chrome, about a minute
 ```
 
-Needs a browser with WebGPU and a reasonably capable graphics card. If it runs slowly, lower **Detail** or **Resolution** in the panel. Both, and the view, are kept in the address: `?view=mesh&detail=high&resolution=100`.
+Needs a browser with WebGPU and a reasonably capable graphics card. If it runs slowly, lower **Detail** or **Resolution** in the settings (the gear at the top left). Both, and the view, are kept in the address: `?view=mesh&detail=high&resolution=100`.
 
 | Input | Action |
 |---|---|
@@ -18,9 +18,9 @@ Needs a browser with WebGPU and a reasonably capable graphics card. If it runs s
 | Right-drag or Shift-drag | Stir the water |
 | `1` to `5` | Beauty, Clay, Particles, Wetness, Mesh |
 | Drag the divider | In any view but Beauty: compare Beauty (left) with that view (right); double-click to centre |
-| Space, `R`, `C`, `S`, `H` | Pause, restart, reset camera, open or close the panel, hide everything |
+| Space, `R`, `C`, `S`, `H` | Pause, restart, reset camera, open or close the settings, hide everything |
 
-The panel also tunes the water (color, clarity, PIC to APIC), and how whitewater forms and looks. **Wave size** 0 is a calm sea with drifting foam. Double-click a name to put its default back.
+The panel also tunes the water (color, clarity, PIC to APIC), and how whitewater forms and looks. **Wave size** 0 is a calm sea with drifting foam. Double-click a row to put its default back; changed values are tinted.
 
 ## How it works
 

@@ -24,7 +24,10 @@ export function lookBlock({ water, foam, bubbles }: Settings): number[] {
   const pick = ratio(water.color, DEFAULTS.water.color), mean = Math.max((pick[0]! + pick[1]! + pick[2]!) / 3, 1e-3);
   const absorb = ABSORB.map((v, i) => v * Math.min(Math.max(Math.max(pick[i]! / mean, 1e-3) ** -0.5, 0.4), 2.5) / water.clarity);
   const scatter = SCATTER.map((v, i) => v * pick[i]! * (absorb[i]! / ABSORB[i]!));
-  return [...scatter, water.ripples, ...absorb, water.reflections, ...ratio(foam.color, DEFAULTS.foam.color), foam.coverage, ...pick.map((v) => Math.min(v, 6)), bubbles.brightness];
+  // How far that moves the colour of deep water, enlarged to suit pale things such as foam. Added, not multiplied: the default has so little
+  // red that a red pick is many times it, which would make patches of thin water glow. Zero at the default colour.
+  const shift = pick.map((v, i) => Math.min(Math.max(5 * SCATTER[i]! * 0.75 / ABSORB[i]! * (v - 1), -0.3), 0.35));
+  return [...scatter, water.ripples, ...absorb, water.reflections, ...ratio(foam.color, DEFAULTS.foam.color), foam.coverage, ...shift, bubbles.brightness];
 }
 
 /** Behaviour of whitewater and particles, laid out like the end of `Params` in common.wgsl. */

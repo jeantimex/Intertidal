@@ -1,6 +1,6 @@
 // Beauty: wet and dry rock, water, foam and distance haze.
 /// Foam colour by thickness: a film takes the colour of the water, a pile scatters light until it is white.
-fn foam_tint(k: f32) -> vec3f { return V.foamTint * mix(mix(vec3f(0.13, 0.33, 0.37), vec3f(0.42, 0.57, 0.63), step2(0.0, 0.5, k)), vec3f(0.68, 0.73, 0.77), step2(0.4, 1.0, k)); }
+fn foam_tint(k: f32) -> vec3f { return V.foamTint * mix(mix(max(vec3f(0.13, 0.33, 0.37) + V.tint, vec3f(0.03)), vec3f(0.42, 0.57, 0.63) + V.tint * 0.4, step2(0.0, 0.5, k)), vec3f(0.68, 0.73, 0.77), step2(0.4, 1.0, k)); }
 fn foam_light(n: vec3f, sh: f32) -> vec3f { return ambient(n) * 0.95 + SUN * (max(dot(n, SUN_DIR) * 1.0 + 0.02, 0.0) * 0.185 * sh); }
 fn view_beauty(s: Surf) -> vec3f {
   var c = vec3f(0); let grain = mix(0.55 + 0.75 * s.cell, 1.0, 0.5 * step2(0.4, 1.4, s.wide)); // fine foam is itself made of tiny bubbles, with thin gaps between them

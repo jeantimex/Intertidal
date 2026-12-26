@@ -4,7 +4,7 @@ import { Gpu } from './core/gpu';
 import { MODES, Renderer } from './render/renderer';
 import { QUALITY, Sim, type QualityName } from './sim/sim';
 import { Timer } from './core/timer';
-import { settings } from './settings';
+import { dayOf, settings, sunAt } from './settings';
 import { createPanel } from './ui/panel';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,6 +19,8 @@ const WARMUP = 1.6;
 const SEA = 0.34;
 /** The inlet is only a few metres wide, so waves at their physical rate look rushed. Normal speed on screen is half of it. */
 const FILM = 0.5;
+/** Seconds from sunrise to sunset when the sun moves by itself. */
+const DAY = 60;
 const SCALES = [0.5, 0.75, 1];
 
 async function main(): Promise<void> {
@@ -32,7 +34,7 @@ async function main(): Promise<void> {
   const query = new URLSearchParams(location.search); const name = (query.get('detail') ?? query.get('quality') ?? '').toLowerCase(); let quality: QualityName = Object.hasOwn(QUALITY, name) ? name as QualityName : 'medium';
   const remember = (key: string, value: string, usual: string) => { const u = new URL(location.href); if (key === 'detail') u.searchParams.delete('quality'); if (value === usual) u.searchParams.delete(key); else u.searchParams.set(key, value); history.replaceState(null, '', u); };
   const cam = new Camera(); const timer = new Timer(gpu, 3), census = new Census(gpu); say('Compiling shaders', 0.08); const renderer = await Renderer.create(gpu, format);
-  let sim!: Sim; let ready = false, paused = false, speed = FILM, scale = SCALES.find((v) => String(v * 100) === query.get('resolution')) ?? 0.75, acc = 0, epoch = 0;
+  let sim!: Sim; let ready = false, paused = false, speed = FILM, scale = SCALES.find((v) => String(v * 100) === query.get('resolution')) ?? 0.75, acc = 0, epoch = 0, day = 0;
 
   const fillInlet = async (id: number, from = 0) => {
     const total = Math.round(WARMUP / sim.q.dt);
@@ -48,7 +50,7 @@ async function main(): Promise<void> {
 
   // Controls
   const panel = createPanel({
-    views: MODES, detail: quality, resolution: scale, setView: (i) => setMode(i), togglePause: () => setPaused(!paused), restart, resetCamera: () => cam.home(), setSpeed: (v) => { speed = v * FILM; },
+    views: MODES, detail: quality, resolution: scale, setView: (i) => setMode(i), togglePause: () => setPaused(!paused), restart, resetCamera: () => cam.home(), setSpeed: (v) => { speed = v * FILM; }, setCycle: (on) => { renderer.drifting = on; if (on) day = dayOf(settings.light.direction); },
     setDetail: (v) => { remember('detail', v, 'medium'); load(v as QualityName).catch(fail); }, setResolution: (v) => { scale = v; remember('resolution', String(v * 100), '75'); },
   });
   const setMode = (i: number) => { renderer.mode = i; panel.showView(i); split.hidden = i === 0; $('split-name').textContent = MODES[i]!; remember('view', MODES[i]!.toLowerCase(), 'beauty'); };
@@ -103,8 +105,9 @@ async function main(): Promise<void> {
   const loop = (now: number) => {
     if (lost) return; requestAnimationFrame(loop); const dt = Math.min((now - last) / 1000, 0.1); last = now; if (!ready) { drawn = false; acc = 0; return; }
     fps += ((1 / Math.max(dt, 1e-3)) - fps) * 0.05; let steps = 0; const dts = sim.q.dt; if (!paused) { acc += dt * speed; steps = Math.min(Math.floor(acc / dts + 0.02), 4); acc = steps === 4 ? 0 : acc - steps * dts; }
+    if (renderer.drifting && !paused) { day = (day + dt / DAY) % 1; Object.assign(settings.light, sunAt(day)); }
     draw(steps, cam.update(dt));
-    if (now - shown > 400) { shown = now; const [a, b, c] = timer.ms; panel.showStats(`${Math.round(fps)} fps`, `${renderer.width}×${renderer.height}` + (gpu.timestamps ? `, GPU ${(a! + b! + c!).toFixed(1)} ms` : '')); panel.showGpu(gpu.timestamps ? `Step ${a!.toFixed(1)}, surface ${b!.toFixed(1)}, render ${c!.toFixed(1)} ms` : ''); }
+    if (now - shown > 400) { shown = now; if (renderer.drifting) panel.showSun(); const [a, b, c] = timer.ms; panel.showStats(`${Math.round(fps)} fps`, `${renderer.width}×${renderer.height}` + (gpu.timestamps ? `, GPU ${(a! + b! + c!).toFixed(1)} ms` : '')); panel.showGpu(gpu.timestamps ? `Step ${a!.toFixed(1)}, surface ${b!.toFixed(1)}, render ${c!.toFixed(1)} ms` : ''); }
   };
   requestAnimationFrame(loop);
   if (import.meta.env.MODE !== 'production') Object.assign(window, { app: { settings, gpu, cam, renderer, timer, setPaused, setMode, get sim() { return sim; }, get ready() { return ready; }, advance: (seconds: number) => { for (let i = 0; i < Math.round(seconds / sim.q.dt); i++) sim.step(); drawn = false; } } });

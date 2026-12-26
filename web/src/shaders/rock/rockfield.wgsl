@@ -10,7 +10,7 @@ fn rock_far_t(o: vec3f, d: vec3f, t0: f32, t1: f32) -> f32 {
 }
 fn sun_rock(p: vec3f) -> f32 {
   var t = 0.008; var s = 1.0;
-  for (var i = 0; i < 40 && t < 1.0; i++) { let q = p + SUN_DIR * t; if (q.z > 0.95) { break; } let d = rock_sd(q); s = min(s, d * 26.0 / t); if (s < 0.01) { return 0.0; } t += clamp(d * 0.8, 0.004, 0.06); }
+  for (var i = 0; i < 40 && t < 1.0; i++) { let q = p + V.sunDir * t; if (q.z > 0.95) { break; } let d = rock_sd(q); s = min(s, d * 26.0 / t); if (s < 0.01) { return 0.0; } t += clamp(d * 0.8, 0.004, 0.06); }
   return clamp(s, 0.0, 1.0);
 }
 fn rock_ao(p: vec3f, n: vec3f) -> f32 { var o = 0.0; var w = 1.0; for (var i = 1; i < 6; i++) { let h = 0.012 * f32(i * i) * 0.45; o += w * max(h - rock_sd(p + n * h), 0.0) / h; w *= 0.75; } return clamp(1.0 - 0.33 * o, 0.0, 1.0); }
@@ -20,4 +20,4 @@ fn rock_albedo(p: vec3f, m: f32) -> vec3f {
   return mix(mix(slab, crust, m), vec3f(0.095, 0.068, 0.045), 0.35 * step2(0.25, 0.5, fbm(p * 7.0 + 30.0, 2)));
 }
 /// Cheap radiance of rock seen by reflected or refracted rays.
-fn rock_far(p: vec3f) -> vec3f { let n = rock_n(p, 0.006); let m = step2(-0.12, 0.16, fbm(p * vec3f(3.2, 4.6, 6.0) + vec3f(7, 1, 3), 3)); let c = rock_albedo(p, m) * (0.75 + 0.35 * noise(p * 95.0)); return c * 0.75 * (ambient(n) * 0.55 + SUN * (max(dot(n, SUN_DIR), 0.0) * 0.25)); }
+fn rock_far(p: vec3f) -> vec3f { let n = rock_n(p, 0.006); let m = step2(-0.12, 0.16, fbm(p * vec3f(3.2, 4.6, 6.0) + vec3f(7, 1, 3), 3)); let c = rock_albedo(p, m) * (0.75 + 0.35 * noise(p * 95.0)); return c * 0.75 * (ambient(n) * 0.55 + V.sun * (max(dot(n, V.sunDir), 0.0) * 0.25)); }

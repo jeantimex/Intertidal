@@ -1,7 +1,7 @@
 import type { Camera } from './camera';
 import type { Draw, Gpu, Resources } from '../core/gpu';
 import type { Sim } from '../sim/sim';
-import { lookBlock, settings } from '../settings';
+import { lightBlock, lookBlock, settings } from '../settings';
 import { RockVolume } from './rock';
 
 export const MODES = ['Beauty', 'Clay', 'Particles', 'Wetness', 'Mesh'] as const;
@@ -19,11 +19,11 @@ interface Target { tex: GPUTexture; view: GPUTextureView }
 
 export class Renderer {
   mode = 0; /** Fraction of the width, from the left, that stays Beauty when another mode is chosen. */ split = 0.36; width = 0; height = 0;
-  private samples = 0; /** Camera of the last rock pass, if its image can be reused, and how many samples that image counted for. */ private prev: number[] | null = null; private carried = 0; private turn = 0; private flip = 0; private t: Record<string, Target> = {}; private rockSeen = 0; readonly rock: RockVolume;
+  private samples = 0; /** Camera of the last rock pass, if its image can be reused, and how many samples that image counted for. */ private prev: number[] | null = null; private carried = 0; private turn = 0; private flip = 0; private t: Record<string, Target> = {}; private rockSeen = 0; private lit = ''; /** The sun is drifting by itself: slow enough for the kept rock picture to follow. */ drifting = false; readonly rock: RockVolume;
   private readonly view: GPUBuffer; private readonly post: GPUBuffer; readonly lin: GPUSampler; private p!: Record<string, Draw>;
 
   private constructor(private readonly gpu: Gpu) {
-    this.rock = new RockVolume(gpu); this.view = gpu.uniform('view', 224); this.post = gpu.uniform('post', 32);
+    this.rock = new RockVolume(gpu); this.view = gpu.uniform('view', 304); this.post = gpu.uniform('post', 32);
     this.lin = gpu.device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
   }
 
@@ -60,10 +60,10 @@ export class Renderer {
   }
 
   frame(e: GPUCommandEncoder, sim: Sim, cam: Camera, moved: boolean, out: GPUTextureView, outSize: [number, number], ts?: { first: GPURenderPassTimestampWrites; last: GPURenderPassTimestampWrites }): void {
-    const { gpu, p, t } = this; if (this.rockSeen !== this.rock.version) { this.rockSeen = this.rock.version; this.samples = 0; this.prev = null; } if (moved) this.samples = 0; if (this.samples === 0) this.carried = this.prev ? HISTORY : 0; const px = 2 * Math.tan(cam.fov / 2) / this.height; const f0 = this.samples; const n = f0 ? 1 + Math.floor((f0 - 1) / TURNS) : 0, phase = f0 ? (f0 - 1) % TURNS : this.turn++ % TURNS; // f0 counts frames, n samples per tile
+    const { gpu, p, t } = this; if (this.rockSeen !== this.rock.version) { this.rockSeen = this.rock.version; this.samples = 0; this.prev = null; } const light = lightBlock(settings), lit = light.join(); if (lit !== this.lit) { this.lit = lit; this.samples = 0; if (!this.drifting) this.prev = null; } if (moved) this.samples = 0; if (this.samples === 0) this.carried = this.prev ? HISTORY : 0; const px = 2 * Math.tan(cam.fov / 2) / this.height; const f0 = this.samples; const n = f0 ? 1 + Math.floor((f0 - 1) / TURNS) : 0, phase = f0 ? (f0 - 1) % TURNS : this.turn++ % TURNS; // f0 counts frames, n samples per tile
     const jitter = n ? [halton(n, 2) - 0.5, halton(n, 3) - 0.5] : [0, 0]; const rd = Math.sqrt(2.5e6 / sim.maxD);
     gpu.device.queue.writeBuffer(this.view, 0, new Float32Array([...cam.eye, sim.time, ...cam.fwd, this.mode, ...cam.right, px, ...cam.up, n, this.width, this.height, ...jitter, 0.00095 * rd * settings.foam.size, 0.85 * settings.spray.size, this.split * this.width, this.slope(this.width / this.height),
-      ...(this.prev ?? [...cam.eye, 0, ...cam.fwd, 0, ...cam.right, 0, ...cam.up, 0]).with(3, this.carried).with(7, phase), ...lookBlock(settings)]));
+      ...(this.prev ?? [...cam.eye, 0, ...cam.fwd, 0, ...cam.right, 0, ...cam.up, 0]).with(3, this.carried).with(7, phase), ...lookBlock(settings), ...light]));
     gpu.device.queue.writeBuffer(this.post, 0, new Float32Array([...outSize, this.mode, this.split, this.slope(outSize[0] / outSize[1]), 0, 0, 0]));
     const v = (name: string) => t[name]!.view; const r: Resources = { ...sim.res, V: this.view, lin: this.lin, smp: this.lin, rockTex: this.rock.view, surfTex: sim.view(sim.surfTex), occTex: sim.view(sim.occTex), volTex: sim.view(sim.volTex) };
     if (n < ROCK_SAMPLES) { const a = this.flip, b = 1 - a; this.pass(e, p.rock!, { ...r, pDry: v(`dry${a}`), pWet: v(`wet${a}`), pMisc: v(`misc${a}`), pT: v(`rock${a}`), pN: v('n') }, [`dry${b}`, `wet${b}`, `misc${b}`, `rock${b}`]); this.flip = b; this.samples++; this.prev = [...cam.eye, 0, ...cam.fwd, 0, ...cam.right, 0, ...cam.up, 0]; }

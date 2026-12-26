@@ -18,7 +18,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @
   let mode = mode_at(i.pos.xy); if (mode >= 3.0) { discard; }
   if (mode == 1.0) { return vec4f(vec3f(0.62 * (0.50 + 0.22 * n.z + 0.62 * max(dot(n, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0))), cov); }
   if (mode == 2.0) { return vec4f(mix(vec3f(1.0, 0.30, 0.04), vec3f(1.0, 0.92, 0.55), clamp(i.s.w / 3.0, 0.0, 1.0)) * (0.35 + 0.65 * nz), cov); }
-  let up = step2(-0.2, 0.9, -n.z); let h9 = hash1(i.id ^ 9u); let gl = min(ggx(n, -dir, SUN_DIR, 0.2) * 0.10 + 0.05 * pow(hash1(i.id ^ 5u), 6.0), 1.5);
-  let c = vec3f(0.62, 0.72, 0.78) * (0.34 + 0.42 * up * up + 0.35 * h9 * h9 * h9) + SUN * gl + vec3f(0.5, 0.58, 0.66) * schlick(nz, 0.03) * 0.25;
+  let up = step2(-0.2, 0.9, -n.z); let h9 = hash1(i.id ^ 9u); let gl = min(ggx(n, -dir, V.sunDir, 0.2) * 0.10 + 0.05 * pow(hash1(i.id ^ 5u), 6.0), 1.5);
+  let c = vec3f(0.62, 0.72, 0.78) * (0.34 + 0.42 * up * up + 0.35 * h9 * h9 * h9) * (0.4 * V.skyLight + 0.6 * V.sunIn) + V.sun * gl + vec3f(0.5, 0.58, 0.66) * schlick(nz, 0.03) * 0.25 * V.skyLight;
   return vec4f(c, cov * blur * i.dim * touch * (0.55 - 0.25 * nz));
 }

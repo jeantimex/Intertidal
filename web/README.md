@@ -20,7 +20,7 @@ Needs a browser with WebGPU and a reasonably capable graphics card. If it runs s
 | Drag the divider | In any view but Beauty: compare Beauty (left) with that view (right); double-click to centre |
 | Space, `R`, `C`, `S`, `H` | Pause, restart, reset camera, open or close the settings, hide everything |
 
-The panel also tunes the water (color, clarity, PIC to APIC), and how whitewater forms and looks. **Wave size** 0 is a calm sea with drifting foam. Double-click a row to put its default back; changed values are tinted.
+The panel also tunes the water (color, clarity, PIC to APIC), the sun (direction, height, strength, or a day cycle), and how whitewater forms and looks. **Wave size** 0 is a calm sea with drifting foam. Double-click a row to put its default back; changed values are tinted.
 
 ## How it works
 

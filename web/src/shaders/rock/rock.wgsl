@@ -73,14 +73,14 @@ fn in_sight(d: vec3f, t0: f32, t1: f32) -> bool {
     let g = max(V.px * t, 0.0003); let c0 = 0.6 * noise(p * 700.0) + 0.55 * noise(p * 1500.0); let gr = vec3f(0.6 * noise((p + vec3f(g, 0, 0)) * 700.0) + 0.55 * noise((p + vec3f(g, 0, 0)) * 1500.0), 0.6 * noise((p + vec3f(0, g, 0)) * 700.0) + 0.55 * noise((p + vec3f(0, g, 0)) * 1500.0), 0.6 * noise((p + vec3f(0, 0, g)) * 700.0) + 0.55 * noise((p + vec3f(0, 0, g)) * 1500.0)) - c0;
     let fine = normalize(n - (gr - n * dot(gr, n)) * (0.0009 / g) * mix(0.6, 0.85, m)); let v = -d;
     let cav = clamp(0.80 + 55.0 * detail(p, m), 0.25, 1.0); ao = rock_ao(p + nc * 0.004, nc) * cav; var sh = sun_rock(p + nc * 0.010); var near = 1.0;
-    for (var i = 1; i < 11; i++) { let s = 0.0003 * f32(i * i) + 0.0012; near = min(near, 0.55 + 9.0 * full(p + n * 0.0012 + SUN_DIR * s, m) / s); } sh *= clamp(near, 0.0, 1.0); // fine relief shadows itself
+    for (var i = 1; i < 11; i++) { let s = 0.0003 * f32(i * i) + 0.0012; near = min(near, 0.55 + 9.0 * full(p + n * 0.0012 + V.sunDir * s, m) / s); } sh *= clamp(near, 0.0, 1.0); // fine relief shadows itself
     var occ = 0.0; for (var i = 1; i < 5; i++) { let s = 0.0035 * f32(i * i) * 0.5 + 0.001; occ += max(s - full(p + n * s, m), 0.0) / s; } ao *= clamp(1.12 - 0.36 * occ, 0.12, 1.0);
-    let alb = rock_albedo(p, m) * (1.0 + 0.3 * noise(p * 800.0)); let lit = ambient(fine) * ao + SUN * (max(dot(fine, SUN_DIR), 0.0) * sh);
-    dry = alb * 0.52 * lit + SUN * (sh * ggx(fine, v, SUN_DIR, 0.55) * 0.035);
+    let alb = rock_albedo(p, m) * (1.0 + 0.3 * noise(p * 800.0)); let lit = ambient(fine) * ao + V.sun * (max(dot(fine, V.sunDir), 0.0) * sh);
+    dry = alb * 0.52 * lit + V.sun * (sh * ggx(fine, v, V.sunDir, 0.55) * 0.035);
     let nw = normalize(n * 0.2 + fine * 0.8); let r = reflect(d, nw); wet = alb * 0.22 * lit + sky(r) * (schlick(dot(nw, v), 0.022) * ao * step2(-0.25, 0.35, dot(r, n)) * 0.6);
     let cs = p * 430.0 + vec3f(noise(p * 300.0), noise(p * 300.0 + 9.0), noise(p * 300.0 + 19.0)) * 0.9; let ci = vec3i(floor(cs)); let hh = hash3(ci.x, ci.y, ci.z); let u = vec3f(vec3u(hh & 1023u, (hh >> 10u) & 1023u, (hh >> 20u) & 1023u)) / 511.5 - 1.0;
-    let nf = normalize(n * 0.8 + fine * 0.2 + u * 0.45); let fr = schlick(dot(normalize(v + SUN_DIR), v), 0.025);
-    wet += min(SUN * (max(sh, 0.55) * step2(-0.25, 0.35, noise(p * 21.0)) * (ggx(nf, v, SUN_DIR, 0.05) * 0.9 + ggx(nw, v, SUN_DIR, 0.25) * 0.14) * fr), vec3f(9));
+    let nf = normalize(n * 0.8 + fine * 0.2 + u * 0.45); let fr = schlick(dot(normalize(v + V.sunDir), v), 0.025);
+    wet += min(V.sun * (max(sh, 0.55) * step2(-0.25, 0.35, noise(p * 21.0)) * (ggx(nf, v, V.sunDir, 0.05) * 0.9 + ggx(nw, v, V.sunDir, 0.25) * 0.14) * fr), vec3f(9));
     off = 0.22 * noise(p * 38.0) + 0.10 * noise(p * 120.0);
     let cn = normalize(n * 0.7 + fine * 0.3); clay = mix(0.165, 0.085, m) * ao * (0.50 + 0.22 * cn.z + 0.62 * max(dot(cn, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0));
   } else { dry = backdrop(d); wet = dry; }

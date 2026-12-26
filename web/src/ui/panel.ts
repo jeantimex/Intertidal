@@ -4,10 +4,10 @@ import { settings, type Settings } from '../settings';
 /** What the panel needs from the app. */
 export interface Hooks {
   views: readonly string[]; detail: string; resolution: number;
-  setView(i: number): void; setDetail(name: string): void; setResolution(scale: number): void; setSpeed(v: number): void;
+  setView(i: number): void; setDetail(name: string): void; setResolution(scale: number): void; setSpeed(v: number): void; setCycle(on: boolean): void;
   togglePause(): void; restart(): void; resetCamera(): void;
 }
-export interface Panel { toggle(open?: boolean): void; showView(i: number): void; showPaused(p: boolean): void; showStats(fps: string, detail: string): void; showGpu(tip: string): void }
+export interface Panel { toggle(open?: boolean): void; showView(i: number): void; showPaused(p: boolean): void; showStats(fps: string, detail: string): void; showGpu(tip: string): void; showSun(): void }
 
 const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
 const PAUSE = icon('<path d="M8 5v14M16 5v14" />'), PLAY = icon('<path d="M8 5l11 7-11 7z" fill="currentColor" />');
@@ -57,6 +57,13 @@ export function createPanel(hooks: Hooks): Panel {
   slide(water, 'water', 'reflections', 'Reflections', 3, 'Strength of sky and rock reflections.');
   slide(water, 'water', 'ripples', 'Ripples', 3, 'Fine ripples on the surface.');
 
+  const sun = group('Sun', gui); const day = { cycle: 'off' };
+  choose(sun, day, 'cycle', 'Day cycle', 'Lets the sun rise, cross the sky and set, over and over.', { Off: 'off', On: 'on' }, (v: string) => hooks.setCycle(v === 'on'));
+  const course = [finish(sun.add(settings.light, 'direction', -180, 180, 1).decimals(0), 'Direction', 'Where the sun stands. 0 is straight ahead, 180 is behind you.'), finish(sun.add(settings.light, 'height', 2, 85, 1).decimals(0), 'Height', 'Low gives long shadows and golden light.')];
+  const cycle = sun.controllers.find((c) => c.property === 'cycle')!; course.forEach((c) => c.domElement.addEventListener('pointerdown', () => { if (day.cycle === 'on') cycle.setValue('off'); })); // taking hold of the sun stops its drift
+  slide(sun, 'light', 'sun', 'Sunlight', 2, 'Strength of the direct sun. 0 is overcast.');
+  slide(sun, 'light', 'sky', 'Sky light', 2, 'Soft light from the sky, which fills the shadows.', 0.1);
+
   const white = group('Whitewater', gui);
   const birth = group('Emission', white, false);
   slide(birth, 'emission', 'amount', 'Amount', 3, 'How much whitewater forms.');
@@ -95,6 +102,7 @@ export function createPanel(hooks: Hooks): Panel {
     showView: (i) => { [...views.children].forEach((b, k) => b.setAttribute('aria-pressed', String(k === i))); about.textContent = VIEW_TIPS[i]!; },
     showPaused: (p) => { pause.innerHTML = p ? `${PLAY}Play` : `${PAUSE}Pause`; pause.title = `${p ? 'Play' : 'Pause'} (Space)`; },
     showStats: (fps, detail) => { rate.textContent = fps; stats.textContent = detail; },
+    showSun: () => course.forEach((c) => c.updateDisplay()),
     showGpu: (tip) => { stats.title = tip; },
   };
   panel.showView(0); panel.showPaused(false); return panel;

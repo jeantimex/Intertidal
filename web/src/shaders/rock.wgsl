@@ -1,10 +1,19 @@
-// Rock is static: accumulate jittered samples while the camera rests, storing dry, wet and clay looks separately.
+// Rock is static, so earlier samples stay useful: jittered ones add up while the camera rests, and are looked up at their
+// previous screen position while it moves. Without that, pixel-sized wet glints flicker. Dry, wet and clay looks are separate.
 @group(0) @binding(0) var pDry: texture_2d<f32>;
 @group(0) @binding(1) var pWet: texture_2d<f32>;
 @group(0) @binding(2) var pMisc: texture_2d<f32>;
 @group(0) @binding(3) var pT: texture_2d<f32>;
 struct Out { @location(0) dry: vec4f, @location(1) wet: vec4f, @location(2) misc: vec4f, @location(3) t: vec4f }
 fn full(p: vec3f, m: f32) -> f32 { return rock_sd(p) - detail(p, m); }
+/// Catmull-Rom lookup; plain bilinear would blur a little more on every moving frame.
+fn sharp(tex: texture_2d<f32>, xy: vec2f) -> vec4f {
+  let c = floor(xy - 0.5) + 0.5; let f = xy - c; let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f);
+  let w = w1 + w2; let a = (c - 1.0) / V.res; let m = (c + w2 / w) / V.res; let z = (c + 2.0) / V.res;
+  let s = textureSampleLevel(tex, lin, m, 0.0) * w.x * w.y + textureSampleLevel(tex, lin, vec2f(a.x, m.y), 0.0) * w0.x * w.y + textureSampleLevel(tex, lin, vec2f(z.x, m.y), 0.0) * w3.x * w.y
+    + textureSampleLevel(tex, lin, vec2f(m.x, a.y), 0.0) * w.x * w0.y + textureSampleLevel(tex, lin, vec2f(m.x, z.y), 0.0) * w.x * w3.y;
+  return s / (w.x * w.y + (w0.x + w3.x) * w.y + w.x * (w0.y + w3.y));
+}
 @fragment fn main(@builtin(position) fc: vec4f) -> Out {
   let ip = vec2i(fc.xy); let d = ray(fc.xy + V.jitter); var out: Out; let k = V.samples;
   var t = 1e4; var m = 0.0; let b = box(V.eye, safe_inv(d), ROCK_ORG + 0.004, ROCK_ORG + ROCK_SIZE - 0.004);
@@ -37,6 +46,16 @@ fn full(p: vec3f, m: f32) -> f32 { return rock_sd(p) - detail(p, m); }
     let cn = normalize(n * 0.7 + fine * 0.3); clay = mix(0.165, 0.085, m) * ao * (0.50 + 0.22 * cn.z + 0.62 * max(dot(cn, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0));
   } else { dry = mix(vec3f(0.10, 0.19, 0.27), vec3f(0.22, 0.32, 0.40), step2(-0.3, 0.3, noise(d * 60.0))); if (d.z > 0.0) { dry = sky(d); } wet = dry; }
   out.dry = vec4f(dry, 1); out.wet = vec4f(wet, off); out.misc = vec4f(clay, ao, select(0.0, 1.0, t < 1e3), 1); out.t = vec4f(t, 0, 0, 1);
-  if (k > 0.0) { let w = 1.0 / (k + 1.0); out.dry = mix(textureLoad(pDry, ip, 0), out.dry, w); out.wet = mix(textureLoad(pWet, ip, 0), out.wet, w); out.misc = mix(textureLoad(pMisc, ip, 0), out.misc, w); out.t = textureLoad(pT, ip, 0); }
+  if (k == 0.0 && V.history > 0.0 && t < 1e3) {
+    let e = V.eye + d * t - V.prevEye; let z = dot(e, V.prevFwd); let xy = vec2f(dot(e, V.prevRight), -dot(e, V.prevUp)) / (z * V.px) + V.res * 0.5;
+    if (z > 0.05 && all(xy > vec2f(1)) && all(xy < V.res - 1.0)) {
+      let was = textureLoad(pT, vec2i(xy), 0).r; let dist = length(e);
+      if (abs(was - dist) < 0.025 * dist) { // same surface, not something it was hidden behind
+        let w = 0.10; out.dry = mix(max(sharp(pDry, xy), vec4f(0)), out.dry, w); let o = sharp(pWet, xy);
+        out.wet = vec4f(mix(max(o.rgb, vec3f(0)), min(out.wet.rgb, vec3f(3)), w), mix(o.a, out.wet.a, w)); out.misc = mix(textureSampleLevel(pMisc, lin, xy / V.res, 0.0), out.misc, w);
+      }
+    }
+  }
+  if (k > 0.0) { let w = 1.0 / (k + 1.0 + V.history); out.dry = mix(textureLoad(pDry, ip, 0), out.dry, w); out.wet = mix(textureLoad(pWet, ip, 0), out.wet, w); out.misc = mix(textureLoad(pMisc, ip, 0), out.misc, w); out.t = textureLoad(pT, ip, 0); }
   return out;
 }

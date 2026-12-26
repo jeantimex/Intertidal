@@ -48,7 +48,7 @@ export class Sim {
     buf('A', N * 16); buf('R', N * 8); buf('list', N * 4 + 16); buf('cnt', 16); buf('args', 32, GPUBufferUsage.INDIRECT); buf('S', 16);
     buf('acc', (A + W) * 4); buf('raft', A * 4); buf('wet', W * 4); buf('head', 16);
     buf('dens', R * 4); buf('surf', R * 4); buf('surf2', R * 4); buf('packed', R * 2);
-    buf('drops', MAX_DROPS * 32); buf('foam', this.maxD * 4); buf('draw', 32, GPUBufferUsage.INDIRECT);
+    buf('drops', MAX_DROPS * 32); buf('foam', this.maxD * 4); buf('draw', 48, GPUBufferUsage.INDIRECT);
     const tex = (label: string, size: Vec3, format: GPUTextureFormat, usage: number) => { const t = gpu.device.createTexture({ label, size, dimension: '3d', format, usage: usage | GPUTextureUsage.TEXTURE_BINDING }); this.owned.push(t); return t; };
     this.surfTex = tex('surface', this.rn, 'r16float', GPUTextureUsage.COPY_DST); this.occTex = tex('occupancy', this.rn.map((v) => Math.ceil(v / 8)) as Vec3, 'rgba16float', GPUTextureUsage.STORAGE_BINDING);
     this.volTex = tex('volume', this.wn, 'rgba16float', GPUTextureUsage.STORAGE_BINDING);
@@ -108,7 +108,7 @@ export class Sim {
 
   /** Build the render surface and the droplet and foam lists from the current state. */
   surface(e: GPUCommandEncoder, timestampWrites?: GPUComputePassTimestampWrites): void {
-    const { gpu, k, res: r, rn } = this; this.upload(); e.clearBuffer(r.dens as GPUBuffer); gpu.device.queue.writeBuffer(r.draw as GPUBuffer, 0, new Uint32Array([4, 0, 0, 0, 4, 0, 0, 0]));
+    const { gpu, k, res: r, rn } = this; this.upload(); e.clearBuffer(r.dens as GPUBuffer); gpu.device.queue.writeBuffer(r.draw as GPUBuffer, 0, new Uint32Array([4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]));
     const p = e.beginComputePass({ timestampWrites }); gpu.run(p, k.splat!, r, linear(this.maxP)); gpu.run(p, k.resolve!, r, rn);
     gpu.run(p, k.blur!, { ...r, a: r.surf!, b: r.surf2! }, rn); gpu.run(p, k.blur!, { ...r, a: r.surf2!, b: r.surf! }, rn);
     gpu.run(p, k.pack!, { ...r, a: r.surf! }, [rn[0] / 2, rn[1], rn[2]]); gpu.run(p, k.occ!, { ...r, a: r.surf!, tex: this.view(this.occTex) }, [this.occTex.width, this.occTex.height, this.occTex.depthOrArrayLayers]);

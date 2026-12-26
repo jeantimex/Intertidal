@@ -5,6 +5,8 @@ import type { Sim } from './sim';
 export const MODES = ['Beauty', 'Clay', 'Particles', 'Wetness'] as const;
 /** Jittered rock samples accumulated while the camera rests. */
 const ROCK_SAMPLES = 24;
+/** Samples the image is taken to be worth when the camera stops, so it settles instead of starting over. */
+const HISTORY = 6;
 const SPLIT_LEAN = Math.tan(12 * Math.PI / 180);
 const ROCK_ORG = [-0.92, -0.30, 0.0], ROCK_SIZE = [3.84, 3.60, 0.96] as const;
 const HDR: GPUTextureFormat = 'rgba16float';
@@ -14,11 +16,11 @@ interface Target { tex: GPUTexture; view: GPUTextureView }
 
 export class Renderer {
   mode = 0; /** Fraction of the width, from the left, that stays Beauty when another mode is chosen. */ split = 0.5; width = 0; height = 0;
-  private samples = 0; private flip = 0; private t: Record<string, Target> = {}; private rockTex?: GPUTexture; private rockView!: GPUTextureView; private rockVox = 0;
+  private samples = 0; /** Camera of the last rock pass, if its image can be reused, and how many samples that image counted for. */ private prev: number[] | null = null; private carried = 0; private flip = 0; private t: Record<string, Target> = {}; private rockTex?: GPUTexture; private rockView!: GPUTextureView; private rockVox = 0;
   private readonly view: GPUBuffer; private readonly post: GPUBuffer; private readonly lin: GPUSampler; private p!: Record<string, Draw>;
 
   private constructor(private readonly gpu: Gpu) {
-    this.view = gpu.uniform('view', 96); this.post = gpu.uniform('post', 32);
+    this.view = gpu.uniform('view', 160); this.post = gpu.uniform('post', 32);
     this.lin = gpu.device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
   }
 
@@ -51,11 +53,11 @@ export class Renderer {
       e.copyBufferToTexture({ buffer: packed, bytesPerRow: size[0] * 2, rowsPerImage: size[1] }, { texture: tex, origin: [0, 0, z] }, [size[0], size[1], slab]); gpu.device.queue.submit([e.finish()]);
       if (z % 32 === 0) { await gpu.device.queue.onSubmittedWorkDone(); progress(z / size[2]); }
     }
-    await gpu.device.queue.onSubmittedWorkDone(); packed.destroy(); S.destroy(); this.rockTex?.destroy(); this.rockTex = tex; this.rockView = tex.createView(); this.rockVox = vox; this.samples = 0;
+    await gpu.device.queue.onSubmittedWorkDone(); packed.destroy(); S.destroy(); this.rockTex?.destroy(); this.rockTex = tex; this.rockView = tex.createView(); this.rockVox = vox; this.samples = 0; this.prev = null;
   }
 
   resize(w: number, h: number): void {
-    if (w === this.width && h === this.height) return; this.width = w; this.height = h; this.samples = 0; Object.values(this.t).forEach((t) => t.tex.destroy()); this.t = {};
+    if (w === this.width && h === this.height) return; this.width = w; this.height = h; this.samples = 0; this.prev = null; Object.values(this.t).forEach((t) => t.tex.destroy()); this.t = {};
     const mk = (name: string, format: GPUTextureFormat, div = 1) => { const tex = this.gpu.device.createTexture({ label: name, size: [Math.ceil(w / div), Math.ceil(h / div)], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }); this.t[name] = { tex, view: tex.createView() }; };
     for (const i of [0, 1]) { mk(`dry${i}`, HDR); mk(`wet${i}`, HDR); mk(`misc${i}`, HDR); mk(`rock${i}`, 'r32float'); mk(`wide${i}`, 'r16float', 4); mk(`bloom${i}`, HDR, 4); }
     mk('n', HDR); mk('depth', 'r32float'); mk('foam', 'r16float'); mk('hdr', HDR);
@@ -67,12 +69,13 @@ export class Renderer {
   }
 
   frame(e: GPUCommandEncoder, sim: Sim, cam: Camera, moved: boolean, out: GPUTextureView, outSize: [number, number], ts?: { first: GPURenderPassTimestampWrites; last: GPURenderPassTimestampWrites }): void {
-    const { gpu, p, t } = this; if (moved) this.samples = 0; const px = 2 * Math.tan(cam.fov / 2) / this.height; const n = this.samples;
+    const { gpu, p, t } = this; if (moved) this.samples = 0; if (this.samples === 0) this.carried = this.prev ? HISTORY : 0; const px = 2 * Math.tan(cam.fov / 2) / this.height; const n = this.samples;
     const jitter = n ? [halton(n, 2) - 0.5, halton(n, 3) - 0.5] : [0, 0]; const rd = Math.sqrt(2.5e6 / sim.maxD);
-    gpu.device.queue.writeBuffer(this.view, 0, new Float32Array([...cam.eye, sim.time, ...cam.fwd, this.mode, ...cam.right, px, ...cam.up, n, this.width, this.height, ...jitter, 0.00095 * rd, 0.85, this.split * this.width, this.slope(this.width / this.height)]));
+    gpu.device.queue.writeBuffer(this.view, 0, new Float32Array([...cam.eye, sim.time, ...cam.fwd, this.mode, ...cam.right, px, ...cam.up, n, this.width, this.height, ...jitter, 0.00095 * rd, 0.85, this.split * this.width, this.slope(this.width / this.height),
+      ...(this.prev ?? [...cam.eye, 0, ...cam.fwd, 0, ...cam.right, 0, ...cam.up, 0]).with(3, this.carried)]));
     gpu.device.queue.writeBuffer(this.post, 0, new Float32Array([...outSize, this.mode, this.split, this.slope(outSize[0] / outSize[1]), 0, 0, 0]));
     const v = (name: string) => t[name]!.view; const r: Resources = { ...sim.res, V: this.view, lin: this.lin, smp: this.lin, rockTex: this.rockView, surfTex: sim.view(sim.surfTex), occTex: sim.view(sim.occTex), volTex: sim.view(sim.volTex) };
-    if (n < ROCK_SAMPLES) { const a = this.flip, b = 1 - a; this.pass(e, p.rock!, { ...r, pDry: v(`dry${a}`), pWet: v(`wet${a}`), pMisc: v(`misc${a}`), pT: v(`rock${a}`) }, [`dry${b}`, `wet${b}`, `misc${b}`, `rock${b}`]); this.flip = b; this.samples++; }
+    if (n < ROCK_SAMPLES) { const a = this.flip, b = 1 - a; this.pass(e, p.rock!, { ...r, pDry: v(`dry${a}`), pWet: v(`wet${a}`), pMisc: v(`misc${a}`), pT: v(`rock${a}`) }, [`dry${b}`, `wet${b}`, `misc${b}`, `rock${b}`]); this.flip = b; this.samples++; this.prev = [...cam.eye, 0, ...cam.fwd, 0, ...cam.right, 0, ...cam.up, 0]; }
     const f = this.flip; const draw = sim.res.draw as GPUBuffer;
     this.pass(e, p.water!, { ...r, rockT: v(`rock${f}`) }, ['n', 'depth'], { ts: ts?.first });
     this.pass(e, p.foam!, { ...r, list: sim.res.foam!, depthT: v('depth') }, ['foam'], { indirect: [draw, 16] });

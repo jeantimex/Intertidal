@@ -1,5 +1,6 @@
 // Camera, sky, rock and water tracing shared by all render passes.
-struct View { eye: vec3f, time: f32, fwd: vec3f, mode: f32, right: vec3f, px: f32, up: vec3f, samples: f32, res: vec2f, jitter: vec2f, foamR: f32, dropR: f32, split: f32, slope: f32 }
+struct View { eye: vec3f, time: f32, fwd: vec3f, mode: f32, right: vec3f, px: f32, up: vec3f, samples: f32, res: vec2f, jitter: vec2f, foamR: f32, dropR: f32, split: f32, slope: f32,
+  prevEye: vec3f, history: f32, prevFwd: vec3f, p0: f32, prevRight: vec3f, p1: f32, prevUp: vec3f, p2: f32 } // last rock camera; history: samples the kept image is worth
 @group(1) @binding(0) var<uniform> V: View;
 @group(1) @binding(1) var lin: sampler;
 @group(1) @binding(2) var rockTex: texture_3d<f32>;

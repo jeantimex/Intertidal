@@ -37,7 +37,7 @@ export class Renderer {
     const base = ['common', 'view'], rock = ['rockbox', 'rockfield'], water = [...base, 'waves', ...rock, 'water'];
     const make = {
       rock: gpu.render([...base, ...rock, 'terrain', 'rock'], t(HDR, HDR, HDR, 'r32float')), water: gpu.render([...water, 'waterg'], t(HDR, 'r32float')),
-      foam: gpu.render([...base, 'foam'], [{ format: 'r16float', blend: add }], { vs: 'vs', fs: 'fs', strip: true }), points: gpu.render([...base, 'foam'], [{ format: HDR, blend: add }], { vs: 'vs_points', fs: 'points', strip: true }),
+      foam: gpu.render([...base, 'foam'], [{ format: HDR, blend: { color: add.color, alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' } } }], { vs: 'vs', fs: 'fs', strip: true }), points: gpu.render([...base, 'foam'], [{ format: HDR, blend: add }], { vs: 'vs_points', fs: 'points', strip: true }),
       domes: gpu.render([...base, 'domesize', 'domes'], t(HDR), { vs: 'vs', fs: 'fs', strip: true, depth: true }),
       drops: gpu.render([...base, 'drops'], [{ format: HDR, blend: over }], { vs: 'vs', fs: 'fs', strip: true }), shade: gpu.render([...water, 'ripples', 'surf', 'waterlook', 'beauty', 'clay', 'particles', 'wetness', 'mesh', 'shade'], t(HDR)),
       downF: gpu.render(['blur'], t('r16float'), { fs: 'down' }), blurFx: gpu.render(['blur'], t('r16float'), { constants: { AXIS: 0 } }), blurFy: gpu.render(['blur'], t('r16float'), { constants: { AXIS: 1 } }),
@@ -51,7 +51,7 @@ export class Renderer {
     if (w === this.width && h === this.height) return; this.width = w; this.height = h; this.samples = 0; this.prev = null; Object.values(this.t).forEach((t) => t.tex.destroy()); this.t = {};
     const mk = (name: string, format: GPUTextureFormat, div = 1) => { const tex = this.gpu.device.createTexture({ label: name, size: [Math.ceil(w / div), Math.ceil(h / div)], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC }); this.t[name] = { tex, view: tex.createView() }; };
     for (const i of [0, 1]) { mk(`dry${i}`, HDR); mk(`wet${i}`, HDR); mk(`misc${i}`, HDR); mk(`rock${i}`, 'r32float'); mk(`wide${i}`, 'r16float', 4); mk(`bloom${i}`, HDR, 4); }
-    mk('n', HDR); mk('depth', 'r32float'); mk('foam', 'r16float'); mk('dome', HDR); mk('domeZ', 'depth32float'); mk('hdr', HDR);
+    mk('n', HDR); mk('depth', 'r32float'); mk('foam', HDR); mk('dome', HDR); mk('domeZ', 'depth32float'); mk('hdr', HDR);
   }
 
   private pass(e: GPUCommandEncoder, d: Draw, res: Resources, targets: (string | GPUTextureView)[], opt: { depth?: string; load?: boolean; indirect?: [GPUBuffer, number]; ts?: GPURenderPassTimestampWrites } = {}): void {

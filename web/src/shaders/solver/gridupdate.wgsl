@@ -6,7 +6,7 @@ struct State { lift: f32, level: f32, a: f32, b: f32 }
 @compute @workgroup_size(4, 4, 8) fn main(@builtin(global_invocation_id) g: vec3u) {
   if (any(g >= P.n)) { return; } let c = (g.y * P.n.x + g.x) * P.n.z + g.z;
   let m = vec3f(vec3i(grid[c * 6u], grid[c * 6u + 1u], grid[c * 6u + 2u])); let q = vec3f(vec3i(grid[c * 6u + 3u], grid[c * 6u + 4u], grid[c * 6u + 5u]));
-  let ok = m > vec3f(8.0); var v = select(vec3f(0), q / max(m, vec3f(1)), ok); if (ok.z) { v.z -= 9.81 * P.dt; }
+  let ok = m > vec3f(8.0); var v = select(vec3f(0), q / max(m, vec3f(1)), ok); v *= 1.0 - 3.0 * P.calm * P.dt; if (ok.z) { v.z -= 9.81 * P.dt; }
   let p = vec3f(g) * P.dx; let h = 0.5 * P.dx; let b = band(p.xy + h);
   if (b > 0.0 && (any(ok) || b > 0.9)) {
     let lift = clamp(S.lift * 8.0, -0.4, 0.6); let r = max(b * min(P.dt * 60.0, 1.0), step2(0.9, 1.0, b));

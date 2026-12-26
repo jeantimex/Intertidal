@@ -1,11 +1,11 @@
 // Camera, light and sky, shared by all render passes.
 struct View { eye: vec3f, time: f32, fwd: vec3f, mode: f32, right: vec3f, px: f32, up: vec3f, samples: f32, res: vec2f, jitter: vec2f, foamR: f32, dropR: f32, split: f32, slope: f32,
-  prevEye: vec3f, history: f32, prevFwd: vec3f, p0: f32, prevRight: vec3f, p1: f32, prevUp: vec3f, p2: f32 } // last rock camera; history: samples the kept image is worth
+  prevEye: vec3f, history: f32, prevFwd: vec3f, phase: f32, prevRight: vec3f, p1: f32, prevUp: vec3f, p2: f32,
+  scatter: vec3f, ripple: f32, absorb: vec3f, mirror: f32, foamTint: vec3f, cover: f32, tint: vec3f, milk: f32 } // last rock camera; history: samples the kept image is worth; phase: which tiles to shade; last line: panel settings (settings.ts)
 @group(1) @binding(0) var<uniform> V: View;
 @group(1) @binding(1) var lin: sampler;
 const SUN_DIR = vec3f(-0.27229, 0.56273, 0.78055);
 const SUN = vec3f(4.95, 4.75, 4.4);
-const SIG = vec3f(17.0, 7.0, 6.2);
 
 /// View mode at a pixel: left of the split is always Beauty, right of it the chosen mode.
 fn mode_at(p: vec2f) -> f32 { return select(V.mode, 0.0, p.x < V.split + (0.5 * V.res.y - p.y) * V.slope); }

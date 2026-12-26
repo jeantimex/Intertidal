@@ -1,9 +1,11 @@
 // Rock is static, so earlier samples stay useful: jittered ones add up while the camera rests, and are looked up at their
 // previous screen position while it moves. Without that, pixel-sized wet glints flicker. Dry, wet and clay looks are separate.
+// Shading is by far the dearest part, so the picture is split into tiles and each frame shades one in eight.
 @group(0) @binding(0) var pDry: texture_2d<f32>;
 @group(0) @binding(1) var pWet: texture_2d<f32>;
 @group(0) @binding(2) var pMisc: texture_2d<f32>;
 @group(0) @binding(3) var pT: texture_2d<f32>;
+@group(0) @binding(4) var pN: texture_2d<f32>; // water normals of the previous frame, w = 1 where water covers the rock
 struct Out { @location(0) dry: vec4f, @location(1) wet: vec4f, @location(2) misc: vec4f, @location(3) t: vec4f }
 fn full(p: vec3f, m: f32) -> f32 { return rock_sd(p) - detail(p, m); }
 /// Catmull-Rom lookup; plain bilinear would blur a little more on every moving frame.
@@ -14,10 +16,30 @@ fn sharp(tex: texture_2d<f32>, xy: vec2f) -> vec4f {
     + textureSampleLevel(tex, lin, vec2f(m.x, a.y), 0.0) * w.x * w0.y + textureSampleLevel(tex, lin, vec2f(m.x, z.y), 0.0) * w.x * w3.y;
   return s / (w.x * w.y + (w0.x + w3.x) * w.y + w.x * (w0.y + w3.y));
 }
+/// Whether this pixel's tile is shaded in this frame; neighbouring tiles take turns.
+fn my_turn(ip: vec2i) -> bool { let q = vec2u(ip) / 16u; let turn = (q.x & 1u) + 2u * ((q.x + q.y) & 1u) + 4u * (((q.x >> 1u) + (q.y >> 1u)) & 1u); return turn == u32(V.phase); }
+/// Where the ray from here through d meets the surface seen in the previous picture; 0 when that picture does not show it.
+fn carried_t(ip: vec2i, d: vec3f) -> f32 {
+  var t = textureLoad(pT, ip, 0).r; if (t > 1e3) { return 0.0; }
+  for (var i = 0; i < 6; i++) {
+    let e = V.eye + d * t - V.prevEye; let z = dot(e, V.prevFwd); if (z < 0.05) { return 0.0; } let xy = vec2f(dot(e, V.prevRight), -dot(e, V.prevUp)) / (z * V.px) + V.res * 0.5 - 0.5;
+    if (any(xy < vec2f(1)) || any(xy > V.res - 3.0)) { return 0.0; } let c = vec2i(xy); let f = fract(xy);
+    let q = vec4f(textureLoad(pT, c, 0).r, textureLoad(pT, c + vec2i(1, 0), 0).r, textureLoad(pT, c + vec2i(0, 1), 0).r, textureLoad(pT, c + 1, 0).r); let lo = min(min(q.x, q.y), min(q.z, q.w)); let hi = max(max(q.x, q.y), max(q.z, q.w));
+    var s = mix(mix(q.x, q.y, f.x), mix(q.z, q.w, f.x), f.y); var at = xy;
+    if (hi - lo > 0.015 * lo) { // an edge: do not mix the two sides, take the nearest sample as it is
+      let o = select(vec2i(0), vec2i(1), f > vec2f(0.5)); s = q[o.x + 2 * o.y]; if (s > 1e3) { return 0.0; } at = vec2f(c + o);
+    }
+    let r = (at + 0.5 - V.res * 0.5) * V.px; let hit = V.prevEye + normalize(V.prevFwd + V.prevRight * r.x - V.prevUp * r.y) * s;
+    let n = dot(hit - V.eye, d); let miss = length(hit - V.eye - d * n); t = n; if (miss < 0.75 * V.px * n) { return t; }
+  }
+  return 0.0;
+}
 @fragment fn main(@builtin(position) fc: vec4f) -> Out {
-  let ip = vec2i(fc.xy); let d = ray(fc.xy + V.jitter); var out: Out; let k = V.samples;
+  let ip = vec2i(fc.xy); let d = ray(fc.xy + V.jitter); var out: Out; let k = V.samples; let mine = my_turn(ip) && (k > 0.0 || textureLoad(pN, ip, 0).w < 0.5); // under water the kept picture will do
+  if (k > 0.0 && !mine) { return Out(textureLoad(pDry, ip, 0), textureLoad(pWet, ip, 0), textureLoad(pMisc, ip, 0), textureLoad(pT, ip, 0)); }
   var t = 1e4; var m = 0.0; let b = box(V.eye, safe_inv(d), ROCK_ORG + 0.004, ROCK_ORG + ROCK_SIZE - 0.004);
-  if (b.y > max(b.x, 0.0)) {
+  if (k == 0.0 && !mine && V.history > 0.0) { let c = carried_t(ip, d); if (c > 0.0) { t = c; } }
+  if (t > 1e3 && b.y > max(b.x, 0.0)) {
     var s = max(b.x, 0.05); var have = false; var i = 0;
     for (; i < 190 && s < b.y; i++) {
       let p = V.eye + d * s; let c = rock_sd(p);
@@ -26,6 +48,18 @@ fn sharp(tex: texture_2d<f32>, xy: vec2f) -> vec4f {
       let f = c - detail(p, m); if (f < 0.35 * V.px * s) { t = s; break; } s += max(f * 0.5, 0.0004);
     }
     if (i == 190) { t = s; } // grazing a ledge: close enough
+  }
+  // Look this point up in the previous picture.
+  var kept = false; var was: Out;
+  if (k == 0.0 && V.history > 0.0 && t < 1e3) {
+    let e = V.eye + d * t - V.prevEye; let z = dot(e, V.prevFwd); let xy = vec2f(dot(e, V.prevRight), -dot(e, V.prevUp)) / (z * V.px) + V.res * 0.5;
+    if (z > 0.05 && all(xy > vec2f(1)) && all(xy < V.res - 1.0)) {
+      let dist = length(e);
+      if (abs(textureLoad(pT, vec2i(xy), 0).r - dist) < 0.025 * dist) { // same surface, not something it was hidden behind
+        kept = true; was = Out(max(sharp(pDry, xy), vec4f(0)), sharp(pWet, xy), textureSampleLevel(pMisc, lin, xy / V.res, 0.0), vec4f(t, 0, 0, 1)); was.wet = vec4f(max(was.wet.rgb, vec3f(0)), was.wet.a);
+        if (!mine) { return was; }
+      }
+    }
   }
   var dry = vec3f(0); var wet = vec3f(0); var off = 0.0; var clay = 0.13; var ao = 1.0;
   if (t < 1e3) {
@@ -46,16 +80,7 @@ fn sharp(tex: texture_2d<f32>, xy: vec2f) -> vec4f {
     let cn = normalize(n * 0.7 + fine * 0.3); clay = mix(0.165, 0.085, m) * ao * (0.50 + 0.22 * cn.z + 0.62 * max(dot(cn, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0));
   } else { dry = backdrop(d); wet = dry; }
   out.dry = vec4f(dry, 1); out.wet = vec4f(wet, off); out.misc = vec4f(clay, ao, select(0.0, 1.0, t < 1e3), 1); out.t = vec4f(t, 0, 0, 1);
-  if (k == 0.0 && V.history > 0.0 && t < 1e3) {
-    let e = V.eye + d * t - V.prevEye; let z = dot(e, V.prevFwd); let xy = vec2f(dot(e, V.prevRight), -dot(e, V.prevUp)) / (z * V.px) + V.res * 0.5;
-    if (z > 0.05 && all(xy > vec2f(1)) && all(xy < V.res - 1.0)) {
-      let was = textureLoad(pT, vec2i(xy), 0).r; let dist = length(e);
-      if (abs(was - dist) < 0.025 * dist) { // same surface, not something it was hidden behind
-        let w = 0.10; out.dry = mix(max(sharp(pDry, xy), vec4f(0)), out.dry, w); let o = sharp(pWet, xy);
-        out.wet = vec4f(mix(max(o.rgb, vec3f(0)), min(out.wet.rgb, vec3f(3)), w), mix(o.a, out.wet.a, w)); out.misc = mix(textureSampleLevel(pMisc, lin, xy / V.res, 0.0), out.misc, w);
-      }
-    }
-  }
+  if (kept) { let w = 0.5; out.dry = mix(was.dry, out.dry, w); out.wet = mix(was.wet, vec4f(min(out.wet.rgb, vec3f(3)), out.wet.a), w); out.misc = mix(was.misc, out.misc, w); }
   if (k > 0.0) { let w = 1.0 / (k + 1.0 + V.history); out.dry = mix(textureLoad(pDry, ip, 0), out.dry, w); out.wet = mix(textureLoad(pWet, ip, 0), out.wet, w); out.misc = mix(textureLoad(pMisc, ip, 0), out.misc, w); out.t = textureLoad(pT, ip, 0); }
   return out;
 }

@@ -1,6 +1,6 @@
 # Intertidal: real-time WebGPU version
 
-The same inlet, waves and look as the offline film in [`../rust`](../rust), simulated and rendered live in the browser. No runtime dependencies.
+The same inlet, waves and look as the offline film in [`../rust`](../rust), simulated and rendered live in the browser. The only runtime dependency is [lil-gui](https://lil-gui.georgealways.com) for the control panel.
 
 ```sh
 npm install
@@ -10,7 +10,7 @@ npm run preview  # serve the build
 npm run check    # regression check in headless Chrome, about a minute
 ```
 
-Needs a browser with WebGPU and a reasonably capable graphics card. If it runs slowly, lower **Simulation detail** or **Render resolution** in the settings; `?quality=low` starts on the lowest setting.
+Needs a browser with WebGPU and a reasonably capable graphics card. If it runs slowly, lower **Detail** or **Resolution** in the panel. Both, and the view, are kept in the address: `?view=mesh&detail=high&resolution=100`.
 
 | Input | Action |
 |---|---|
@@ -18,7 +18,9 @@ Needs a browser with WebGPU and a reasonably capable graphics card. If it runs s
 | Right-drag or Shift-drag | Stir the water |
 | `1` to `5` | Beauty, Clay, Particles, Wetness, Mesh |
 | Drag the divider | In any view but Beauty: compare Beauty (left) with that view (right); double-click to centre |
-| Space, `R`, `C`, `S`, `H` | Pause, restart, reset camera, settings, hide everything |
+| Space, `R`, `C`, `S`, `H` | Pause, restart, reset camera, open or close the panel, hide everything |
+
+The panel also tunes the water (color, clarity, PIC to APIC), and how whitewater forms and looks. **Wave size** 0 is a calm sea with drifting foam. Double-click a name to put its default back.
 
 ## How it works
 
@@ -28,6 +30,7 @@ Everything below runs in compute and fragment shaders; TypeScript only schedules
 |---|---|
 | `src/core/` | WebGPU helper, GPU timing |
 | `src/sim/` | Solver schedule, wave schedule, particle count |
+| `src/ui/`, `src/settings.ts` | Control panel; every tunable value and its default |
 | `src/render/` | Frame passes, rock volume, camera |
 | `src/shaders/rock/` | Rock shape, baking, rock pass |
 | `src/shaders/solver/`, `whitewater/`, `surface/` | Liquid, foam and spray, the drawn water surface |
@@ -37,10 +40,10 @@ Everything below runs in compute and fragment shaders; TypeScript only schedules
 
 After an intended change to the rock, store its new reference picture with `npm run check -- --update`.
 
-1. **Liquid** (`sim/sim.ts`): particles carry velocity and its gradient (APIC) to a staggered grid and back. Pressure is solved with red-black over-relaxation, starting from the previous step, with partly open cells at the rock and a sub-cell free surface. A periodic counting sort keeps particles near each other in memory, which makes the transfers several times faster.
-2. **Whitewater**: where surface water shears hard, foam, spray and bubbles are born. They turn into one another as they cross the surface, and crowded foam pushes itself apart into rafts.
-3. **Surface**: particles are splatted into a density grid at twice the simulation resolution, smoothed and ray-marched, with 8³ blocks to skip empty space.
-4. **Rock** (`terrain.wgsl`): a signed distance field baked to a 3D texture at start-up, with fine detail added where rays land. Baking removes anything without support and then measures true distances (`clearance.wgsl`), so rays cannot step through walls. The solver reads the same texture. While the camera rests, 24 jittered samples accumulate and are then reused.
+1. **Liquid** (`sim/sim.ts`): particles carry velocity and its gradient (APIC) to a staggered grid and back. Pressure is solved with red-black over-relaxation, starting from the previous step, with partly open cells at the rock and a sub-cell free surface. A periodic counting sort keeps particles near each other in memory, so each workgroup can add up its own small window of the grid in local memory before writing it. Pressure rows are packed in the same order.
+2. **Whitewater**: where surface water shears hard, foam, spray and bubbles are born. They turn into one another as they cross the surface, and foam clings together (`cohere.wgsl`): crowded bubbles repel, foam a little further away attracts, which forms rafts, threads and holes. The larger bubbles push each other apart and are drawn as real spheres seated in the water (`domes.wgsl`), so only their caps show.
+3. **Surface**: particles are splatted into a density grid at twice the simulation resolution, smoothed and ray-marched. Only 8³ blocks near water are built or searched.
+4. **Rock** (`terrain.wgsl`): a signed distance field baked to a 3D texture at start-up, with fine detail added where rays land. Baking removes anything without support and then measures true distances (`clearance.wgsl`), so rays cannot step through walls. The solver reads the same texture. While the camera rests, 24 jittered samples accumulate and are then reused. While it moves, each frame shades one tile in eight and carries the others over from the previous picture.
 5. **Shading** (`views/`): refraction, coloured absorption, scattering from bubbles, reflections, wet and dry rock, then foam, droplets, bloom and tone mapping. There are no stored triangles: the Mesh view works out the ones the surfaces would have on the solver's grid.
 
 **Speed** 1× is half the physical rate: the inlet is only a few metres wide, and waves that small look rushed at full rate.

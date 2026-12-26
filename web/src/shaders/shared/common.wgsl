@@ -11,6 +11,11 @@ struct Params {
   surge: array<vec4f, 8>,     // time since arrival, amplitude, width
   chopK: array<vec4f, 12>,    // kx, ky, k, omega
   chopA: array<vec4f, 12>,    // amplitude, phase now
+  // Panel settings (settings.ts), all 1 by default
+  seaFoam: f32, spray: f32, shear: f32, fast: f32,          // whitewater birth: open-sea foam, spray share, thresholds
+  foamLife: f32, spread: f32, bubbleLife: f32, rise: f32,
+  drag: f32, apic: f32, cohesion: f32, calm: f32, // spray air drag; 1 = APIC, 0 = PIC; how strongly foam clings together; 0 at normal waves, 1 on a flat sea
+  bubble: f32,                // size of the bubbles that show as domes
 }
 const DOMAIN = vec3f(2.076, 1.74, 0.876);
 const SEA = 0.34;

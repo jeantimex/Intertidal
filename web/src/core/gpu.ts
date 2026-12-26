@@ -72,11 +72,12 @@ export class Gpu {
     return { pipeline, slots: p.slots, layouts: p.layouts, size: [s[0]!, s[1] ?? 1, s[2] ?? 1] };
   }
 
-  async render(shaders: string[], targets: GPUColorTargetState[], opt: { vs?: string; fs?: string; constants?: Record<string, number>; strip?: boolean } = {}): Promise<Draw> {
+  async render(shaders: string[], targets: GPUColorTargetState[], opt: { vs?: string; fs?: string; constants?: Record<string, number>; strip?: boolean; depth?: boolean } = {}): Promise<Draw> {
     const p = this.program(opt.vs ? shaders : ['fullscreen', ...shaders], GPUShaderStage.FRAGMENT | (opt.vs ? GPUShaderStage.VERTEX : 0));
     const pipeline = await this.device.createRenderPipelineAsync({
       label: shaders.at(-1)!, layout: p.layout, vertex: { module: p.module, entryPoint: opt.vs ?? 'vs' },
       fragment: { module: p.module, entryPoint: opt.fs ?? 'main', constants: opt.constants, targets }, primitive: { topology: opt.strip ? 'triangle-strip' : 'triangle-list' },
+      depthStencil: opt.depth ? { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' } : undefined,
     });
     return { pipeline, slots: p.slots, layouts: p.layouts };
   }

@@ -1,3 +1,9 @@
+# dependencies and builds
+node_modules/
+dist/
 target/
+# simulation caches and renders (tens of GB)
 cache*/
 out/
+# third-party reference material
+reference/

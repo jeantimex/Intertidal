@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Intertidal</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M0 10q4-6 8 0t8 0v6H0z' fill='%2339a0ad'/></svg>" />
+  </head>
+  <body>
+    <canvas id="view" aria-label="Real-time simulation of waves breaking over basalt rocks"></canvas>
+    <div id="stats"></div>
+    <div id="hint">Drag to orbit, scroll to zoom, right-drag to stir, H hides controls</div>
+    <div id="controls">
+      <div id="modes" role="group" aria-label="View"></div>
+      <label>Waves <input id="waves" type="range" min="0.3" max="1.5" step="0.05" value="1" /></label>
+      <label>Speed <select id="speed"><option value="0.25">Quarter</option><option value="0.5" selected>Half (film)</option><option value="1">Real time</option></select></label>
+      <label>Simulation <select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>
+      <label>Resolution <select id="resolution"><option value="0.5">50%</option><option value="0.75" selected>75%</option><option value="1">100%</option></select></label>
+      <div class="actions"><button id="pause" type="button">Pause</button><button id="restart" type="button">Restart</button><button id="home" type="button">Reset camera</button></div>
+    </div>
+    <div id="status" role="status"><p id="message">Loading</p><div class="track"><div id="bar"></div></div></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

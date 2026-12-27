@@ -456,7 +456,6 @@ export class Sim {
         RAFT_AGEING: 1.5,
         LONE_BUBBLE_AGEING: 4.5,
         RAFT_BUBBLE_AGEING: 0.35,
-        RISE: 0.6,
         WALL_ROOM: 1.5,
       }),
       sphFinish: compile(['waves', 'gather', 'sphfinish']),

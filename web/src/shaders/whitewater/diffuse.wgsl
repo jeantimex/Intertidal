@@ -47,9 +47,6 @@ override RAFT_AGEING: f32 = 0.65;
 override LONE_BUBBLE_AGEING: f32 = 9.0;
 override RAFT_BUBBLE_AGEING: f32 = 0.65;
 
-/// Factor on how fast bubbles rise under water. Slower ones stay longer, as a milky cloud.
-override RISE: f32 = 1.0;
-
 /// Foam keeps up to this many cells away from steep rock, each speck its own distance. With 0 all specks that drift into
 /// a wall end up exactly on it, at the same height, and draw a thin white line along the water's edge. That only shows
 /// where the water is calm, as with SPH; with the grid solver eddies wash it away.
@@ -309,7 +306,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
       sample_velocity(particle.position, particle.velocity) + vec3f(
         0,
         0,
-        (0.06 + 0.32 * pow(hash1(id), 2.0)) * params.bubbleRise * RISE,
+        (0.06 + 0.32 * pow(hash1(id), 2.0)) * params.bubbleRise,
       );
 
     // Next to rock, slide along it. The grid's velocity can point into the wall there, and the push out of the rock

@@ -695,7 +695,6 @@ The gradient could be summed over neighbours. It is read from the grid so that i
 Foam needs a few adjustments. Water moved by SPH comes to rest between waves, and nothing tears the foam apart, so with the rules for PIC/APIC it piles up into white sheets:
 
 - the lifetime of fine foam is halved (`FOAM_LIFE` in `sim.ts`), while visible bubbles last as long as before (`LONE_BUBBLE_AGEING`, `RAFT_BUBBLE_AGEING` in `diffuse.wgsl`),
-- bubbles rise at 0.6 times the speed, so that they stay under water for longer (`RISE`),
 - thick foam ages as fast as thin foam, instead of at less than half that rate (`RAFT_AGEING` in `diffuse.wgsl`),
 - next to steep rock every speck keeps its own distance of up to 1.5 cells, or they would line up along the water's edge (`WALL_ROOM`).
 

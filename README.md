@@ -14,7 +14,7 @@ This document explains how it works, as a tutorial. It starts from the equations
 |---|---|
 | [`web/`](web/) | The real-time version described here: TypeScript and WebGPU. Its [README](web/README.md) covers running it and the controls |
 | [`rust/`](rust/) | An offline version of the same scene on the CPU, which renders a 4K film |
-| [`docs/`](docs/) | The pictures of this page, and [the script](docs/figures.py) that draws the diagrams |
+| [`docs/`](docs/) | The pictures of this page, and the scripts that draw [the diagrams](docs/figures.py) and [the animations](docs/figures3d.py) |
 
 ## Contents
 
@@ -47,7 +47,7 @@ Units are metres, seconds and radians unless stated otherwise.
 
 There are two simulations, one feeding the other.
 
-* **The liquid.** About three million particles carry the water. In each step they hand their velocity to a grid, the grid makes the flow incompressible, and the particles take the corrected velocity back and move. (That is the default, PIC/APIC. With SPH, particles push each other directly.)
+* **The liquid.** At High, about three million particles carry the water. In each step they hand their velocity to a grid, the grid makes the flow incompressible, and the particles take the corrected velocity back and move. (That is the default, PIC/APIC. With SPH, particles push each other directly.)
 * **The whitewater.** Up to two million much smaller particles stand for trapped air. They are born where the liquid tumbles or collides, and are then carried by it. They do not push back on the liquid.
 
 Then the picture: the liquid particles are turned into a smooth surface, and the whitewater is drawn on, in and above it.
@@ -55,6 +55,12 @@ Then the picture: the liquid particles are turned into a smooth surface, and the
 ![One time step, and one frame](docs/images/pipeline.svg)
 
 The box in the middle matters. Whitewater and rendering never look inside the liquid solver. They only read that shared state, so [a second solver, SPH, can take its place](#9-a-second-solver-sph).
+
+Here are both at work on the same block of water:
+
+![The same dam break with both solvers, animated](docs/images/solvers-3d.svg)
+
+*Computed by [small Python versions](docs/figures3d.py) of the two solvers, with the formulas and constants of this page, but without rock, waves and whitewater.*
 
 ## 2. What each view shows
 
@@ -123,9 +129,17 @@ They are solved by **splitting**, one term at a time:
 
 Particles are good at the first, grids are good at the third. That is the whole reason for a hybrid method.
 
+SPH shares the first two steps but has no projection. It lets water be compressed a little and pushes back, like a stiff spring ([section 9](#9-a-second-solver-sph)).
+
 ## 4. Liquid solver: PIC and APIC
 
 > **Solver 1 of 2, and the default.** Everything in this section is specific to PIC/APIC. Sections 5 to 8 apply to both. The other solver is SPH, in [section 9](#9-a-second-solver-sph).
+
+One step, in a closed box of 12 cells:
+
+![One step of PIC and APIC, animated](docs/images/pic-apic-3d.svg)
+
+*The velocities and pressures are computed, not drawn by hand. To keep the picture readable, there are 3 particles per cell instead of 8, and each sends its velocity to the nearest face of each direction instead of the nearest eight.*
 
 ### 4.1 The grid
 
@@ -467,7 +481,7 @@ $`w`$ is an approximation: quadratic for tiny droplets, where drag is viscous, a
 \mathbf{v} \leftarrow \mathbf{v}_\infty + (\mathbf{v} - \mathbf{v}_\infty)\,e^{-\Delta t/\tau}, \qquad \mathbf{v}_\infty = \mathbf{a} - w\,\hat{\mathbf{z}}
 ```
 
-This is the exact solution of linear drag, so it is stable for any droplet and step. Because $`\tau = w/g`$, a droplet at rest starts out in free fall. It is gone when it touches rock or water.
+This is the exact solution of linear drag, so it is stable for any droplet and step. Because $`\tau = w/g`$, a droplet at rest starts out in free fall. It is gone when it touches rock or water, or after 0.4 to 1.9 s at the latest.
 
 Much finer mist is left out on purpose. Droplets of 0.05 mm hang in the air, and drawn as a haze over a scene two metres wide they looked like smoke or a hot spring.
 
@@ -525,7 +539,7 @@ $`G_\sigma`$ is a Gaussian blur with $`\sigma = 18`$ mm, and $`U`$ is in m²/s.
 
 ![Foam cohesion](docs/images/foam-cohesion.svg)
 
-The first two terms push crowded foam apart. The last one, being blurred, pulls towards foam *a little further away*. In a wide, even area the balance tips at $`r = 0.35`$: this term gathers thinner foam and spreads thicker foam. The blur matters. Without it the attraction would act most strongly on the smallest scales and collapse foam into single points; with it, only structures several centimetres wide are drawn together. The effect is gentle on purpose. Swirl and jitter work against it, so very thin foam still disperses, and pulling harder turns sheets into ropes (try the *Cohesion* slider). The speed from this term is limited to 0.32 m/s.
+The first two terms push crowded foam apart. The last one, being blurred, pulls towards foam *a little further away*. In a wide, even area the balance tips at $`r = 0.35`$: this term gathers thinner foam and spreads thicker foam. The blur matters. Without it the attraction would act most strongly on the smallest scales and collapse foam into single points; with it, only structures several centimetres wide are drawn together. The effect is gentle on purpose. Swirl and jitter work against it, so very thin foam still disperses, and pulling harder turns sheets into ropes (try the *Cohesion* slider). The speed from this term is limited to 0.32 m/s. Bubbles large enough to see follow it 1.8 times as strongly as fine foam, so they gather in clusters.
 
 **Jitter.** A small random walk. Its steps shrink with $`\sqrt{\Delta t}`$, so it spreads foam equally at any time step. In loose foam its diffusion coefficient is about $`6\times10^{-5}`$ m²/s.
 
@@ -599,7 +613,7 @@ Physics decides where foam is. Whether it *looks* like foam is decided here.
 
 **Fine foam** *([`foam.wgsl`](web/src/shaders/whitewater/foam.wgsl))*. Each particle adds a soft, wide and faint spot to an image of foam thickness, so neighbours melt into sheets with round edges. A second channel keeps a tiny sharp dome per particle and gives the sheet its grain. Colour follows thickness: a thin film shows the water below, and only a pile turns white. The same is true for real foam, which has no white in it, only many clear surfaces that scatter light.
 
-**Visible bubbles** *([`domes.wgsl`](web/src/shaders/whitewater/domes.wgsl), [`domesize.wgsl`](web/src/shaders/whitewater/domesize.wgsl))*. A small share of foam particles, 3 % in most places and up to 30 % in coarse patches, are drawn as real spheres with a radius of 0.5 to 3.7 mm at full size. Small ones are far more common.
+**Visible bubbles** *([`domes.wgsl`](web/src/shaders/whitewater/domes.wgsl), [`domesize.wgsl`](web/src/shaders/whitewater/domesize.wgsl))*. A small share of foam particles, at High 3 % in most places and 30 % in coarse patches, are drawn as real spheres with a radius of 0.5 to 3.7 mm at full size. Small ones are far more common. Lower levels have fewer particles and draw a larger share of them, so the number of bubbles stays about the same.
 
 ![A bubble resting in the water](docs/images/bubble-dome.svg)
 
@@ -654,6 +668,12 @@ $`V_j`$ is the volume a particle stands for, and the *kernel* $`W`$ is a smooth 
 | Costs time | sweeps of the pressure solver | finding and reading neighbours, several times per step |
 
 Particles start half a cell apart, as with the grid solver, and feel each other within $`R = 0.8575\,h`$, which is 1.715 times their spacing. In still water that is about 20 neighbours.
+
+One particle and its surroundings, in water that starts out far too dense:
+
+![One step of SPH, animated](docs/images/sph-3d.svg)
+
+*Densities, pushes and motion are computed with the formulas below. The crowding is exaggerated, and the last part shows many substeps, slowed by extra damping so that the particles settle.*
 
 ### 9.2 Density, twice
 
@@ -865,7 +885,7 @@ This is a simulation made to look right in real time, not an engineering tool. K
 
 * **Water ignores whitewater.** Foam and bubbles do not slow the water, make it lighter or displace it.
 * **No surface tension and no viscosity** in the liquid with PIC/APIC. Thin sheets break up at the scale of the grid and not where physics would break them. The remaining damping is numerical.
-* **No air.** It has no pressure and no wind. A pocket enclosed by water collapses instead of cushioning.
+* **No air.** It has no pressure, and only fine spray feels a light breeze. A pocket enclosed by water collapses instead of cushioning.
 * **SPH water is compressible**, by 12 % under 30 cm of water, and thicker than real water. Newer methods such as IISPH and DFSPH ([references](#13-references)) solve for a pressure that keeps the density constant. They allow longer steps, but need several rounds over all neighbours per step.
 * **The pressure solve of PIC/APIC stops early**, after a fixed number of sweeps, and the drift correction adds small divergence on purpose. Volume is held in balance, not conserved exactly. Particles are also added and removed in the wave band.
 * **Large steps.** At the 6 m/s limit a particle crosses about 2.6 cells per step at High. Most water moves far slower.

@@ -355,7 +355,7 @@ def sph_wall():
     f.line(X(.42), Y(.44), X(.48), Y(.44), BLUE, 3); f.text(X(.50), Y(.432), 'to the density', 13.5); f.line(X(.42), Y(.40), X(.48), Y(.40), ORANGE, 3); f.text(X(.50), Y(.392), 'to the near density', 13.5); f.save()
 
 def sph_step():
-    f = Fig('sph-step', 960, 500, 'One time step of the SPH solver'); f.rect(20, 20, 920, 200, 'none', AQUA, 12, 1.5); f.text(38, 48, 'Among the particles', 16, weight=600); f.text(922, 48, '4 to 6 substeps per step', 13, DIM, 'end')
+    f = Fig('sph-step', 960, 500, 'One time step of the SPH solver'); f.rect(20, 20, 920, 200, 'none', AQUA, 12, 1.5); f.text(38, 48, 'Among the particles', 16, weight=600); f.text(922, 48, '5 to 9 substeps per step', 13, DIM, 'end')
     b = [('Forces', ['gravity, wave band,', 'pointer; look ahead']), ('Sort', ['by grid cell']), ('Density', ['neighbours', 'and wall']), ('Pressure', ['push, viscosity,', 'wall']), ('Move', ['new velocity,', 'then new place'])]
     for i, (t, s) in enumerate(b):
         x = 38 + i * 179; f.box(x, 66, 168, 92, t, s, AQUA)

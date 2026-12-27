@@ -807,7 +807,7 @@ Three details make the search fast:
 
 ![One time step of the SPH solver](docs/images/sph-step.svg)
 
-The number of substeps follows from the limit on sound, $`\lceil c\,\Delta t / (0.6\,h) \rceil`$. With the default stiffness that is 5 at Low, 6 at Medium, 4 at High and 5 at Ultra.
+The number of substeps follows from the limit on sound, $`\lceil c\,\Delta t / (0.6\,h) \rceil`$. With the default stiffness that is 5 at Low, 6 at Medium, 8 at High and 9 at Ultra. SPH uses steps of 1/120 s on High and Ultra too, twice as long as the grid solver, because the substeps keep it stable anyway.
 
 ```text
 repeat ⌈ c · Δt / (0.6 h) ⌉ times:
@@ -886,7 +886,7 @@ While waves arrive, both move the water at a similar speed. Then they part. PIC/
 
 Speeds leave out the band where waves are imposed. Part of the difference in foam is a choice: it lives shorter with SPH ([section 9.7](#97-handing-over-to-the-rest)), and SPH is given 28 % higher waves, so that the first surge moves as much water as with the grid.
 
-**Which one to use?** PIC/APIC is the default. It is about five times as fast, does not compress, and its restless water makes the richer foam. SPH spreads its particles more evenly and calms down between waves. On the card above, Medium runs at full speed, while High needs about 10 ms per step, too much for full speed.
+**Which one to use?** PIC/APIC is the default. It is about five times as fast, does not compress, and its restless water makes the richer foam. SPH spreads its particles more evenly and calms down between waves. On the card above, Medium runs at full speed, while High reaches about 80 % of it and Ultra about 40 %. The page then shows slow motion instead of falling behind.
 
 ---
 
@@ -902,7 +902,7 @@ Speeds leave out the band where waves are imposed. Part of the difference in foa
 
 The box measures 2.076 × 1.74 × 0.876 m. Playback at speed 1× runs at half the physical rate, because waves this small look hurried at full speed. All times in this document are simulated time.
 
-**Slow computers and phones.** Without a wish in the address, the page first times the graphics chip on a small piece of rock. An RTX 5090 takes about 2 ms. From 25 ms on the page starts with Low, from 60 ms on with Lite, both with the adaptive solver and a smaller picture. While it runs, [`pace.ts`](web/src/core/pace.ts) watches the frame rate. If the chip cannot keep up, it first shrinks the picture, then accepts 30 pictures per second, and only then slows the water down. These limits are estimates, tested with artificial load and not yet on many real devices.
+**Slow computers and phones.** The page starts with PIC/APIC on Medium. While it runs, [`pace.ts`](web/src/core/pace.ts) watches the frame rate. If the chip cannot keep up, it first shrinks the picture, then accepts 30 pictures per second, and only then slows the water down. If the simulation alone is too much, a blurred picture would not help, so it stays sharp. Lite with the adaptive solver (`?detail=lite&solver=adaptive`) asks the least of a graphics chip. All this was tested with artificial load, not yet on many real devices.
 
 Measured at High with default settings, at three moments after a restart:
 

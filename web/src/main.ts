@@ -40,15 +40,10 @@ const DAY_LENGTH = 60;
 const MAX_STEPS = 4;
 /** Pixels drawn per pixel of the screen, in each direction. Without a choice, pace.ts takes care of it. */
 const RESOLUTIONS = [0.5, 0.75, 1];
-/**
- * Level of detail to start with, by how many milliseconds RockVolume.probe took. The limits are estimates: a chip that
- * is slower than the first number could not run the next level at a decent speed. An RTX 5090 takes about 2 ms.
- */
-const DETAIL_BY_PROBE: [number, QualityName][] = [
-  [60, 'lite'],
-  [25, 'low'],
-];
-/** Screens of phones have three pixels per CSS pixel. On slow chips, two are enough. */
+/** What visitors get without a choice in the address. The resolution is left to pace.ts then. */
+const DEFAULT_DETAIL: QualityName = 'medium';
+const DEFAULT_SOLVER: Solver = 'apic';
+/** Screens of phones have three pixels per CSS pixel. On Lite, two are enough. */
 const MOST_PIXEL_RATIO = 2;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -106,15 +101,11 @@ async function main(): Promise<void> {
 
   const query = new URLSearchParams(location.search);
   const requestedDetail = (query.get('detail') ?? query.get('quality') ?? '').toLowerCase(); // `quality` is the old name
-  const hasRequestedDetail = Object.hasOwn(QUALITY, requestedDetail);
-  let quality: QualityName = hasRequestedDetail ? (requestedDetail as QualityName) : 'medium';
-  /** The level this computer gets without a choice. */
-  let defaultDetail: QualityName = 'medium';
+  let quality: QualityName = Object.hasOwn(QUALITY, requestedDetail)
+    ? (requestedDetail as QualityName)
+    : DEFAULT_DETAIL;
 
-  const requestedSolver = SOLVERS.find((name) => name === query.get('solver')?.toLowerCase());
-  let solver: Solver = requestedSolver ?? 'apic';
-  /** The solver this computer gets without a choice. */
-  let defaultSolver: Solver = 'apic';
+  let solver: Solver = SOLVERS.find((name) => name === query.get('solver')?.toLowerCase()) ?? DEFAULT_SOLVER;
 
   const rememberInAddress = (key: string, value: string, defaultValue: string) => {
     const url = new URL(location.href);
@@ -143,21 +134,7 @@ async function main(): Promise<void> {
   const compilingSolvers: Partial<Record<Solver, Promise<Kernels>>> = {};
   const compileSolver = (name: Solver) => (compilingSolvers[name] ??= Sim.compileSolver(gpu, name));
 
-  /** Without a wish in the address, measure how fast the graphics chip is and choose what suits it. */
-  const chooseDefaults = async () => {
-    if (hasRequestedDetail) {
-      return;
-    }
-    const elapsed = await renderer.rock.probe();
-    defaultDetail = DETAIL_BY_PROBE.find(([limit]) => elapsed > limit)?.[1] ?? 'medium';
-    quality = defaultDetail;
-    if (defaultDetail !== 'medium') {
-      defaultSolver = 'adaptive';
-      solver = requestedSolver ?? defaultSolver;
-    }
-  };
-  const choosing = chooseDefaults();
-  const compilingFirst = choosing.then(() => compileSolver(solver));
+  const compilingFirst = compileSolver(solver);
 
   // The ring follows the shaders until all are ready. When that takes a while, a line of text explains the wait.
   const { compileProgress } = gpu;
@@ -282,7 +259,7 @@ async function main(): Promise<void> {
     solver,
     setSolver: (name) => {
       solver = name as Solver;
-      rememberInAddress('solver', name, defaultSolver);
+      rememberInAddress('solver', name, DEFAULT_SOLVER);
       load(quality).catch(showError);
     },
     setView: (index) => setMode(index),
@@ -299,7 +276,7 @@ async function main(): Promise<void> {
       }
     },
     setDetail: (name) => {
-      rememberInAddress('detail', name, defaultDetail);
+      rememberInAddress('detail', name, DEFAULT_DETAIL);
       load(name as QualityName).catch(showError);
     },
     setResolution: (scale) => {
@@ -529,7 +506,7 @@ async function main(): Promise<void> {
   const draw = (steps: number, cameraMoved: boolean) => {
     const begun = performance.now();
     // Fit the canvas to its place on the page, in physical pixels.
-    const isSlow = !resolution && defaultDetail === 'lite';
+    const isSlow = !resolution && quality === 'lite';
     const pixelRatio = isSlow ? Math.min(devicePixelRatio, MOST_PIXEL_RATIO) : devicePixelRatio;
     const canvasWidth = Math.round(Math.max(canvas.clientWidth, 1) * pixelRatio);
     const canvasHeight = Math.round(Math.max(canvas.clientHeight, 1) * pixelRatio);
@@ -692,11 +669,6 @@ async function main(): Promise<void> {
     });
   }
 
-  await choosing;
-  if (defaultDetail !== 'medium') {
-    pace.startSmall();
-    panel.showChoice(quality, solver);
-  }
   await load(quality);
 }
 

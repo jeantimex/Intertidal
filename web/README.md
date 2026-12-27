@@ -17,7 +17,7 @@ npm run lint     # look for mistakes with oxlint; lint:fix repairs what it can
 
 Every push to `main` that changes this folder is built and published to [GitHub Pages](https://jeantimex.github.io/Intertidal/) by [`deploy.yml`](../.github/workflows/deploy.yml).
 
-Needs a browser with WebGPU. The page measures the graphics chip at the start and gives slow ones less detail and the adaptive solver; while running it shrinks the picture when frames come late (**Resolution**: Auto). Your own choice of **Detail** or **Resolution** in the settings (the gear at the top left) always wins. Both, the view and the solver are kept in the address: `?view=mesh&detail=high&resolution=100&solver=sph`.
+Needs a browser with WebGPU. It starts with PIC/APIC, **Detail** Medium and **Resolution** Auto, which shrinks the picture when frames come late. On a slow chip, choose the adaptive solver and Lite or Low in the settings (the gear at the top left). Both, the view and the solver are kept in the address: `?view=mesh&detail=high&resolution=100&solver=sph`.
 
 | Input | Action |
 |---|---|

@@ -20,9 +20,6 @@ const ROCK_SIZE = [3.84, 3.6, 0.96] as const;
 /** The volume is baked a few slices at a time. One long job would freeze the display of the whole computer. */
 const SLAB = 8;
 
-/** Edge in voxels of the piece that `probe` works out. */
-const PROBE_SIZE = 256;
-
 /** Steps of the jump flood that spreads distances: far jumps first, then closer ones to correct them. */
 const JUMPS = [16, 8, 4, 2, 1, 1];
 
@@ -59,42 +56,6 @@ export class RockVolume {
       gpu.compute(clearance, 'limit'),
     ]);
     return { field, settle, seed, spread, limit };
-  }
-
-  /**
-   * Milliseconds the GPU takes for a fixed amount of work: a small piece of rock. It tells which level of detail this
-   * computer can handle before anything has been set up for one.
-   */
-  async probe(): Promise<number> {
-    const { gpu } = this;
-    const { queue } = gpu.device;
-    const { field } = await this.kernels;
-    const [width, height] = [PROBE_SIZE, PROBE_SIZE];
-    const slab = gpu.uniform('slab', 32);
-    const raw = gpu.buffer('raw', width * height * SLAB * 4);
-    // Not used by `rock`, but the kernel declares them.
-    const [below, packed] = [gpu.buffer('below', 16), gpu.buffer('packed', 16)] as const;
-    const bytes = new ArrayBuffer(32);
-    // From the middle of the volume, where the surface is and most of the formula is needed.
-    new Float32Array(bytes).set([0, 0.3, 0.3, 0.005]);
-    new Uint32Array(bytes).set([width, height, SLAB, 0], 4);
-    queue.writeBuffer(slab, 0, bytes);
-
-    // The best of a few tries. A chip that was idle needs a moment to get up to speed.
-    let best = Infinity;
-    for (let i = 0; i < 4; i++) {
-      await queue.onSubmittedWorkDone();
-      const begun = performance.now();
-      const encoder = gpu.device.createCommandEncoder();
-      const pass = encoder.beginComputePass();
-      gpu.run(pass, field, { slab, raw, below, packed }, [width, height, SLAB]);
-      pass.end();
-      queue.submit([encoder.finish()]);
-      await queue.onSubmittedWorkDone();
-      best = Math.min(best, performance.now() - begun);
-    }
-    [slab, raw, below, packed].forEach((buffer) => buffer.destroy());
-    return best;
   }
 
   /**

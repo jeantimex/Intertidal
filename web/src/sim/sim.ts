@@ -90,6 +90,8 @@ const OVER_RELAXATION = 1.8;
 
 /** SPH: how far sound may travel in one substep, as a share of a grid cell. More than this and the water explodes. */
 const SOUND_PER_SUBSTEP = 0.6;
+/** SPH: time step in seconds on High and Ultra. */
+const SPH_SHORTEST_STEP = 1 / 120;
 
 /** Edge in metres of a cell of the flat map on which foam is counted. */
 const FOAM_MAP_CELL = 0.006;
@@ -408,7 +410,10 @@ export class Sim {
       );
     }
 
-    const sim = new Sim(gpu, kernels, quality, solver);
+    // SPH divides every step into substeps, as many as the speed of sound asks for. Longer steps do not make it less
+    // stable, and there is less work around the substeps.
+    const dt = solver === 'sph' ? Math.max(quality.dt, SPH_SHORTEST_STEP) : quality.dt;
+    const sim = new Sim(gpu, kernels, { ...quality, dt }, solver);
     sim.upload();
     sim.readRock(rockTexture, linearSampler);
     sim.reset();

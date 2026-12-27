@@ -38,6 +38,12 @@ export const AUTO_SCALES = [0.75, 0.65, 0.55, 0.47, 0.4, 0.34] as const;
 const BUSY_LIMIT = 0.88;
 /** A larger picture is only tried when it leaves this much room, or the size would keep changing. */
 const BUSY_COMFORTABLE = 0.7;
+/**
+ * Share of the time that pictures may always take, even if the steps alone are too much for the GPU. A blurred picture
+ * would hardly make the water faster then. Again, a larger picture has to leave more room.
+ */
+const PICTURE_SHARE = 0.25;
+const PICTURE_COMFORTABLE = 0.2;
 const FULL_RATE = 60;
 const LOWEST_RATE = 30;
 const SLOWEST_MOTION = 0.2;
@@ -78,12 +84,6 @@ export class Pace {
     this.largestGood = 0;
     this.interval = 1000 / FULL_RATE;
     this.busy = 0;
-  }
-
-  /** Begin with a small picture. For devices that are known to be slow, whose first seconds would stutter otherwise. */
-  startSmall(): void {
-    this.size = AUTO_SCALES.length - 2;
-    this.tileSaving = MOST_TILE_SAVING;
   }
 
   /**
@@ -129,10 +129,12 @@ export class Pace {
 
     if (resizable) {
       let size = 0;
-      while (
-        size < AUTO_SCALES.length - 1 &&
-        steps + pictures(size, FULL_RATE) > (size < this.size ? BUSY_COMFORTABLE : BUSY_LIMIT)
-      ) {
+      /** What is left for pictures of a size next to the steps. */
+      const room = (candidate: number) =>
+        candidate < this.size
+          ? Math.max(BUSY_COMFORTABLE - steps, PICTURE_COMFORTABLE)
+          : Math.max(BUSY_LIMIT - steps, PICTURE_SHARE);
+      while (size < AUTO_SCALES.length - 1 && pictures(size, FULL_RATE) > room(size)) {
         size++;
       }
       // Slow motion follows from the present size, so take care of that in the next round.

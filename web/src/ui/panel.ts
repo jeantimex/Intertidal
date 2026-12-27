@@ -40,8 +40,6 @@ export interface Panel {
   toggle(open?: boolean): void;
   showView(index: number): void;
   showPaused(paused: boolean): void;
-  /** Mark another level of detail and solver as chosen, without loading them. */
-  showChoice(detail: string, solver: string): void;
   showStats(fps: string, detail: string): void;
   /** Time spent on the GPU, shown when the pointer rests on the stats. */
   showGpu(tip: string): void;
@@ -182,9 +180,6 @@ export function createPanel(hooks: Hooks): Panel {
     return describe(slider, name, tip);
   };
 
-  /** A choice is being changed only to show something that has already happened. */
-  let isShowing = false;
-
   /**
    * A row of buttons for a setting with a few fixed values. lil-gui would show a drop-down list, so its widget is
    * emptied and filled with buttons that set the same value.
@@ -218,9 +213,7 @@ export function createPanel(hooks: Hooks): Panel {
     add('p', 'tip', control.domElement).textContent = tip;
     control.onChange((value: unknown) => {
       markChosen();
-      if (!isShowing) {
-        onChoose(value as never);
-      }
+      onChoose(value as never);
     });
     markChosen();
     return control;
@@ -236,7 +229,7 @@ export function createPanel(hooks: Hooks): Panel {
 
   const simulation = addFolder('Simulation', gui);
   const appValues = { speed: 1, detail: hooks.detail, resolution: hooks.resolution, solver: hooks.solver };
-  const solverChoice = addChoice(
+  addChoice(
     simulation,
     appValues,
     'solver',
@@ -248,7 +241,7 @@ export function createPanel(hooks: Hooks): Panel {
       hooks.setSolver(name);
     },
   );
-  const detailChoice = addChoice(
+  addChoice(
     simulation,
     appValues,
     'detail',
@@ -421,13 +414,6 @@ export function createPanel(hooks: Hooks): Panel {
     showPaused: (paused) => {
       pauseButton.innerHTML = paused ? `${PLAY}Play` : `${PAUSE}Pause`;
       pauseButton.title = `${paused ? 'Play' : 'Pause'} (Space)`;
-    },
-    showChoice: (detail, solver) => {
-      showSolverControls(solver);
-      isShowing = true;
-      detailChoice.setValue(detail);
-      solverChoice.setValue(solver);
-      isShowing = false;
     },
     showStats: (fps, detail) => {
       frameRate.textContent = fps;

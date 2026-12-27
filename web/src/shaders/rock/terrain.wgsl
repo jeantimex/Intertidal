@@ -1,4 +1,4 @@
-// The basalt inlet, ported from rust/src/terrain.rs (without its loose flake). Negative inside rock.
+// The basalt inlet, ported from rust/src/terrain.rs (without its loose flake, and with broader ledges). Negative inside rock.
 var<private> LEFT: array<vec2f, 13> = array(vec2f(-1.5, -1.5), vec2f(0.56, -1.5), vec2f(0.62, 0.15), vec2f(0.70, 0.40), vec2f(0.84, 0.50), vec2f(0.905, 0.69), vec2f(0.87, 0.88), vec2f(0.77, 1.04), vec2f(0.63, 1.24), vec2f(0.46, 1.5), vec2f(0.3, 2.0), vec2f(0.2, 3.6), vec2f(-1.5, 3.6));
 var<private> BUTT: array<vec2f, 10> = array(vec2f(1.05, 0.81), vec2f(1.16, 0.92), vec2f(1.215, 1.15), vec2f(1.28, 1.5), vec2f(1.4, 3.6), vec2f(0.4, 3.6), vec2f(0.48, 1.85), vec2f(0.70, 1.42), vec2f(0.86, 1.13), vec2f(0.95, 0.95));
 var<private> BACK: array<vec2f, 8> = array(vec2f(1.1, 1.22), vec2f(1.3, 1.13), vec2f(1.45, 1.17), vec2f(1.62, 1.11), vec2f(1.85, 1.18), vec2f(3.5, 1.10), vec2f(3.5, 3.6), vec2f(1.1, 3.6));
@@ -30,6 +30,12 @@ fn strata(q: vec3f, thick: f32, amp: f32, seed: i32) -> f32 {
   let a = f32(hash3(i32(n), seed, 5) >> 8u) / 16777216.0 - 0.5; let b = f32(hash3(i32(n) + 1, seed, 5) >> 8u) / 16777216.0 - 0.5;
   return amp * mix(a, b, step2(0.80, 1.0, f)) - amp * 0.35 * step2(0.12, 0.0, min(f, 1.0 - f));
 }
+/// Broad, uneven ledges. Their steps span several voxels of the baked volume: sharper ones turn into regular stripes.
+fn ledges(q: vec3f) -> f32 {
+  let s = dot(q, vec3f(0.27, -0.33, 0.905)) / 0.055 + 1.6 * noise(q * 4.0 + 3.0) + 0.5 * noise(q * 11.0 + 8.0); let n = floor(s);
+  let a = f32(hash3(i32(n), 3, 5) >> 8u) / 16777216.0 - 0.5; let b = f32(hash3(i32(n) + 1, 3, 5) >> 8u) / 16777216.0 - 0.5;
+  return 0.024 * mix(a, b, step2(0.35, 1.0, s - n)) * step2(-0.35, 0.25, noise(q * 6.0 + 21.0));
+}
 fn warp(p: vec3f) -> vec3f { return p + vec3f(noise(p * 9.0), noise(p * 9.0 + 40.0), noise(p * 9.0 + 80.0)) * 0.018; }
 
 /// Macro shape plus displacement the baked volume can resolve.
@@ -38,12 +44,13 @@ fn field_coarse(p: vec3f) -> f32 {
   let g = (p.z - h) / sqrt(1.0 + dot(g2, g2));
   if (abs(g) > 0.09) { return g - 0.045 * sign(g); }
   let q = warp(p);
-  return g - 0.050 * fbm(p * 5.0, 3) - strata(q, 0.034, 0.022, 3) - 0.014 * (ridged(q * vec3f(14, 17, 26), 3) - 0.35);
+  return g - 0.050 * fbm(p * 5.0, 3) - ledges(q) - 0.014 * (ridged(q * vec3f(14, 17, 26), 3) - 0.35);
 }
 /// Detail below the volume's voxel size, evaluated where a ray lands.
 fn detail(p: vec3f, m: f32) -> f32 {
   let q = warp(p);
-  var d = strata(q, 0.0105, 0.0075, 11) * (1.0 - 0.4 * m) + strata(q, 0.0042, 0.0022, 19) * (1.0 - m);
+  let some = step2(0.0, 0.45, noise(p * 8.0 + 60.0)); // thin layers show in places only, or they draw contour lines
+  var d = strata(q + 0.006 * noise(p * 45.0), 0.0105, 0.0060, 11) * 0.5 * some + 0.0040 * fbm(p * 42.0, 3);
   d += mix(0.0034, 0.0110, m) * (ridged(q * vec3f(58, 66, 90), 3) - 0.32);
   d += mix(0.0022, 0.0042, m) * (ridged(p * vec3f(170, 190, 240), 2) - 0.3) + 0.0018 * fbm(p * 110.0, 3);
   let c = abs(noise(q * vec3f(3.5, 6.0, 21.0) + 11.0)); let gate = step2(-0.05, 0.25, noise(p * 13.0 + 4.0));

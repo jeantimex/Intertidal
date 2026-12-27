@@ -2,7 +2,9 @@
 
 Waves breaking into a basalt inlet, simulated and rendered live in the browser with WebGPU. Every drop, bubble and patch of foam in the picture is a particle that is being simulated while you watch. Nothing is played back.
 
-![The finished picture: a wave breaks into the inlet](docs/images/view-beauty.jpg)
+https://github.com/user-attachments/assets/9442cf17-a6b1-49a0-a1d3-04a5deeaeb21
+
+*One minute of the real-time version, filmed frame by frame on High: the finished picture, then the clay, particles, wetness and mesh views compared with it.*
 
 This document explains how it works, as a tutorial. It starts from the equations, goes through the liquid solver step by step, and then spends most of its time on the part that is hardest to find written down: how **spray, foam and bubbles** are born, move, hold together and die. Formulas and constants are the ones in the shaders, and each section names the file to read.
 
@@ -57,7 +59,9 @@ All five pictures show the same instant. The app can switch between them at any 
 
 ### Beauty
 
-The picture at the top of this page. Look for:
+![Beauty view](docs/images/view-beauty.jpg)
+
+The finished picture. Look for:
 
 * **White, grey and clear foam.** Only piled-up foam is white. A thin film takes the colour of the water below it.
 * **Milky teal water** next to the breaking wave. Those are bubbles still under the surface, scattering light.
@@ -165,7 +169,7 @@ The same moment, with nothing changed but $`\alpha`$:
 |---|---|
 | ![PIC](docs/images/solver-pic.jpg) | ![APIC](docs/images/view-beauty.jpg) |
 
-After 5.5 simulated seconds the PIC run holds about a third of the kinetic energy per particle (0.028 against 0.087 m²/s²) and a tenth of the whitewater (62 000 against 658 000 particles). It also packs liquid particles more tightly (3.6 against 2.8 million), so the pictures, taken 8 s after a restart, compare behaviour and not equal volumes.
+After 5.5 simulated seconds the PIC run holds about a quarter of the kinetic energy per particle (0.021 against 0.076 m²/s²) and a tenth of the whitewater (63 000 against 726 000 particles). It also packs liquid particles more tightly (3.7 against 2.9 million), so the pictures, taken 8 s after a restart, compare behaviour and not equal volumes.
 
 ### 4.3 Particles to grid on a GPU
 
@@ -638,14 +642,14 @@ Measured at High with default settings, at three moments after a restart:
 
 | | 3 s | 5.5 s | 8.5 s |
 |---|---|---|---|
-| Liquid particles | 2.66 M | 2.83 M | 2.94 M |
-| Cells in the pressure solve | 308 000 | 324 000 | 325 000 |
-| Pressure residual (RMS, share of right-hand side) | 3.1 % | 3.5 % | 4.5 % |
-| Spray, without liquid droplets | 5 600 | 5 500 | 1 900 |
-| Foam | 244 000 | 323 000 | 243 000 |
-| Bubbles | 190 000 | 330 000 | 219 000 |
+| Liquid particles | 2.75 M | 2.94 M | 3.07 M |
+| Cells in the pressure solve | 310 000 | 328 000 | 327 000 |
+| Pressure residual (RMS, share of right-hand side) | 3.9 % | 3.8 % | 4.5 % |
+| Spray, without liquid droplets | 8 800 | 7 700 | 300 |
+| Foam | 226 000 | 345 000 | 265 000 |
+| Bubbles | 188 000 | 373 000 | 227 000 |
 
-After 12.6 s, full cells in the inlet held 8 particles in the median, and 90 % of them between 4 and 14.
+After 12.6 s, full cells in the inlet held 8 particles in the median, and 90 % of them between 4 and 15.
 
 ## 11. What is simplified
 
@@ -656,7 +660,7 @@ This is a simulation made to look right in real time, not an engineering tool. K
 * **No air.** It has no pressure and no wind. A pocket enclosed by water collapses instead of cushioning.
 * **The pressure solve stops early**, after a fixed number of sweeps, and the drift correction adds small divergence on purpose. Volume is held in balance, not conserved exactly. Particles are also added and removed in the wave band.
 * **Large steps.** At the 6 m/s limit a particle crosses about 2.6 cells per step at High. Most water moves far slower.
-* **Trapped particles.** Some liquid particles collect in crevices of the rock and in corners. After 12.6 s, about 12 % of all particles sat in some 800 heavily overfilled cells. It does not show, but it wastes memory.
+* **Trapped particles.** Some liquid particles collect in crevices of the rock and in corners. After 12.6 s, about 12 % of all particles sat in some 640 cells that held more than 100 each. It does not show, but it wastes memory.
 * **Whitewater constants are tuned by eye** against footage of real waves. The structure of the model has physical reasons. Its numbers are not measurements.
 * **Foam lives on a height map** for cohesion. Under an overhanging crest, foam above and below is counted together.
 * **Fine ripples** are a shading effect.

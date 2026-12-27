@@ -1,6 +1,13 @@
 // Queries on the baked rock: distance, normal, shadow, occlusion and a cheap look for reflections.
 @group(1) @binding(2) var rockTex: texture_3d<f32>;
 fn rock_sd(p: vec3f) -> f32 { return textureSampleLevel(rockTex, lin, (p - ROCK_ORG) / ROCK_SIZE, 0.0).r; }
+/// The same with cubic instead of linear blending, which has no creases at voxel borders. For shading: they would show as fine lines.
+fn rock_smooth(p: vec3f) -> f32 {
+  let n = vec3f(textureDimensions(rockTex)); let x = (p - ROCK_ORG) / ROCK_SIZE * n - 0.5; let i = floor(x); let f = x - i; let f2 = f * f; let f3 = f2 * f; let u = 1.0 - f;
+  let w0 = u * u * u / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0; let w3 = f3 / 6.0; let g0 = w0 + w1; let g1 = 1.0 - g0; let a = (i - 0.5 + w1 / g0) / n; let b = (i + 1.5 + w3 / g1) / n;
+  var s = 0.0; for (var k = 0u; k < 8u; k++) { let h = vec3<bool>((k & 1u) != 0u, (k & 2u) != 0u, (k & 4u) != 0u); let w = select(g0, g1, h); s += w.x * w.y * w.z * textureSampleLevel(rockTex, lin, select(a, b, h), 0.0).r; }
+  return s;
+}
 fn rock_n(p: vec3f, h: f32) -> vec3f { let e = vec2f(1, -1); return normalize(e.xyy * rock_sd(p + e.xyy * h) + e.yyx * rock_sd(p + e.yyx * h) + e.yxy * rock_sd(p + e.yxy * h) + e.xxx * rock_sd(p + e.xxx * h)); }
 /// Coarse rock hit for secondary rays; t1 when nothing is hit.
 fn rock_far_t(o: vec3f, d: vec3f, t0: f32, t1: f32) -> f32 {

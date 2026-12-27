@@ -8,6 +8,7 @@
 @group(0) @binding(4) var pN: texture_2d<f32>; // water normals of the previous frame, w = 1 where water covers the rock
 struct Out { @location(0) dry: vec4f, @location(1) wet: vec4f, @location(2) misc: vec4f, @location(3) t: vec4f }
 fn full(p: vec3f, m: f32) -> f32 { return rock_sd(p) - detail(p, m); }
+fn full_smooth(p: vec3f, m: f32) -> f32 { return rock_smooth(p) - detail(p, m); }
 /// Catmull-Rom lookup; plain bilinear would blur a little more on every moving frame.
 fn sharp(tex: texture_2d<f32>, xy: vec2f) -> vec4f {
   let c = floor(xy - 0.5) + 0.5; let f = xy - c; let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f);
@@ -69,7 +70,7 @@ fn in_sight(d: vec3f, t0: f32, t1: f32) -> bool {
   var dry = vec3f(0); var wet = vec3f(0); var off = 0.0; var clay = 0.13; var ao = 1.0;
   if (t < 1e3) {
     let p = V.eye + d * t; let h = max(0.0006, V.px * t * 0.8); let e = vec2f(1, -1); m = rough_mask(p);
-    let n = normalize(e.xyy * full(p + e.xyy * h, m) + e.yyx * full(p + e.yyx * h, m) + e.yxy * full(p + e.yxy * h, m) + e.xxx * full(p + e.xxx * h, m)); let nc = rock_n(p, 0.007);
+    let n = normalize(e.xyy * full_smooth(p + e.xyy * h, m) + e.yyx * full_smooth(p + e.yyx * h, m) + e.yxy * full_smooth(p + e.yxy * h, m) + e.xxx * full_smooth(p + e.xxx * h, m)); let nc = rock_n(p, 0.007);
     let g = max(V.px * t, 0.0003); let c0 = 0.6 * noise(p * 700.0) + 0.55 * noise(p * 1500.0); let gr = vec3f(0.6 * noise((p + vec3f(g, 0, 0)) * 700.0) + 0.55 * noise((p + vec3f(g, 0, 0)) * 1500.0), 0.6 * noise((p + vec3f(0, g, 0)) * 700.0) + 0.55 * noise((p + vec3f(0, g, 0)) * 1500.0), 0.6 * noise((p + vec3f(0, 0, g)) * 700.0) + 0.55 * noise((p + vec3f(0, 0, g)) * 1500.0)) - c0;
     let fine = normalize(n - (gr - n * dot(gr, n)) * (0.0009 / g) * mix(0.6, 0.85, m)); let v = -d;
     let cav = clamp(0.80 + 55.0 * detail(p, m), 0.25, 1.0); ao = rock_ao(p + nc * 0.004, nc) * cav; var sh = sun_rock(p + nc * 0.010); var near = 1.0;

@@ -74,6 +74,12 @@ export type Solver = (typeof SOLVERS)[number];
 const WAVE_GAIN = { apic: 1.25, adaptive: 1.45, sph: 1.6 } satisfies Record<Solver, number>;
 
 /**
+ * How strongly churning water traps air (emit.wgsl). The larger particles of the adaptive solver and the smoothing of
+ * SPH both blur velocity gradients. With these factors all solvers leave about as much foam from the same waves.
+ */
+const CHURN_GAIN = { apic: 1, adaptive: 1.2, sph: 1.4 } satisfies Record<Solver, number>;
+
+/**
  * Foam lives shorter with SPH. Its water comes to rest between waves, so nothing tears foam apart, and at full life it
  * piles up into white sheets. The panel's setting is multiplied by this.
  */
@@ -114,9 +120,8 @@ const MIST_BYTES = 32; // position, life, velocity, id
 export const MAX_MIST = 2 * PARTICLE_ROW;
 const DROP_BYTES = 32; // position, radius, velocity, id
 
-// Longest lists the renderer is given.
+// Longest list of droplets the renderer is given.
 const MAX_DROPS = 400_000;
-const MAX_DOMES = 300_000;
 
 // Where things sit in the parameter block, counted in 32-bit words. The order is that of `Params` in common.wgsl.
 const PARAM_STEP_INDEX = 11;
@@ -339,7 +344,7 @@ export class Sim {
     this.createBuffer('foamLayers', mapCells * 4); // foam per area, 1 is one closed layer
     this.createBuffer('foamLayersBlurred', mapCells * 4);
     this.createBuffer('foamPotential', mapCells * 4); // foam slides down its slope
-    this.createBuffer('bubbleSpots', mapCells * 16); // one visible bubble per cell: position, radius
+    this.createBuffer('bubbleSpots', mapCells * 9 * 16); // a foam particle per 2 mm cell (SPOTS in domesize.wgsl)
     this.createBuffer('wetness', volumeCells * 4);
   }
 
@@ -361,7 +366,7 @@ export class Sim {
     // What the renderer draws, and how much of it.
     this.createBuffer('dropList', MAX_DROPS * DROP_BYTES);
     this.createBuffer('foamList', this.maxWhitewater * 4);
-    this.createBuffer('domeList', MAX_DOMES * 4);
+    this.createBuffer('domeList', this.maxWhitewater * 4);
     this.createBuffer('drawArgs', 64, GPUBufferUsage.INDIRECT);
   }
 
@@ -462,7 +467,7 @@ export class Sim {
     const compile = compilerFor(gpu);
     const move = ['solid', 'gather', 'domesize', 'diffuse'];
     return collect({
-      emit: compile(['waves', 'droplet', 'emit']),
+      emit: compile(['waves', 'droplet', 'emit'], 'main', { CHURN_GAIN: CHURN_GAIN[solver] }),
       moveMist: compile(['waves', 'solid', 'gather', 'droplet', 'drift']),
       countWhitewater: compile(['domesize', 'scatter']),
       foamLayers: compile(['raft']),
@@ -471,14 +476,12 @@ export class Sim {
       moveWhitewater:
         solver === 'sph'
           ? compile(move, 'main', {
-              RAFT_AGEING: 1.5,
-              LONE_BUBBLE_AGEING: 4.5,
-              RAFT_BUBBLE_AGEING: 0.35,
+              RAFT_AGEING: 1.9,
               WALL_ROOM: 1.5,
             })
           : compile(move),
-      listDrops: compile(['waves', 'domesize', 'compact'], 'liquid'),
-      listWhitewater: compile(['waves', 'domesize', 'compact'], 'white'),
+      listDrops: compile(['waves', 'compact'], 'liquid'),
+      listWhitewater: compile(['waves', 'compact'], 'white'),
     });
   }
 
@@ -895,7 +898,7 @@ export class Sim {
     this.upload();
     encoder.clearBuffer(resources.blocksNow as GPUBuffer);
 
-    // Four draw calls: droplets, foam, a plain count of spray, visible bubbles. Each is vertices, instances and two
+    // Four draw calls: droplets, foam, a plain count of spray, foam as domes. Each is vertices, instances and two
     // offsets. A sprite has four vertices; the kernels below count the instances.
     const drawArgs = new Uint32Array([4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0]);
     queue.writeBuffer(resources.drawArgs as GPUBuffer, 0, drawArgs);

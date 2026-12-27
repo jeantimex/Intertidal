@@ -5,14 +5,14 @@
  * Input:  whitewater.
  * Output: whitewaterCounts. Foam per map cell feeds the foam map (raft.wgsl), which decides how foam spreads and
  *         holds together. Bubbles per volume cell become the milky colour of the water (volume.wgsl). bubbleSpots,
- *         with which visible bubbles keep each other at a distance (diffuse.wgsl).
+ *         with which neighbours in foam keep their distance (diffuse.wgsl).
  */
 
 /// All whitewater particles.
 @group(0) @binding(1) var<storage, read> whitewater: array<Whitewater>;
 /// Counters: first all cells of the flat foam map, then all cells of the coarse volume grid.
 @group(0) @binding(2) var<storage, read_write> whitewaterCounts: array<atomic<u32>>;
-/// One visible bubble per foam map cell: position, and radius in w (0 = none).
+/// One foam particle per cell of the contact map: position, and the radius it takes up in w (0 = none).
 @group(0) @binding(3) var<storage, read_write> bubbleSpots: array<vec4f>;
 
 /// Add one particle to the grid of its kind. Spray is in the air and counts nowhere.
@@ -34,11 +34,11 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     let cell = vec2u(particle.position.xy / params.foamMapCell);
     atomicAdd(&whitewaterCounts[cell.y * params.foamMapSize.x + cell.x], 1u);
 
-    // If several visible bubbles share a cell, the last one written stays. Neighbours do not need to know them all.
-    let radius = dome_radius(particle.bits >> 2u, particle.life);
-    if (radius > 0.0) {
-      bubbleSpots[cell.y * params.foamMapSize.x + cell.x] = vec4f(particle.position, radius);
-    }
+    // Remember it for its neighbours. If several share a cell, the last one written stays; as they push each other out
+    // of the way, that becomes rare.
+    let spot = min(vec2u(particle.position.xy / params.foamMapCell * f32(SPOTS)), params.foamMapSize * SPOTS - 1u);
+    bubbleSpots[spot.y * params.foamMapSize.x * SPOTS + spot.x] =
+      vec4f(particle.position, contact_radius(particle.bits, particle.life));
   }
 
   if (kind == 2u) {

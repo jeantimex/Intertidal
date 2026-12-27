@@ -34,7 +34,7 @@ fn sprite(vertex: u32, instance: u32, points: bool) -> VertexOut {
   let uv = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
   let isBubble = (particle.bits & 3u) == 2u;
   var out: VertexOut;
-  let random = hash1(particle.bits >> 2u);
+  let random = hash1(whitewater_id(particle.bits));
 
   // Start outside the picture. Returning early then draws nothing.
   out.position = vec4f(2, 2, 2, 1);

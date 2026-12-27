@@ -14,7 +14,7 @@ This document explains how it works, as a tutorial. It starts from the equations
 |---|---|
 | [`web/`](web/) | The real-time version described here: TypeScript and WebGPU. Its [README](web/README.md) covers running it and the controls |
 | [`rust/`](rust/) | An offline version of the same scene on the CPU, which renders a 4K film |
-| [`docs/`](docs/) | The pictures of this page, and the scripts that draw [the diagrams](docs/figures.py) and [the animations](docs/figures3d.py) |
+| [`docs/`](docs/) | The pictures of this page, and the scripts that draw [the diagrams](docs/figures.py) and the animations of [the solvers](docs/figures3d.py) and [the foam](docs/figures_foam.py) |
 
 ## Contents
 
@@ -186,7 +186,7 @@ The same moment, with nothing changed but $`\alpha`$:
 |---|---|
 | ![PIC](docs/images/solver-pic.jpg) | ![APIC](docs/images/view-beauty.jpg) |
 
-After 5.5 simulated seconds the PIC run holds about a quarter of the kinetic energy per particle (0.021 against 0.076 m²/s²) and a tenth of the whitewater (63 000 against 726 000 particles). It also packs liquid particles more tightly (3.7 against 2.9 million), so the pictures, taken 8 s after a restart, compare behaviour and not equal volumes.
+After 5.5 simulated seconds the PIC run holds about a quarter of the kinetic energy per particle (0.021 against 0.076 m²/s²) and a tenth of the whitewater (69 000 against 632 000 particles). It also packs liquid particles more tightly (3.7 against 2.9 million), so the pictures, taken 8 s after a restart, compare behaviour and not equal volumes.
 
 ### 4.3 Particles to grid on a GPU
 
@@ -386,10 +386,11 @@ The starting point is Ihmsen et al. (2012), *Unified Spray, Foam and Air Bubbles
 | | Ihmsen et al. 2012 | Here |
 |---|---|---|
 | Trapped air is found by | comparing velocities of neighbouring particles | the velocity gradient APIC already has |
-| Wave crests | a separate curvature term | covered by the spin part of the gradient |
+| Wave crests | a separate curvature term | covered by the spin of the water |
 | Kind is decided by | number of fluid neighbours | fill fraction $`\varphi`$ |
 | Foam | carried by the fluid | also swirls, crowds, clings, tears and drains |
-| Lifetime | set by how much is generated at once | set by how hard the crash was, used up at a rate that depends on the foam around it |
+| Lifetime | set by how much is generated at once | random, up to 9 s, and used up at a rate that depends on the foam around it |
+| Bubble sizes | one | fine ones, and a few large ones that grow in quiet water and burst in a crash |
 
 ### 6.1 Life of a particle
 
@@ -415,48 +416,55 @@ Each liquid particle asks in each step whether it should release whitewater. It 
 * its cell is neither empty nor full, $`0.06 \le \varphi \le 0.93`$, and
 * at least one of the cells two steps up or two steps to the side has $`\varphi \le 0.4`$.
 
-Then two questions decide how much.
+Water only takes in air when its surface breaks. That happens in two ways, and both need speed:
 
-![How the birth rate is found](docs/images/emission.svg)
+![When water traps air: swaying, slamming and tumbling](docs/images/foam-birth-anim.svg)
 
-**Is the water turbulent?** Take the velocity gradient $`\mathbf{C}`$ of the particle apart into three motions:
+*The bars show the two measurements, the green stretch the range over which the birth rate rises.*
+
+**Is the water churning?** The velocity gradient $`\mathbf{C}`$ of the particle holds the answer. Two parts of it matter:
 
 ```math
 \begin{aligned}
 \text{squeeze:}\quad & \mathbf{s} = \min\!\big((C_{xx},\,C_{yy},\,C_{zz}),\,0\big)\\
-\text{shear:}\quad & \mathbf{e} = \tfrac12\,\big(C_{xy}+C_{yx},\;C_{xz}+C_{zx},\;C_{yz}+C_{zy}\big)\\
 \text{spin:}\quad & \mathbf{r} = \tfrac12\,\big(C_{xy}-C_{yx},\;C_{xz}-C_{zx},\;C_{yz}-C_{zy}\big)
 \end{aligned}
 ```
 
-and combine them into one velocity difference:
+* **Slamming.** Water that runs into rock or into other water is squeezed. Only negative values count: water pulled apart traps nothing.
+* **Tumbling.** A crest that rolls over spins, and folds air in. $`2\,|\mathbf{r}|`$ is the vorticity.
+
+The stronger of the two counts:
 
 ```math
-D = 0.42\,h\,\sqrt{\frac{0.012}{h}}\;\sqrt{2.6\,|\mathbf{s}|^2 + 0.8\,|\mathbf{e}|^2 + 0.5\,|\mathbf{r}|^2}
+\Omega = \max\!\big(2\,|\mathbf{r}|,\;3.5\,|\mathbf{s}|\big)\;\sqrt{\frac{h}{0.012}}
 ```
 
-* **Squeeze** counts most. Streams that run into each other fold air in. Only negative values count: water pulled apart traps nothing.
-* **Shear** counts less, or water that merely slides along a wall would foam.
-* **Spin** catches the tumbling crest.
-* $`\sqrt{0.012/h}`$ roughly cancels the effect of the cell size. Finer grids resolve steeper gradients, and foam should not depend on the quality setting.
+Spin alone would come too late. When a wave hits the rock the water is squeezed first and starts to tumble a moment afterwards, so the first impact would leave no foam. The root roughly cancels the effect of the cell size: finer grids resolve steeper gradients, and foam should not depend on the quality setting. The adaptive solver and SPH blur gradients a little, so their $`\Omega`$ is multiplied by 1.2 and 1.4.
 
-**Is it fast?** Slow water does not break up, however much it swirls.
+**Is it fast?** Water that only sways also spins and rubs along the rock, but its surface stays whole. It moves at up to about 0.2 m/s. Breaking waves reach 1 to 2.6 m/s.
 
 The number of new particles per liquid particle per second is
 
 ```math
-R = 115\,k\;S(0.06,\,0.40;\,D)\;S(0.15,\,1.2;\,|\mathbf{v}|)
+R = 75\,k\;\,\mathrm{clamp}\!\left(\frac{\Omega - 30\,\text{s}^{-1}}{70\,\text{s}^{-1}},\,0,\,1\right)\,S(0.5,\,1.0;\,|\mathbf{v}|)
 ```
 
 where $`k`$ holds the *Amount* slider and a factor that keeps foam per area the same at every quality level. In a step a particle releases $`\lfloor R\,\Delta t + \xi \rfloor`$ of them, which is right on average even when $`R\,\Delta t`$ is far below 1.
 
-**How hard is the crash?** The same two quantities with higher limits give a strength between 0 and 1:
+![How the birth rate is found](docs/images/emission.svg)
+
+This is what it does to the first wave after a restart. The water is calm at first, and foam appears where it hits the rock and where the crest breaks:
+
+![The first wave hits the rock](docs/images/foam-birth.jpg)
+
+**How hard is the crash?** A second measure mixes squeeze, spin and the shear $`\mathbf{e} = \tfrac12(C_{xy}+C_{yx},\,C_{xz}+C_{zx},\,C_{yz}+C_{zy})`$ into one velocity difference across a cell, and gives a strength between 0 and 1:
 
 ```math
-F = S(0.10,\,0.60;\,D)\;S(0.3,\,2.0;\,|\mathbf{v}|)
+D = 0.42\,h\,\sqrt{\frac{0.012}{h}}\;\sqrt{2.6\,|\mathbf{s}|^2 + 0.8\,|\mathbf{e}|^2 + 0.5\,|\mathbf{r}|^2}, \qquad F = S(0.10,\,0.60;\,D)\;S(0.3,\,2.0;\,|\mathbf{v}|)
 ```
 
-It sets how deep the air is carried and how long its foam will last. A ripple leaves foam that is gone in a second. A breaking wave leaves a sheet that drifts for many.
+$`F`$ sets how deep the air is carried, and $`D`$ how much fine spray there is.
 
 **The newborn.** Its start is chosen like this:
 
@@ -467,14 +475,14 @@ if φ < 0.36 and |v| > 0.9 m/s and ξ < 0.46:            # thin, fast water: a s
     life ← 3
 else:
     foam (it becomes a bubble at once if it is under water)
-    x    ← x − (0, 0, 0.09 m · F · ξ²)                  # beaten under, most of them not far
+    x    ← x − (0, 0, 0.06 m · F · ξ³)                  # beaten under, most of them hardly at all
     v    ← v
-    life ← (1.4 + 5 F) · (−ln(1 − 0.95 ξ)) + 0.25
+    life ← mix(shortest, 9, ξ)                          # shortest: 0.2 in calm water, 1.7 where it spins
 ```
 
-The logarithm turns a uniform random number into an exponential distribution, cut off at three times its scale. Exponential decay is what makes a patch thin out evenly. With one fixed lifetime it would vanish all at once.
+Every life between the shortest and 9 is equally likely. With one fixed lifetime a whole patch would vanish at once.
 
-**Foam from the open sea.** Inside the wave band of [section 5](#5-making-waves) the rule above is switched off. There a second, much simpler source lets foam drift in from outside the box, in a lacy pattern made from noise. On a calm sea it also lays down a few round patches.
+**Foam from the open sea.** Inside the wave band of [section 5](#5-making-waves) the rule above is switched off. There a second, much simpler source lets foam drift in from outside the box, in a lacy pattern made from noise. With small waves it also lays down some old foam: threads along the borders of slowly wandering cells about 10 cm wide (Worley 1996). The smaller the waves, the fewer places have any, and without waves both sources are shut. Foam is what waves leave behind.
 
 **Storage.** New particles go into a ring buffer and replace the oldest. There is no list of free slots to manage.
 
@@ -539,7 +547,11 @@ Two details keep bubbles from collecting in one place. Without them, thousands e
 
 ### 6.5 Foam
 
-Foam does the most, and is the hardest to get right. Carrying it with the water alone gives a cloud of dots that spreads until it looks like dust. Five things are added to the velocity $`\mathbf{u}`$ of the water:
+Foam does the most, and is the hardest to get right. Carrying it with the water alone gives a cloud of dots that spreads until it looks like dust. Real foam does the opposite: bubbles find each other, stick, and make room for the big ones among them.
+
+![Foam gathers into rafts, large bubbles grow and burst](docs/images/foam-rafts-anim.svg)
+
+Five things are added to the velocity $`\mathbf{u}`$ of the water:
 
 ```math
 \mathbf{v}_{\text{foam}} = \mathbf{u} + \underbrace{\mathbf{v}_{\text{surface}}}_{\text{stay on top}} + \underbrace{\mathbf{v}_{\text{swirl}}}_{\text{lace}} \underbrace{-\,\nabla U}_{\text{cohesion}} + \underbrace{\mathbf{v}_{\text{jitter}}}_{\text{diffusion}} + \underbrace{\mathbf{v}_{\text{elbow}}}_{\text{no overlap}}
@@ -556,29 +568,41 @@ The fraction is one Newton step to the surface. The factor closes the gap with a
 **Swirl.** Eddies smaller than a cell are missing from the solver, but they are what draws foam into lace. They are replaced by *curl noise* (Bridson et al. 2007), the rotated gradient of a noise field $`N`$:
 
 ```math
-\mathbf{v}_{\text{swirl}} \propto \big(0.040 + 0.065\,\min(|\mathbf{u}|,2)\big)\left(\frac{\partial N}{\partial y},\,-\frac{\partial N}{\partial x}\right)
+\mathbf{v}_{\text{swirl}} \propto 0.012\;\mathrm{clamp}\!\left(\frac{\omega - 6}{29},\,0,\,1\right)\left(\frac{\partial N}{\partial y},\,-\frac{\partial N}{\partial x}\right)
 ```
 
-Such a field has no divergence, so it stirs the foam without making it pile up or thin out by itself. Two sizes are used, with cells of about 4 cm and 1.6 cm, and both change over time. Faster water is stirred more.
+Such a field has no divergence, so it stirs the foam without making it pile up or thin out by itself. Two sizes are used, with cells of about 4 cm and 1.6 cm, and both change over time. $`\omega`$ is the vorticity of the water in 1/s, on the scale of the Medium grid: foam is stirred only where the water spins, and barely even there. Strong eddies would grind the edges of rafts to powder.
 
 **Cohesion.** *[`raft.wgsl`](web/src/shaders/whitewater/raft.wgsl), [`cohere.wgsl`](web/src/shaders/whitewater/cohere.wgsl)*
 Real foam is held together by surface tension, and bubbles that are squeezed push back. Doing this between two million particles would need a neighbour search. Instead foam is counted on a flat grid of 6 mm cells, seen from above, and blurred a little. That gives the **cover** $`r`$, where 1 is one closed layer. Foam then slides down the slope of a potential:
 
 ```math
-U = 0.88\cdot 7.5\times10^{-4}\,\max(r - 0.35,\,0) \;+\; 0.12\cdot 1.3\times10^{-3}\,\min(r^2,\,9) \;-\; 4\times10^{-4}\;G_\sigma * \min(r,\,1.6)
+U = 9\times10^{-4}\,\big(\min(r,\,3) - 0.55\big)^2 \;-\; 1.2\times10^{-3}\;\ln\!\big(G_\sigma * \min(r,\,1.6) + 0.02\big)
 ```
 
-$`G_\sigma`$ is a Gaussian blur with $`\sigma = 18`$ mm, and $`U`$ is in m²/s.
+$`G_\sigma`$ is a Gaussian blur with $`\sigma = 36`$ mm, and $`U`$ is in m²/s.
 
 ![Foam cohesion](docs/images/foam-cohesion.svg)
 
-The first two terms push crowded foam apart. The last one, being blurred, pulls towards foam *a little further away*. In a wide, even area the balance tips at $`r = 0.35`$: this term gathers thinner foam and spreads thicker foam. The blur matters. Without it the attraction would act most strongly on the smallest scales and collapse foam into single points; with it, only structures several centimetres wide are drawn together. The effect is gentle on purpose. Swirl and jitter work against it, so very thin foam still disperses, and pulling harder turns sheets into ropes (try the *Cohesion* slider). The speed from this term is limited to 0.32 m/s. Bubbles large enough to see follow it 1.8 times as strongly as fine foam, so they gather in clusters.
+The first term is *contact*. Bubbles that touch hold on to each other, so up to about half a layer the potential falls and specks close up. Beyond that it rises and pushes crowds apart. Between the two, foam separates into rafts of about one layer with open water around them, much as oil and water part, and the rafts get round, crisp edges.
 
-**Jitter.** A small random walk. Its steps shrink with $`\sqrt{\Delta t}`$, so it spreads foam equally at any time step. In loose foam its diffusion coefficient is about $`6\times10^{-5}`$ m²/s.
+The second term gathers foam over a wider range: every speck drifts towards the centre of the foam within about 10 cm. For a Gaussian neighbourhood of density $`\rho`$ that centre lies at a distance of $`\sigma^2\,\nabla \ln(G_\sigma * \rho)`$, so no neighbour search is needed. Because of the logarithm only *relative* differences count, and sparse specks gather as readily as dense foam. Waves keep tearing the rafts apart, and the result is a net. On a calm sea nothing tears them, so there the pull is up to 70 % weaker, or every net would shrink to round blobs.
 
-**Elbow room.** A few foam particles are bubbles large enough to see ([section 8](#8-drawing-the-whitewater)). Solid-looking spheres must not overlap, so these look at the surrounding 5 × 5 cells, one large bubble per cell, and move away from any they touch.
+In a wide, even area the balance tips at $`r \approx 1.1`$. The speed from both terms is limited to 0.32 m/s. Larger bubbles follow them 1.8 times as strongly as fine foam. Try the *Cohesion* slider.
 
-**Rafts are calmer.** Where foam is dense it acts like a skin. With $`H = S(0.10,\,0.9;\,r)`$, swirl is reduced by up to 60 % and jitter by up to 75 %.
+**Jitter.** A small random walk. Its steps shrink with $`\sqrt{\Delta t}`$, so it spreads foam equally at any time step. In loose foam its diffusion coefficient is about $`2.5\times10^{-6}`$ m²/s.
+
+**Elbow room.** *([`scatter.wgsl`](web/src/shaders/whitewater/scatter.wgsl))* Bubbles cannot overlap. A second, finer map with 2 mm cells remembers one foam particle per cell and how much room it takes. Every particle looks at the 5 × 5 cells around it and moves away from those it touches. Two particles share the way by their masses, which grow with the cube of the radius $`\rho`$:
+
+```math
+\Delta\mathbf{x}_i \propto \sum_j \frac{\mathbf{x}_i - \mathbf{x}_j}{|\mathbf{x}_i - \mathbf{x}_j|}\;\max\!\big(\rho_i + \rho_j - |\mathbf{x}_i - \mathbf{x}_j|,\,0\big)\;\frac{\rho_j^3}{\rho_i^3 + \rho_j^3}
+```
+
+So a large bubble hardly moves, and the fine ones arrange themselves in a ring around it. This is what packs foam into an even, closed sheet.
+
+**Large bubbles need rest.** One foam particle in eight may become a single larger bubble ([section 8](#8-drawing-the-whitewater)), but not at any time. Each particle remembers in six bits how long the water around it has been quiet. In churning water this *rest* falls to zero within a fraction of a second, and in quiet water it takes three seconds to fill up. The radius of a large bubble is multiplied by it. In a crash there is only fine froth, and the big bubbles appear afterwards, while the foam lies still.
+
+**Rafts are calmer.** Where foam is dense it acts like a skin. With $`H = S(0.10,\,0.9;\,r)`$, swirl is reduced by up to 60 % and jitter by up to 90 %.
 
 ### 6.6 How foam disappears
 
@@ -590,25 +614,26 @@ Life is a stock that is used up at a rate that depends on the state:
 |---|---|---|
 | Bubble under water | 0.12 | Air cannot escape there |
 | Large drop in the air | 0.3 | |
-| Foam in a dense raft | 0.65 | Water drains out slowly |
-| Loose fine foam | 1.5 | A thin film tears |
-| A large bubble on its own | 9 | It pops within moments |
+| Foam in a dense raft | 0.95 | Water drains out slowly |
+| Loose foam | 1.9 | A thin film tears |
+| Every layer on top of the first | + 1.8 | What lies on top drains first |
 
-Between raft and loose, the rate is blended with $`H`$. This creates a useful feedback. Where a sheet gets thin, $`r`$ falls, foam there dies faster, and the hole grows. Sheets therefore **tear into holes and threads** and do not simply fade, which is how real foam ends.
+Between raft and loose, the rate is blended with $`H`$. This creates a useful feedback. Where a sheet gets thin, $`r`$ falls, foam there dies faster, and the hole grows. Sheets therefore **tear into holes and threads** and do not simply fade, which is how real foam ends. The last row keeps rafts close to a single layer, thin enough for light to pass.
 
 A large bubble also shrinks as its life runs out, so it never blinks away at full size.
 
 ### 6.7 The whole step
 
 ```text
-emit        each liquid particle near air: work out D, F, R → release large drops, foam and fine spray
+emit        each liquid particle near air: work out Ω, R, D, F → release large drops, foam and fine spray
 drift       each fine droplet: fall, or end at rock or water
-scatter     count foam per 6 mm cell, bubbles per 2h cell; note one large bubble per foam cell
+scatter     count foam per 6 mm cell, bubbles per 2h cell; note one foam particle per 2 mm cell
 raft        blur the foam count → cover r
 cohere      blur widely → potential U
 move        for each whitewater particle:
                 kind ← spray, foam or bubble, from φ
                 move as in 6.3, 6.4 or 6.5
+                foam: rest ← up in quiet water, down in churning water
                 life ← life − rate · Δt
                 push out of rock; drop it if it left the box
 volume      bubble count → 3D texture, for milky water
@@ -644,9 +669,23 @@ The water surface is where the result equals **0.36**. It is found per pixel by 
 
 Physics decides where foam is. Whether it *looks* like foam is decided here.
 
-**Fine foam** *([`foam.wgsl`](web/src/shaders/whitewater/foam.wgsl))*. Each particle adds a soft, wide and faint spot to an image of foam thickness, so neighbours melt into sheets with round edges. A second channel keeps a tiny sharp dome per particle and gives the sheet its grain. Colour follows thickness: a thin film shows the water below, and only a pile turns white. The same is true for real foam, which has no white in it, only many clear surfaces that scatter light.
+**Why is foam white?** Nothing in it is. It is water and air, both clear. What we see is the sky, mirrored in many thousand walls:
 
-**Visible bubbles** *([`domes.wgsl`](web/src/shaders/whitewater/domes.wgsl), [`domesize.wgsl`](web/src/shaders/whitewater/domesize.wgsl))*. A small share of foam particles, at High 3 % in most places and 30 % in coarse patches, are drawn as real spheres with a radius of 0.5 to 3.7 mm at full size. Small ones are far more common. Lower levels have fewer particles and draw a larger share of them, so the number of bubbles stays about the same.
+![Why foam is white](docs/images/foam-light-anim.svg)
+
+A bubble is air inside something denser. Light that meets its wall at a steep enough angle cannot get in and is reflected completely. So each bubble has a clear, dark middle and a bright ring, and where many are packed together the rings merge into white. The shader works this out for every pixel with Fresnel's equations and an index of refraction of 0.8. (For air in plain water it would be 0.75. The slightly higher value makes the ring a little narrower.) There is no ray tracing: light that bounces from bubble to bubble is replaced by a cover that grows with the thickness of the foam.
+
+**From afar** *([`foam.wgsl`](web/src/shaders/whitewater/foam.wgsl))* single bubbles are smaller than a pixel. Each particle adds a soft, wide and faint spot to an image of foam thickness, so neighbours melt into sheets with round edges. A second channel keeps a tiny sharp dome per particle and gives the sheet its grain.
+
+**Close up** *([`domes.wgsl`](web/src/shaders/whitewater/domes.wgsl), [`domesize.wgsl`](web/src/shaders/whitewater/domesize.wgsl))* the bubbles themselves are drawn, as real spheres. Most foam particles are a cluster of three to seven fine bubbles, each about half a millimetre in radius. The clusters overlap, and the depth test cuts them into packed cells. A film of foam joins them where they lie close together. The rest are single, larger bubbles, and few of them are big: at Medium about one particle in ten is a bubble of 0.9 to 1.6 mm, and one in fifty is a big one of 1.6 to 3.4 mm. Lower levels have fewer particles and draw a larger share of them as single bubbles, so their number stays about the same.
+
+A large bubble needs rest, as explained in [section 6.5](#65-foam), and company: its radius is also multiplied by $`S(0.25,\,0.70;\,r)`$. Outside a raft it is one more fine cluster. Otherwise big clear balls would drift about on open water, which looks wrong at once.
+
+![Quiet foam, close up](docs/images/foam-bubbles.jpg)
+
+*Quiet water, close up: rafts of fine bubbles, with a few large ones pressed in between.*
+
+**Colour comes from thickness and light.** Foam itself has next to none. A thin film lets the teal of the water through, a thicker one is pale grey, and only a pile gets close to white. On top of that, slopes that face the sun are lit warmly, while the others only get the dim, bluish light of the sky. Without these differences foam looks like paint.
 
 ![A bubble resting in the water](docs/images/bubble-dome.svg)
 
@@ -660,9 +699,9 @@ Drawing whole spheres on top of the water is a common mistake: it looks like sca
 |---|---|
 | ![Foam](docs/images/foam-close.jpg) | ![Particles](docs/images/foam-close-particles.jpg) |
 
-On the left, thick white rafts, thin foam breaking into specks, and single bubbles in clear water. On the right, mint foam gathers in the same bands, while blue bubbles below it follow eddies you cannot see from above.
+On the left, sheets of packed fine bubbles after a crash, and thin foam breaking into small clusters. On the right, mint foam gathers in the same bands, while blue bubbles below it follow eddies you cannot see from above.
 
-And as a check that whitewater really comes from the motion and is not painted on: with *Wave size* at 0, little more than a thin line along the rock is left after 10 s.
+With *Wave size* turned down, the crash is gone and some old foam is left: small rafts and threads that drift, tear and close again. At 0 the water is almost clear.
 
 ![A calm sea](docs/images/calm-sea.jpg)
 
@@ -835,12 +874,12 @@ Everything after the solver reads only these buffers:
 | `fillLevels` | fill fraction $`\varphi`$ | smoothed count | the same shader |
 | `gridVelocity` | face velocities with validity marks | after projection | momentum / mass, no pressure solve |
 
-The gradient could be summed over neighbours. It is read from the grid so that it has the same smoothing as with PIC/APIC. The rules of [section 6.2](#62-birth-where-is-air-trapped) then work unchanged, thresholds included. The first transfer has no gradient to work with and blurs the flow, so it is repeated with the one it found. Without that, crests trap too little air.
+The gradient could be summed over neighbours. It is read from the grid so that it has the same smoothing as with PIC/APIC. The rules of [section 6.2](#62-birth-where-is-air-trapped) then work unchanged, apart from the factor of 1.4 mentioned there. The first transfer has no gradient to work with and blurs the flow, so it is repeated with the one it found. Without that, crests trap too little air.
 
 Foam needs a few adjustments. Water moved by SPH comes to rest between waves, and nothing tears the foam apart, so with the rules for PIC/APIC it piles up into white sheets:
 
-- the lifetime of fine foam is halved (`FOAM_LIFE` in `sim.ts`), while visible bubbles last as long as before (`LONE_BUBBLE_AGEING`, `RAFT_BUBBLE_AGEING` in `diffuse.wgsl`),
-- thick foam ages as fast as thin foam, instead of at less than half that rate (`RAFT_AGEING` in `diffuse.wgsl`),
+- the lifetime of foam is halved (`FOAM_LIFE` in `sim.ts`),
+- rafts age as fast as loose foam, instead of half as fast (`RAFT_AGEING` in `diffuse.wgsl`),
 - next to steep rock every speck keeps its own distance of up to 1.5 cells, or they would line up along the water's edge (`WALL_ROOM`).
 
 ### 9.8 What it looks like
@@ -878,8 +917,8 @@ While waves arrive, both move the water at a similar speed. Then they part. PIC/
 |---|---|---|
 | GPU time per step, whitewater included | 1.4 ms | 6.4 ms |
 | Mean speed while waves arrive (1 to 5 s) / in the lull (7 to 11 s) | 0.52 / 0.33 m/s | 0.47 / 0.15 m/s |
-| Foam particles at 6 s / 10 s | 396 000 / 211 000 | 236 000 / 19 000 |
-| Bubbles at 6 s / 10 s | 272 000 / 218 000 | 213 000 / 3 000 |
+| Foam particles at 6 s / 10 s | 424 000 / 135 000 | 332 000 / 17 000 |
+| Bubbles at 6 s / 10 s | 275 000 / 155 000 | 270 000 / 3 000 |
 | Compression in deep water | none by design | 13 % (median) |
 | Particles per cell well below the surface | 8 to 13, scatter ± 5 and more | 8 to 9, scatter ± 1.4 |
 | Mean sea level over 8 s, 0.34 m wanted (Low) | 0.323 m | 0.358 m |
@@ -911,9 +950,9 @@ Measured with PIC/APIC at High and otherwise default settings, at three moments 
 | Liquid particles | 2.75 M | 2.94 M | 3.07 M |
 | Cells in the pressure solve | 310 000 | 328 000 | 327 000 |
 | Pressure residual (RMS, share of right-hand side) | 3.9 % | 3.8 % | 4.5 % |
-| Large drops of spray, without fine spray and liquid droplets | 6 300 | 5 600 | 400 |
-| Foam | 185 000 | 280 000 | 257 000 |
-| Bubbles | 133 000 | 269 000 | 122 000 |
+| Large drops of spray, without fine spray and liquid droplets | 5 900 | 5 600 | 300 |
+| Foam | 219 000 | 349 000 | 235 000 |
+| Bubbles | 134 000 | 277 000 | 119 000 |
 
 After 12.6 s, full cells in the inlet held 8 particles in the median, and 90 % of them between 4 and 15.
 
@@ -973,6 +1012,7 @@ This is a simulation made to look right in real time, not an engineering tool. K
 * Y. T. Ng, C. Min, F. Gibou (2009). [An efficient fluid–solid coupling algorithm for single-phase flows](https://doi.org/10.1016/j.jcp.2009.08.032). *Journal of Computational Physics*.
 
 **Whitewater and noise**
+* S. Worley (1996). [A Cellular Texture Basis Function](https://doi.org/10.1145/237170.237267). *SIGGRAPH*.
 * M. Ihmsen, N. Akinci, G. Akinci, M. Teschner (2012). [Unified Spray, Foam and Air Bubbles for Particle-Based Fluids](https://doi.org/10.1007/s00371-012-0697-9). *The Visual Computer*.
 * R. Bridson, J. Houriham, M. Nordenstam (2007). [Curl-Noise for Procedural Fluid Flow](https://doi.org/10.1145/1276377.1276435). *ACM Transactions on Graphics*.
 * K. Perlin (2002). [Improving Noise](https://doi.org/10.1145/566654.566636). *ACM Transactions on Graphics*.

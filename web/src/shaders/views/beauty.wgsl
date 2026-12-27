@@ -12,19 +12,37 @@ fn foam_tint(thickness: f32) -> vec3f {
     view.foamTint * mix(
       mix(
         max(vec3f(0.13, 0.33, 0.37) + view.paleTint, vec3f(0.03)),
-        vec3f(0.42, 0.57, 0.63) + view.paleTint * 0.4,
+        vec3f(0.30, 0.42, 0.46) + view.paleTint * 0.4,
         smooth_ramp(0.0, 0.5, thickness),
       ),
-      vec3f(0.68, 0.73, 0.77),
+      vec3f(0.40, 0.435, 0.47),
       smooth_ramp(0.4, 1.0, thickness),
     );
 }
 
-/// Light that falls on foam: from the sky, and from the sun unless it is in shadow (`sunVisibility` 0).
+/// How much of a bubble's wall mirrors the sky, by the cosine between its normal and the view (Fresnel's equations).
+///
+/// A bubble is air inside a denser film, so its index of refraction is below 1: 0.8. Light that meets the wall at an
+/// angle whose sine is above 0.8 cannot enter at all, and everything is reflected. That makes a clear, dark middle and a
+/// bright ring around it. Packed together, the rings are what looks white in foam.
+fn bubble_ring(facing: f32) -> f32 {
+  const INDEX = 0.8;
+  let passing = 1.0 - (1.0 - facing * facing) / (INDEX * INDEX);
+  if (passing <= 0.0) {
+    return 1.0;
+  }
+  let inside = sqrt(passing);
+  let across = (facing - INDEX * inside) / (facing + INDEX * inside);
+  let along = (INDEX * facing - inside) / (INDEX * facing + inside);
+  return 0.5 * (across * across + along * along);
+}
+
+/// Light that falls on foam: from the sky, and from the sun unless it is in shadow (`sunVisibility` 0). Foam itself has
+/// next to no colour. What varies is the light: warm on slopes that face the sun, dim and bluish on the others.
 fn foam_light(normal: vec3f, sunVisibility: f32) -> vec3f {
   return
-    ambient_light(normal) * 0.95 + view.sunColor * (max(dot(normal, view.sunDirection) * 1.0 + 0.02, 0.0)
-      * 0.185
+    ambient_light(normal) * 0.70 + view.sunColor * (max(dot(normal, view.sunDirection) * 1.0 + 0.02, 0.0)
+      * 0.30
       * sunVisibility);
 }
 
@@ -43,11 +61,26 @@ fn view_beauty(s: Surf) -> vec3f {
       -s.foamWide * 0.9,
     )));
 
+  // A big bubble is a window: it has pushed the fine foam aside, so water shows dimly through its middle.
+  let facingEye = max(-dot(s.foamNormal, s.rayDirection), 0.0);
+  let window = smooth_ramp(1.0e-3, 1.9e-3, s.bubbleRadius) * smooth_ramp(0.35, 0.75, facingEye) * s.dome;
+
   // Thin foam is see-through. Its gaps stay clear, so that each speck has an edge.
-  let foamAlpha =
-    s.sheetOpacity
+  // One layer of bubbles never quite hides the water; only a pile does.
+  var foamAlpha =
+    mix(0.80, 1.0, smooth_ramp(1.2, 2.6, s.foamWide))
+      * (1.0 - 0.75 * window)
+      * s.sheetOpacity
       * mix(0.22, 1.0, smooth_ramp(0.0, 0.62, thickness))
       * mix(0.25 + 0.75 * smooth_ramp(0.45, 1.3, s.foamWide), 1.0, smooth_ramp(0.0, 0.22, s.cellHeight));
+
+  // Close up, foam is a film of clear bubbles. Through their middles the water shows, or in thicker foam the bubbles
+  // below, which hide it.
+  let depthOfFoam = smooth_ramp(0.6, 3.4, s.foamDensity);
+  let gapAlpha = mix(0.10, 0.62, depthOfFoam);
+  let bubbleAlpha = mix(mix(0.20, 0.60, depthOfFoam), mix(0.70, 0.96, depthOfFoam), s.ring);
+  let cellAlpha = mix(gapAlpha * s.film, bubbleAlpha, s.isCell);
+  foamAlpha = mix(foamAlpha, cellAlpha * (1.0 - 0.6 * window), s.resolved);
 
   // ---- What lies below: water or rock ----
 
@@ -94,39 +127,35 @@ fn view_beauty(s: Surf) -> vec3f {
     color =
       mix(
         color,
-        foam_tint(thickness)
+        foam_tint(mix(thickness, 0.30 + 0.75 * thickness, s.resolved))
           * foam_light(s.sheetNormal, sunVisibility)
-          * cavity
-          * mix(mix(0.62, 0.84, smooth_ramp(0.3, 1.5, s.foamWide)), 1.06, s.cellHeight),
+          * mix(cavity, 1.0, 0.6 * s.resolved)
+          * mix(
+            mix(mix(0.62, 0.84, smooth_ramp(0.3, 1.5, s.foamWide)), 1.06, s.cellHeight),
+            0.66 + 0.34 * s.ring,
+            s.resolved,
+          ),
         foamAlpha,
       );
 
     // ---- A visible bubble ----
 
-    if (s.milk > 0.0) {
+    if (s.bubbleRadius > 0.0) {
       // A bubble is a thin shell, clear in the middle and denser towards the rim. Alone it is nearly invisible. In a
       // crowd the many walls add up to white.
       let toEye = -s.rayDirection;
       let facing = max(dot(s.foamNormal, toEye), 0.0);
       let rim = 1.0 - facing;
+      let ring = bubble_ring(facing);
       let crowd = smooth_ramp(0.05, 0.85, 1.0 - exp(-s.foamWide * 0.8));
-      let filmOpacity =
-        clamp(
-          mix(
-            0.03 + 0.10 * s.milk * s.milk + 0.30 * rim * rim * rim,
-            0.10 + 0.40 * s.milk * s.milk + 0.55 * rim * rim * rim,
-            crowd,
-          ),
-          0.0,
-          0.92,
-        );
+      let filmOpacity = clamp(mix(mix(0.04, 0.35, ring), mix(0.08, 0.80, ring), crowd), 0.0, 0.92);
 
       // The foot of a bubble is dark: little light reaches the crease between it and its neighbours.
       let upward = smooth_ramp(-0.35, 0.75, s.foamNormal.z);
-      let whiteness = 0.22 + mix(0.15, 0.40, crowd) * s.milk + 0.38 * crowd;
+      let whiteness = 0.30 + 0.55 * crowd;
       color =
         mix(
-          color * mix(1.0, mix(mix(0.72, 0.40, crowd), 1.0, upward), s.dome),
+          color * mix(1.0, mix(mix(0.72, 0.40, crowd), 1.0, upward) * (1.0 - 0.45 * window), s.dome),
           foam_tint(whiteness) * foam_light(s.foamNormal, sunVisibility) * mix(0.30, 1.0, upward),
           filmOpacity,
         );
@@ -134,11 +163,16 @@ fn view_beauty(s: Surf) -> vec3f {
       // Sunlight that enters the bubble gathers on the wall opposite the sun and makes a soft bright spot there.
       let innerGlow = pow(max(dot(normalize(s.foamNormal - 1.6 * toEye * facing), -view.sunDirection), 0.0), 6.0);
 
+      // Light also collects in the thick film at the foot of the bubble, on the side towards the viewer: a bright arc
+      // along the lower edge, below a dark middle.
+      let lowerRim = smooth_ramp(0.10, 0.55, rim) * smooth_ramp(0.15, 0.75, -dot(s.foamNormal, view.up));
+
       // Add the reflection of the sky, the sharp highlight of the sun (capped), and that inner glow.
       color +=
-        (sky_color(reflect(s.rayDirection, s.foamNormal)) * (1.3 * schlick(facing, 0.05))
+        (sky_color(reflect(s.rayDirection, s.foamNormal)) * (1.3 * schlick(facing, 0.05) * (1.0 - 0.6 * window))
           + min(view.sunColor * (sunVisibility * 0.05 * ggx(s.foamNormal, toEye, view.sunDirection, 0.09)), vec3f(4.0))
-          + view.sunColor * view.foamTint * vec3f(0.55, 0.8, 0.85) * (0.03 * sunVisibility * innerGlow)) * s.dome;
+          + view.sunColor * view.foamTint * vec3f(0.55, 0.8, 0.85) * (0.03 * sunVisibility * innerGlow * (1.0 - window))
+          + foam_light(vec3f(0, 0, 1), sunVisibility) * view.foamTint * (0.55 * lowerRim)) * s.dome;
     }
   }
 

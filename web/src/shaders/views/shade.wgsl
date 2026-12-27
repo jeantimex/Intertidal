@@ -94,15 +94,28 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   }
 
   // Remember the fine foam by itself before visible bubbles are added.
-  let sheetOpacity = opacity;
-  let sheetNormal = foamNormal;
+  var sheetOpacity = opacity;
+  var sheetNormal = foamNormal;
 
-  // ---- Visible bubbles ----
+  // ---- Bubbles ----
 
-  // domes.wgsl packs w as 1 + twice the radius in whole pixels, plus 0.9 times the milkiness as the fraction. Bubbles
-  // fade in between a radius of 0.6 and 4 pixels.
+  // Close up, foam is one continuous film with round edges, and bubbles are only its texture. The film is where enough
+  // soft specks add up, which joins neighbours like drops of water.
   let bubble = textureLoad(domeTexture, pixel, 0);
-  let dome = smooth_ramp(0.6, 4.0, (floor(bubble.w) - 1.0) * 0.5);
+  let resolved = smooth_ramp(0.75, 1.7, fine_radius() / (surfaceDistance * view.pixelSize));
+  let isCell = select(0.0, 1.0, bubble.w < 0.0);
+  let film = smooth_ramp(0.65, 1.05, foamDensity);
+  let ring = bubble_ring(max(-dot(bubble.xyz, rayDirection), 0.0)) * isCell;
+  sheetOpacity = mix(sheetOpacity, max(film, isCell), resolved);
+  opacity = sheetOpacity;
+
+  // The film lies nearly flat on the water. Its bubbles are clear, so light does not shade them like little white balls.
+  let flat = normalize(mix(select(vec3f(0, 0, 1), normal, isWater), sheetNormal, 0.3));
+  sheetNormal = normalize(mix(sheetNormal, mix(flat, bubble.xyz, 0.40 * isCell), resolved));
+  foamNormal = sheetNormal;
+
+  // Larger bubbles fade in between a radius of 0.8 and 4 pixels.
+  let dome = smooth_ramp(0.8, 4.0, bubble.w);
   if (bubble.w > 0.0) {
     // A bubble is a thin shell. Towards its rim the ray passes through more of it, so it looks denser there.
     let rim = 1.0 - max(dot(bubble.xyz, -rayDirection), 0.0);
@@ -133,7 +146,11 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
       sheetOpacity,
       sheetNormal,
       foamDensity,
-      fract(bubble.w) / 0.9,
+      max(bubble.w, 0.0) * surfaceDistance * view.pixelSize,
+      resolved,
+      isCell,
+      ring,
+      film,
       foam.a,
     );
   var color: vec3f;

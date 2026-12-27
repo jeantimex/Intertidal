@@ -37,7 +37,23 @@ struct Whitewater {
   position: vec3f, // metres
   life: f32, // what is left of its life; 0 or less marks a free slot
   velocity: vec3f, // m/s
-  bits: u32, // lowest two bits: kind (0 spray, 1 foam, 2 bubble); above them a random id
+  bits: u32, // from the lowest: 2 bits kind (0 spray, 1 foam, 2 bubble), 24 bits random id, 6 bits rest (see below)
+}
+
+/// Random number that a particle of whitewater keeps for life.
+fn whitewater_id(bits: u32) -> u32 {
+  return (bits >> 2u) & 0xffffffu;
+}
+
+/// How long the water around a speck of foam has been quiet: 0 just now churned up, 1 at rest for a few seconds. Large
+/// bubbles need rest to grow, and burst without it (diffuse.wgsl).
+fn whitewater_rest(bits: u32) -> f32 {
+  return f32(bits >> 26u) / 63.0;
+}
+
+/// Put kind, id and rest together.
+fn whitewater_bits(kind: u32, id: u32, rest: f32) -> u32 {
+  return kind | ((id & 0xffffffu) << 2u) | (u32(clamp(rest, 0.0, 1.0) * 63.0) << 26u);
 }
 
 /// A droplet of fine spray.

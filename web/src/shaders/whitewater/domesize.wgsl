@@ -1,33 +1,49 @@
 /*
- * Decides which foam particles are bubbles large enough to see, and how large. Shared by the simulation (scatter,
- * diffuse) and the renderer (compact, domes), so all of them agree about every single bubble. Needs `params`.
+ * How large the bubbles in foam are. Shared by the simulation (scatter, diffuse) and the renderer (domes), so all of
+ * them agree about every single bubble. Needs `params`.
+ *
+ * Foam is made of bubbles of nearly one size, with a few larger ones pressed in between. A foam particle normally
+ * stands for a small cluster of those fine bubbles. One in ten is a single bubble instead, up to three times as wide as
+ * a fine one, and one in fifty is a big one.
  */
 
-/// Radius in metres of a foam particle that is a visible bubble; 0 for the fine foam that most particles are.
-///
-/// `id` is the particle's random number (`bits >> 2`). Bit 29 of it is set for foam born in a coarse patch (see `put`
-/// in emit.wgsl). There, many particles are bubbles, mostly tiny and a few big. Elsewhere bubbles are rare and small.
-/// `life` is the remaining life: a bubble shrinks as it runs out, instead of popping from full size.
-fn dome_radius(id: u32, life: f32) -> f32 {
-  let coarse = (id >> 29u) == 1u;
+/// Cells of the contact map along one cell of the foam map. The contact map remembers one foam particle per cell of 2 mm,
+/// so that foam can find the bubbles it touches without a search.
+const SPOTS = 3u;
 
-  // Share of particles that are bubbles: 3 % or 30 % at 2 million particles. With fewer particles the share is
-  // higher, so every quality level shows about the same number of bubbles.
-  let share = select(0.03, 0.30, coarse) * 2.0e6 / f32(params.maxWhitewater);
+/// Room a foam particle takes up, as a radius in metres: that of its large bubble, or half the distance between clusters
+/// in a closed layer. More particles in the pool each stand for less foam and sit closer.
+fn contact_radius(bits: u32, life: f32) -> f32 {
+  return max(0.78e-3 * sqrt(1.4e6 / f32(params.maxWhitewater)), dome_radius(bits, life));
+}
+
+/// Radius in metres of a foam particle that is one larger bubble, when it sits in dense foam; 0 for a cluster of fine
+/// ones. `bits` are those of the particle. In churning water there are no large bubbles: they grow with the time that
+/// the water has been quiet. `life` is the remaining life: a bubble shrinks as it runs out, instead of popping from full
+/// size.
+fn dome_radius(bits: u32, life: f32) -> f32 {
+  let id = whitewater_id(bits);
+
+  // With fewer particles in the pool the shares are higher, so every quality level shows about as many bubbles.
+  let poolScale = 1.4e6 / f32(params.maxWhitewater);
+  let bigShare = 0.020 * poolScale;
+  let middleShare = 0.10 * poolScale;
 
   // The constant only makes this random number independent of others drawn from the same id.
   let pick = hash1(id ^ 0x5bd1u);
-  if (pick >= share) {
+  if (pick >= bigShare + middleShare) {
     return 0.0;
   }
 
-  // Below the limit the same number is evenly spread from 0 to 1 once more, and chooses the size.
-  let u = pick / share;
-  let u2 = u * u;
-
-  // 0.5 to 1.7 mm in fine foam, 0.6 to 3.7 mm in coarse foam. The eighth power keeps the largest ones rare.
-  return
-    params.bubbleSize
-      * select(0.5e-3 + 1.2e-3 * u2, 0.6e-3 + 1.3e-3 * u2 + 1.8e-3 * u2 * u2 * u2 * u2, coarse)
-      * clamp(0.15 + 0.7 * life, 0.0, 1.0);
+  // Within its share the same number is evenly spread from 0 to 1 once more, and chooses the size. The powers keep the
+  // largest ones rare: 1.6 to 3.4 mm for big bubbles, 0.9 to 1.6 mm for the others.
+  var radius = 0.0;
+  if (pick < bigShare) {
+    let u = pick / bigShare;
+    radius = 1.6e-3 + 1.8e-3 * u * u;
+  } else {
+    let u = (pick - bigShare) / middleShare;
+    radius = 0.9e-3 + 0.7e-3 * u * u * u;
+  }
+  return params.bubbleSize * radius * whitewater_rest(bits) * clamp(0.15 + 0.7 * life, 0.0, 1.0);
 }

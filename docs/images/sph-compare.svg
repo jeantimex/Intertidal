@@ -37,11 +37,11 @@
 <line x1="560.0" y1="320.0" x2="890.0" y2="320.0" stroke="#26343c" stroke-width="1" />
 <text x="552.0" y="324.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0</text>
 <line x1="560.0" y1="243.3" x2="890.0" y2="243.3" stroke="#26343c" stroke-width="1" />
-<text x="552.0" y="247.3" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >150</text>
+<text x="552.0" y="247.3" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >200</text>
 <line x1="560.0" y1="166.7" x2="890.0" y2="166.7" stroke="#26343c" stroke-width="1" />
-<text x="552.0" y="170.7" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >300</text>
+<text x="552.0" y="170.7" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >400</text>
 <line x1="560.0" y1="90.0" x2="890.0" y2="90.0" stroke="#26343c" stroke-width="1" />
-<text x="552.0" y="94.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >450</text>
+<text x="552.0" y="94.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >600</text>
 <text x="560.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0</text>
 <line x1="560.0" y1="320.0" x2="560.0" y2="324.0" stroke="#34454f" stroke-width="1" />
 <text x="615.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >2</text>
@@ -59,8 +59,8 @@
 <line x1="560.0" y1="320.0" x2="890.0" y2="320.0" stroke="#34454f" stroke-width="1.5" />
 <text x="725.0" y="360.0" font-size="13" fill="#9fb0b8" text-anchor="middle" font-weight="400" >simulated seconds after a restart</text>
 <text x="560.0" y="78.0" font-size="13" fill="#9fb0b8" text-anchor="start" font-weight="400" >foam particles (thousands)</text>
-<path d="M560.0,320.0L573.8,316.4L587.5,301.6L601.2,259.7L615.0,250.5L628.8,242.3L642.5,220.8L656.2,197.3L670.0,219.3L683.8,163.1L697.5,163.6L711.2,140.1L725.0,117.6L738.8,114.0L752.5,141.6L766.2,136.0L780.0,140.6L793.8,168.2L807.5,173.8L821.2,201.9L835.0,212.2L848.8,234.6L862.5,209.6L876.2,224.4L890.0,251.5" fill="none" stroke="#338ced" stroke-width="2.5" stroke-linejoin="round" />
-<path d="M560.0,320.0L573.8,315.4L587.5,314.9L601.2,299.0L615.0,290.4L628.8,278.6L642.5,248.4L656.2,253.0L670.0,258.7L683.8,199.9L697.5,198.9L711.2,204.0L725.0,199.4L738.8,213.7L752.5,244.4L766.2,253.6L780.0,270.4L793.8,286.8L807.5,298.0L821.2,306.2L835.0,310.3L848.8,310.8L862.5,312.3L876.2,312.8L890.0,307.7" fill="none" stroke="#00a888" stroke-width="2.5" stroke-linejoin="round" />
-<text x="799.2" y="153.9" font-size="14" fill="#338ced" text-anchor="start" font-weight="600" >PIC / APIC</text>
-<text x="686.5" y="268.9" font-size="14" fill="#00a888" text-anchor="start" font-weight="600" >SPH</text>
+<path d="M560.0,320.0L587.5,305.4L615.0,260.6L642.5,233.0L670.0,226.8L697.5,178.9L725.0,157.5L752.5,201.2L780.0,219.9L807.5,246.4L835.0,268.2L862.5,269.8L890.0,278.6" fill="none" stroke="#338ced" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M560.0,320.0L587.5,314.6L615.0,263.6L642.5,209.2L670.0,226.5L697.5,133.7L725.0,192.7L752.5,252.9L780.0,277.8L807.5,302.8L835.0,313.5L862.5,311.9L890.0,300.1" fill="none" stroke="#00a888" stroke-width="2.5" stroke-linejoin="round" />
+<text x="788.2" y="216.5" font-size="14" fill="#338ced" text-anchor="start" font-weight="600" >PIC / APIC</text>
+<text x="615.0" y="159.0" font-size="14" fill="#00a888" text-anchor="start" font-weight="600" >SPH</text>
 </svg>

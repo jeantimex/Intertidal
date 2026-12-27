@@ -5,7 +5,7 @@
  * shaders should not have to visit those. So these two kernels go over all particles once and append the interesting
  * ones to lists:
  *   liquid: water particles that have come clear of the surface, drawn as droplets
- *   white:  spray (as droplets), foam and bubbles (as specks), and bubbles large enough to see (as domes)
+ *   white:  spray (as droplets), foam and bubbles (as specks), and foam once more (as domes)
  *
  * When:   once per drawn frame, at the end of Sim.surface(), after the surface density has been built.
  * Input:  particles, motions, whitewater, surfaceDensity. Output: dropList, foamList, domeList and drawArgs.
@@ -30,11 +30,11 @@ struct Draw {
 @group(0) @binding(4) var<storage, read_write> dropList: array<Drop>;
 /// Indices into `whitewater` of all foam and bubbles.
 @group(0) @binding(5) var<storage, read_write> foamList: array<u32>;
-/// Four entries: droplets, foam, a plain count of spray (shown in the panel, never drawn), visible bubbles.
+/// Four entries: droplets, foam, a plain count of spray (shown in the panel, never drawn), foam as domes.
 @group(0) @binding(6) var<storage, read_write> drawArgs: array<Draw, 4>;
 /// Velocities of the liquid particles.
 @group(0) @binding(7) var<storage, read> motions: array<Motion>;
-/// Indices into `whitewater` of bubbles large enough to be drawn as spheres.
+/// Indices into `whitewater` of the foam, whose bubbles are drawn as spheres.
 @group(0) @binding(8) var<storage, read_write> domeList: array<u32>;
 
 /// Surface density of the voxel that contains `position`, without interpolation.
@@ -121,22 +121,22 @@ fn white(@builtin(global_invocation_id) invocation: vec3u) {
   if ((particle.bits & 3u) == 0u) {
     // Spray: a droplet of 0.4 to 1.6 mm radius, again mostly small.
     atomicAdd(&drawArgs[2].instanceCount, 1u);
-    let random = hash1(particle.bits >> 2u);
+    let random = hash1(whitewater_id(particle.bits));
     add_drop(
-      Drop(particle.position, (0.4 + 1.2 * random * random * random) * 1e-3, particle.velocity, particle.bits >> 2u),
+      Drop(
+        particle.position,
+        (0.4 + 1.2 * random * random * random) * 1e-3,
+        particle.velocity,
+        whitewater_id(particle.bits),
+      ),
     );
   } else {
-    // Foam and bubbles. This list has room for every whitewater particle, so it needs no check.
+    // Foam and bubbles. These lists have room for every whitewater particle, so they need no check.
     foamList[atomicAdd(&drawArgs[1].instanceCount, 1u)] = index;
 
-    // A few of them are bubbles large enough to see, and are drawn as spheres as well (domes.wgsl).
-    if (dome_radius(particle.bits >> 2u, particle.life) > 0.0) {
-      let slot = atomicAdd(&drawArgs[3].instanceCount, 1u);
-      if (slot < arrayLength(&domeList)) {
-        domeList[slot] = index;
-      } else {
-        atomicSub(&drawArgs[3].instanceCount, 1u);
-      }
+    // The bubbles of foam are drawn as spheres as well (domes.wgsl).
+    if ((particle.bits & 3u) == 1u) {
+      domeList[atomicAdd(&drawArgs[3].instanceCount, 1u)] = index;
     }
   }
 }

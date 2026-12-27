@@ -18,10 +18,17 @@
 /// The result: low values attract foam, high values repel it.
 @group(0) @binding(3) var<storage, read_write> foamPotential: array<f32>;
 
-/// How far the attraction looks, in map cells to each side (cells are 6 mm wide, so 48 mm).
+/// How far the attraction looks: REACH samples to each side, STRIDE map cells apart. Cells are 6 mm wide, so 96 mm.
 const REACH = 8;
+const STRIDE = 2;
 
-/// Gaussian weight for a cell `i` cells away, with a standard deviation of 3 cells (2 * 3² = 18).
+/// Strength of the attraction, m²/s. Every speck drifts towards the centre of the foam around it. For a Gaussian
+/// neighbourhood that centre lies along the slope of the logarithm of the amount of foam, so sparse foam gathers as
+/// readily as dense foam does, and scattered specks draw together into threads and a net. On a calm sea nothing tears
+/// foam apart again, so it is weaker there, or every net would shrink to round blobs.
+const GATHER = 1.2e-3;
+
+/// Gaussian weight for sample `i`, with a standard deviation of 3 samples (2 * 3² = 18).
 /// 7.47 is about the sum over all cells within reach, so the weights add up to one.
 fn weight(i: i32) -> f32 {
   return exp(-f32(i * i) / 18.0) / 7.47;
@@ -43,7 +50,7 @@ fn across(@builtin(global_invocation_id) invocation: vec3u) {
   for (var i = -REACH; i <= REACH; i++) {
     // Thickness counts up to 1.6 layers only, or a single thick pile would attract everything around it.
     // Beyond the edge the last cell is repeated.
-    sum += min(foamLayers[cell.y * mapSize.x + clamp(cell.x + i, 0, mapSize.x - 1)], 1.6) * weight(i);
+    sum += min(foamLayers[cell.y * mapSize.x + clamp(cell.x + i * STRIDE, 0, mapSize.x - 1)], 1.6) * weight(i);
   }
   foamLayersBlurred[cell.y * mapSize.x + cell.x] = sum;
 }
@@ -61,7 +68,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // Finished blur: the average amount of foam in the neighbourhood.
   var blurred = 0.0;
   for (var i = -REACH; i <= REACH; i++) {
-    blurred += foamLayersBlurred[clamp(cell.y + i, 0, mapSize.y - 1) * mapSize.x + cell.x] * weight(i);
+    blurred += foamLayersBlurred[clamp(cell.y + i * STRIDE, 0, mapSize.y - 1) * mapSize.x + cell.x] * weight(i);
   }
 
   let layers = foamLayers[cell.y * mapSize.x + cell.x];
@@ -69,11 +76,16 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // Repulsion without cohesion: only crowding matters, and it starts at about a third of a layer.
   let crowding = clamp(layers - 0.35, 0.0, 8.0);
 
-  // Repulsion raises the potential. It blends from the linear law above to a quadratic one, which leaves thin foam
-  // alone and pushes hard in piles; at the default cohesion of 1 the quadratic law has a share of 12 %. Attraction
-  // lowers the potential wherever there is much foam nearby. The strengths were tuned by eye.
+  // Bubbles that touch hold on to each other. So as foam closes up to about half a layer the potential falls, which
+  // draws specks together, and beyond that it rises, which pushes crowds apart. Between the two, foam settles into rafts
+  // of about one layer with open water around them, much as oil and water part. The strengths were tuned by eye.
+  let packing = min(layers, 3.0) - 0.55;
+  let contact = 9.0e-4 * packing * packing;
+
+  // Without cohesion only the push is left. On top comes the pull towards foam further away.
   foamPotential[cell.y * mapSize.x + cell.x] =
-    mix(7.5e-4 * crowding, 1.3e-3 * min(layers * layers, 9.0), min(0.12 * params.cohesion, 1.0)) - 4.0e-4
+    mix(7.5e-4 * crowding, contact, min(params.cohesion, 1.0)) - GATHER
       * params.cohesion
-      * blurred;
+      * (1.0 - 0.7 * params.calm)
+      * log(blurred + 0.02);
 }

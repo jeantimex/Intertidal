@@ -180,30 +180,17 @@ def lifecycle():
     f.rect(40, 462, 880, 76, CARD, LINE, 10); f.text(60, 492, 'A particle is not told what it is.', 15, INK, weight=600); f.text(60, 517, 'Its kind is worked out again at each update from the fill fraction φ around it, so one particle can be a bubble, then foam, then spray.', 13.5, DIM); f.save()
 
 def emission():
-    f = Fig('emission', 960, 620, 'How the birth rate is found'); W = 280
-    for k, (t, c, sub) in enumerate([('Squeeze', 'weight 2.6', 'streams run into each other'), ('Shear', 'weight 0.8', 'one layer slides over another'), ('Spin', 'weight 0.5', 'a crest tumbles')]):
-        X = 30 + k * 310; f.rect(X, 24, W, 214, CARD, LINE, 12); f.text(X + 18, 54, t, 17, weight=600); f.text(X + W - 18, 54, c, 13.5, DIM, 'end'); cx, cy = X + W / 2, 132
-        if k == 0:
-            for d in (-24, 0, 24): f.arrow(cx - 92, cy + d, cx - 16, cy + d, BLUE, 3, 10); f.arrow(cx + 92, cy + d, cx + 16, cy + d, BLUE, 3, 10)
-            f.dot(cx, cy, 7, AQUA)
-        elif k == 1:
-            for d, l in ((-30, 86), (-10, 30), (10, -30), (30, -86)): f.arrow(cx - l / 2, cy + d, cx + l / 2, cy + d, BLUE, 3, 10)
-        else:
-            for a in range(4):
-                A = a * math.pi / 2; x, y = cx + 40 * math.cos(A), cy + 40 * math.sin(A); f.arrow(x + 24 * math.sin(A), y - 24 * math.cos(A), x - 24 * math.sin(A), y + 24 * math.cos(A), BLUE, 3, 10)
-            f.dot(cx, cy, 7, AQUA)
-        f.text(cx, 216, sub, 14, DIM, 'middle')
-    f.text(40, 284, 'Turbulence switch', 16, weight=600); a = f.axes(80, 326, 370, 206, (0, .7), (0, 1), (0, .1, .2, .3, .4, .5, .6, .7), (0, .5, 1), 'velocity difference D across a cell (m/s)', 'factor'); p = [i * .7 / 200 for i in range(201)]
-    f.path([(a[0](x), a[1](smooth(.06, .40, x))) for x in p], AQUA, 2.5); f.path([(a[0](x), a[1](smooth(.10, .60, x))) for x in p], ORANGE, 2.5); f.text(a[0](.262), a[1](.80), 'birth rate', 13.5, INK, 'end'); f.text(a[0](.42), a[1](.52), 'crash strength F', 13.5)
-    f.text(530, 284, 'Speed switch', 16, weight=600); b = f.axes(570, 326, 350, 206, (0, 2.4), (0, 1), (0, .4, .8, 1.2, 1.6, 2, 2.4), (0, .5, 1), 'speed of the water (m/s)', 'factor'); p = [i * 2.4 / 200 for i in range(201)]
-    f.path([(b[0](x), b[1](smooth(.15, 1.2, x))) for x in p], AQUA, 2.5); f.path([(b[0](x), b[1](smooth(.3, 2.0, x))) for x in p], ORANGE, 2.5); f.text(b[0](.72), b[1](.80), 'birth rate', 13.5, INK, 'end'); f.text(b[0](1.36), b[1](.52), 'crash strength F', 13.5)
-    f.text(480, 604, 'Rate and strength are each the product of their two factors, one from each plot.', 13.5, DIM, 'middle'); f.save()
+    f = Fig('emission', 960, 330, 'How the birth rate is found')
+    f.text(40, 40, 'Churn switch', 16, weight=600); a = f.axes(80, 82, 370, 176, (0, 120), (0, 1), (0, 30, 60, 90, 120), (0, .5, 1), 'churn: the larger of vorticity and 3.5 x squeeze (1/s)', 'factor'); f.path([(a[0](x), a[1](min(max((x - 30) / 70, 0), 1))) for x in (0, 30, 100, 120)], AQUA, 2.5)
+    f.text(530, 40, 'Speed switch', 16, weight=600); b = f.axes(570, 82, 350, 176, (0, 2.4), (0, 1), (0, .4, .8, 1.2, 1.6, 2, 2.4), (0, .5, 1), 'speed of the water (m/s)', 'factor'); f.path([(b[0](i * .012), b[1](smooth(.5, 1, i * .012))) for i in range(201)], AQUA, 2.5)
+    f.rect(b[0](0), b[1](1), b[0](.2) - b[0](0), b[1](0) - b[1](1), BLUE, 'none', 0, 0, 'opacity=".22"'); f.text(b[0](.23), b[1](.30), 'swaying', 13.5); f.rect(b[0](1), b[1](1), b[0](2.4) - b[0](1), b[1](0) - b[1](1), AQUA, 'none', 0, 0, 'opacity=".12"'); f.text(b[0](1.7), b[1](.30), 'breaking waves', 13.5, INK, 'middle')
+    f.text(480, 318, 'The birth rate is the product of both factors.', 13.5, DIM, 'middle'); f.save()
 
 def cohesion():
-    f = Fig('foam-cohesion', 960, 400, 'Foam cohesion'); f.text(40, 44, 'Potential in an evenly covered area', 16, weight=600); a = f.axes(90, 92, 390, 230, (0, 1.6), (-1.5, 6), (0, .35, .8, 1.2, 1.6), (0, 2, 4, 6), 'foam cover r (1 = one closed layer)', 'potential U (10⁻⁴ m²/s)')
-    U = lambda r: (7.5e-4 * max(r - .35, 0) * .88 + 1.3e-3 * min(r * r, 9) * .12 - 4e-4 * min(r, 1.6)) * 1e4
-    f.path([(a[0](i * .01), a[1](U(i * .01))) for i in range(161)], AQUA, 2.5); f.dot(a[0](.35), a[1](U(.35)), 6, AQUA, BG, 2); f.line(a[0](.35), 92, a[0](.35), 322, DIM, 1, 'stroke-dasharray="4 5"')
-    f.text(a[0](.175), 112, 'draws', 13.5, INK, 'middle'); f.text(a[0](.175), 130, 'together', 13.5, INK, 'middle'); f.text(a[0](.62), 112, 'spreads out', 13.5, INK, 'middle')
+    f = Fig('foam-cohesion', 960, 400, 'Foam cohesion'); f.text(40, 44, 'Potential in an evenly covered area', 16, weight=600); a = f.axes(90, 92, 390, 230, (0, 2.4), (-5, 60), (0, .5, 1.2, 1.8, 2.4), (0, 20, 40, 60), 'foam cover r (1 = one closed layer)', 'potential U (10⁻⁴ m²/s)')
+    U = lambda r: (9e-4 * (r - .55) ** 2 - 1.2e-3 * math.log(min(r, 1.6) + .02)) * 1e4
+    f.path([(a[0](i * .01), a[1](U(i * .01))) for i in range(1, 241)], AQUA, 2.5); f.dot(a[0](1.13), a[1](U(1.13)), 6, AQUA, BG, 2); f.line(a[0](1.13), 92, a[0](1.13), 322, DIM, 1, 'stroke-dasharray="4 5"')
+    f.text(a[0](.7), 112, 'draws', 13.5, INK, 'middle'); f.text(a[0](.7), 130, 'together', 13.5, INK, 'middle'); f.text(a[0](1.8), 112, 'spreads out', 13.5, INK, 'middle')
     for k, (y, t, r) in enumerate([(92, 'Thin foam', 'gathers into patches'), (222, 'Crowded foam', 'pushes itself apart')]):
         X = 540; f.rect(X, y, 380, 110, CARD, LINE, 10); f.text(X + 18, y + 30, t, 15, weight=600); f.text(X + 18, y + 52, r, 13.5, DIM); cx, cy = X + 285, y + 55
         for i in range(8):
@@ -213,15 +200,11 @@ def cohesion():
     f.text(540, 364, 'Foam slides down the slope of U, at most 0.32 m/s.', 13.5, DIM); f.save()
 
 def lifetime():
-    f = Fig('foam-lifetime', 960, 390, 'How long foam lasts'); a = f.axes(90, 70, 600, 250, (0, 20), (0, 100), (0, 4, 8, 12, 16, 20), (0, 25, 50, 75, 100), 'simulated seconds at the surface', 'foam still alive (%)')
-    def alive(t, A, k): x = (k * t - .25) / A; return 100 if x <= 0 else max(0, 100 * (1 - (1 - math.exp(-x)) / .95)) if x < 3 else 0
-    for A, k, c, name, at in [(1.4, 1.5, BLUE, 'gentle ripple, loose foam', 2.3), (6.4, 1.5, ORANGE, 'hard crash, loose foam', 7), (6.4, .65, AQUA, 'hard crash, thick foam', 11)]:
-        f.path([(a[0](i * .05), a[1](alive(i * .05, A, k))) for i in range(401)], c, 2.5); f.dot(a[0](at), a[1](alive(at, A, k)), 5, c, BG, 2); f.text(a[0](at) + 10, a[1](alive(at, A, k)) + (4 if at < 3 else -8), name, 14)
-        lo, hi = 0, 40
-        for _ in range(50):
-            m = (lo + hi) / 2; lo, hi = (m, hi) if alive(m, A, k) > 50 else (lo, m)
-        print(f'{name}: half gone after {lo:.2f} s')
-    f.lines(715, 110, ['Two things decide:', '', 'how hard the crash was,', 'which sets the life at birth,', '', 'and whether the foam is part', 'of a thick raft, which sets', 'how fast it is used up.'], 14, INK, step=22); f.save()
+    f = Fig('foam-lifetime', 960, 390, 'How long foam lasts'); a = f.axes(90, 70, 600, 250, (0, 10), (0, 100), (0, 2, 4, 6, 8, 10), (0, 25, 50, 75, 100), 'simulated seconds at the surface', 'foam still alive (%)')
+    def alive(t, shortest, k): return 100 * min(max((9 - k * t) / (9 - shortest), 0), 1)
+    for shortest, k, c, name, at in [(.2, 1.9, BLUE, 'calm water, loose foam', 3.5), (1.7, 1.9, ORANGE, 'a crash, loose foam', 4.0), (1.7, .95, AQUA, 'a crash, in a raft', 5)]:
+        f.path([(a[0](i * .05), a[1](alive(i * .05, shortest, k))) for i in range(201)], c, 2.5); left = k > 1 and shortest < 1; f.dot(a[0](at), a[1](alive(at, shortest, k)), 5, c, BG, 2); f.text(a[0](at) + (-8 if left else 10), a[1](alive(at, shortest, k)) + (22 if left else -8), name, 14, INK, 'end' if left else 'start')
+    f.lines(715, 110, ['Two things decide:', '', 'where the foam was born,', 'which sets its shortest life,', '', 'and whether it is part', 'of a raft, which sets', 'how fast life is used up.'], 14, INK, step=22); f.save()
 
 def surface():
     f = Fig('surface', 960, 400, 'From particles to a surface'); random.seed(3); n, s = 18, 15; hgt = lambda x: 10 + 2.4 * math.sin(x * .42) + 1.2 * math.sin(x * .9 + 1); P = []
@@ -371,15 +354,15 @@ def sph_step():
 # Measured at Medium with default settings, every half second after a restart, without the wave band.
 # Mean speed of the liquid particles in m/s, and foam particles in thousands.
 MEASURED = {
-    'PIC / APIC': (BLUE, [0, .29, .52, .39, .52, .58, .58, .42, .56, .66, .44, .38, .45, .41, .33, .37, .35, .32, .31, .32, .33, .31, .32, .36, .39], [0, 7, 36, 118, 136, 152, 194, 240, 197, 307, 306, 352, 396, 403, 349, 360, 351, 297, 286, 231, 211, 167, 216, 187, 134]),
-    'SPH': (AQUA, [0, .21, .39, .27, .48, .54, .50, .42, .54, .68, .44, .29, .36, .28, .14, .24, .19, .12, .11, .16, .15, .14, .13, .23, .23], [0, 9, 10, 41, 58, 81, 140, 131, 120, 235, 237, 227, 236, 208, 148, 130, 97, 65, 43, 27, 19, 18, 15, 14, 24]),
+    'PIC / APIC': (BLUE, [0, .29, .52, .39, .52, .58, .58, .42, .56, .66, .44, .38, .45, .41, .33, .37, .35, .32, .31, .32, .33, .31, .32, .36, .39], [0, 38, 155, 227, 243, 368, 424, 310, 261, 192, 135, 131, 108]),
+    'SPH': (AQUA, [0, .21, .39, .27, .48, .54, .50, .42, .54, .68, .44, .29, .36, .28, .14, .24, .19, .12, .11, .16, .15, .14, .13, .23, .23], [0, 14, 147, 289, 244, 486, 332, 175, 110, 45, 17, 21, 52]),
 }
 def sph_compare():
     f = Fig('sph-compare', 960, 380, 'Both solvers over twelve seconds, measured')
-    for k, (x, title, top, ticks, unit) in enumerate([(70, 'How fast the water moves', .8, (0, .2, .4, .6, .8), 'mean speed (m/s)'), (560, 'How much foam there is', 450, (0, 150, 300, 450), 'foam particles (thousands)')]):
+    for k, (x, title, top, ticks, unit) in enumerate([(70, 'How fast the water moves', .8, (0, .2, .4, .6, .8), 'mean speed (m/s)'), (560, 'How much foam there is', 600, (0, 200, 400, 600), 'foam particles (thousands)')]):
         f.text(x - 30, 40, title, 16, weight=600); X, Y = f.axes(x, 90, 330, 230, (0, 12), (0, top), (0, 2, 4, 6, 8, 10, 12), ticks, 'simulated seconds after a restart', unit)
-        for name, row in MEASURED.items(): f.path([(X(i / 2), Y(v)) for i, v in enumerate(row[k + 1])], row[0], 2.5)
-        for name, at in zip(MEASURED, [((8.2, .41), (7.9, .05)), ((8.7, 325), (4.6, 100))][k]): f.text(X(at[0]), Y(at[1]), name, 14, MEASURED[name][0], weight=600)
+        for name, row in MEASURED.items(): f.path([(X(12 * i / (len(row[k + 1]) - 1)), Y(v)) for i, v in enumerate(row[k + 1])], row[0], 2.5)
+        for name, at in zip(MEASURED, [((8.2, .41), (7.9, .05)), ((8.3, 270), (2.0, 420))][k]): f.text(X(at[0]), Y(at[1]), name, 14, MEASURED[name][0], weight=600)
     f.save()
 
 

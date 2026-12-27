@@ -29,7 +29,7 @@
 /// The coverage in `foamTexture` at a quarter of the size and blurred: how much foam lies around a pixel.
 @group(0) @binding(8) var foamWideTexture: texture_2d<f32>;
 
-/// From domes.wgsl: normal of a visible bubble. w packs its size and how milky it is; 0 means no bubble.
+/// From domes.wgsl: normal of a bubble. w is its radius in pixels, negative for a fine one; 0 means no bubble.
 @group(0) @binding(10) var domeTexture: texture_2d<f32>;
 
 /// From volume.wgsl, a coarse 3D grid: r is the amount of bubbles in the water, g how wet the rock is (0 to 1).
@@ -76,7 +76,7 @@ struct Surf {
   hasRock: f32,
   /// Position of the pixel's centre in the picture, in pixels.
   fragCoord: vec2f,
-  /// 1 where a visible bubble covers the pixel, less for tiny ones, 0 without one.
+  /// 1 where a larger bubble covers the pixel, less for tiny ones, 0 without one.
   dome: f32,
   /// Opacity of the fine foam alone, without visible bubbles.
   sheetOpacity: f32,
@@ -84,8 +84,16 @@ struct Surf {
   sheetNormal: vec3f,
   /// Foam piled up along the ray: the coverage of all specks added up. It can exceed 1.
   foamDensity: f32,
-  /// How milky the visible bubble is, from 0 (clear) to 1 (white).
-  milk: f32,
+  /// Radius of that larger bubble in metres, 0 without one.
+  bubbleRadius: f32,
+  /// How well single fine bubbles can be told apart at this distance, from 0 to 1.
+  resolved: f32,
+  /// 1 where a fine bubble covers the pixel, 0 where water shows between them.
+  isCell: f32,
+  /// Of that bubble: 0 in its clear middle, 1 in the bright ring around it (`bubble_ring`).
+  ring: f32,
+  /// Close up: 1 on the closed film of a raft, falling to 0 across its edge.
+  film: f32,
   /// Height of the tiny bubble of fine foam at this pixel, 0 in the gaps between them.
   cellHeight: f32,
 }

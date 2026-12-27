@@ -47,7 +47,7 @@ Units are metres, seconds and radians unless stated otherwise.
 
 There are two simulations, one feeding the other.
 
-* **The liquid.** At High, about three million particles carry the water. In each step they hand their velocity to a grid, the grid makes the flow incompressible, and the particles take the corrected velocity back and move. (That is the default, PIC/APIC. With SPH, particles push each other directly.)
+* **The liquid.** At High, about three million particles carry the water. In each step they hand their velocity to a grid, the grid makes the flow incompressible, and the particles take the corrected velocity back and move. (That is PIC/APIC. The default is its [adaptive variant](#49-adaptive-fewer-particles-in-the-deep), which gets by with about half the particles. With SPH, particles push each other directly.)
 * **The whitewater.** Up to two million much smaller particles stand for trapped air. They are born where the liquid tumbles or collides, and are then carried by it. They do not push back on the liquid.
 
 Then the picture: the liquid particles are turned into a smooth surface, and the whitewater is drawn on, in and above it.
@@ -133,7 +133,7 @@ SPH shares the first two steps but has no projection. It lets water be compresse
 
 ## 4. Liquid solver: PIC and APIC
 
-> **Solver 1 of 2, and the default.** Everything in this section is specific to PIC/APIC. Sections 5 to 8 apply to both. The other solver is SPH, in [section 9](#9-a-second-solver-sph).
+> **Solver 1 of 2.** Everything in this section is specific to PIC/APIC (`?solver=apic`). The page starts with its adaptive variant, which differs only in what [section 4.9](#49-adaptive-fewer-particles-in-the-deep) describes. Sections 5 to 8 apply to both. The other solver is SPH, in [section 9](#9-a-second-solver-sph).
 
 One step, in a closed box of 12 cells:
 
@@ -318,7 +318,7 @@ Most of the box is air or rock. After P2G, the tiles of 4 × 4 × 8 cells near w
 
 ### 4.9 Adaptive: fewer particles in the deep
 
-*[`merge.wgsl`](web/src/shaders/solver/merge.wgsl), [`split.wgsl`](web/src/shaders/solver/split.wgsl), [`coarsen.wgsl`](web/src/shaders/solver/coarsen.wgsl), [`refine.wgsl`](web/src/shaders/solver/refine.wgsl), chosen with* Solver *in the panel or with `?solver=adaptive`*
+*[`merge.wgsl`](web/src/shaders/solver/merge.wgsl), [`split.wgsl`](web/src/shaders/solver/split.wgsl), [`coarsen.wgsl`](web/src/shaders/solver/coarsen.wgsl), [`refine.wgsl`](web/src/shaders/solver/refine.wgsl), the default*
 
 About 80 % of the particles at Medium are more than three cells below the surface, where nobody sees them. This variant of the solver spends less on them, in two ways.
 
@@ -886,7 +886,7 @@ While waves arrive, both move the water at a similar speed. Then they part. PIC/
 
 Speeds leave out the band where waves are imposed. Part of the difference in foam is a choice: it lives shorter with SPH ([section 9.7](#97-handing-over-to-the-rest)), and SPH is given 28 % higher waves, so that the first surge moves as much water as with the grid.
 
-**Which one to use?** PIC/APIC is the default. It is about five times as fast, does not compress, and its restless water makes the richer foam. SPH spreads its particles more evenly and calms down between waves. On the card above, Medium runs at full speed, while High reaches about 80 % of it and Ultra about 40 %. The page then shows slow motion instead of falling behind.
+**Which one to use?** The default is the adaptive variant of PIC/APIC, which looks much the same and is faster still. PIC/APIC itself is about five times as fast as SPH, does not compress, and its restless water makes the richer foam. SPH spreads its particles more evenly and calms down between waves. On the card above, Medium runs at full speed, while High reaches about 80 % of it and Ultra about 40 %. The page then shows slow motion instead of falling behind.
 
 ---
 
@@ -902,9 +902,9 @@ Speeds leave out the band where waves are imposed. Part of the difference in foa
 
 The box measures 2.076 × 1.74 × 0.876 m. Playback at speed 1× runs at half the physical rate, because waves this small look hurried at full speed. All times in this document are simulated time.
 
-**Slow computers and phones.** The page starts with PIC/APIC on Medium. While it runs, [`pace.ts`](web/src/core/pace.ts) watches the frame rate. If the chip cannot keep up, it first shrinks the picture, then accepts 30 pictures per second, and only then slows the water down. If the simulation alone is too much, a blurred picture would not help, so it stays sharp. Lite with the adaptive solver (`?detail=lite&solver=adaptive`) asks the least of a graphics chip. All this was tested with artificial load, not yet on many real devices.
+**Slow computers and phones.** The page starts with the adaptive solver on Medium. While it runs, [`pace.ts`](web/src/core/pace.ts) watches the frame rate. If the chip cannot keep up, it first shrinks the picture, then accepts 30 pictures per second, and only then slows the water down. If the simulation alone is too much, a blurred picture would not help, so it stays sharp. Lite with the adaptive solver (`?detail=lite`) asks the least of a graphics chip. All this was tested with artificial load, not yet on many real devices.
 
-Measured at High with default settings, at three moments after a restart:
+Measured with PIC/APIC at High and otherwise default settings, at three moments after a restart:
 
 | | 3 s | 5.5 s | 8.5 s |
 |---|---|---|---|

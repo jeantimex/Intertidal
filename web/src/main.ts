@@ -42,7 +42,7 @@ const MAX_STEPS = 4;
 const RESOLUTIONS = [0.5, 0.75, 1];
 /** What visitors get without a choice in the address. The resolution is left to pace.ts then. */
 const DEFAULT_DETAIL: QualityName = 'medium';
-const DEFAULT_SOLVER: Solver = 'apic';
+const DEFAULT_SOLVER: Solver = 'adaptive';
 /** Screens of phones have three pixels per CSS pixel. On Lite, two are enough. */
 const MOST_PIXEL_RATIO = 2;
 

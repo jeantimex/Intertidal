@@ -8,6 +8,8 @@
  * that is the same for every pixel, such as the colour of the sun at a given height, is done here once per frame.
  */
 
+import { clamp, DEGREE } from './core/math';
+
 export const DEFAULTS = {
   water: { color: '#1a8d9a', clarity: 1, ripples: 1, reflections: 1 },
   light: { direction: -25.8, height: 51.3, sun: 1, sky: 1 },
@@ -19,10 +21,6 @@ export const DEFAULTS = {
 };
 export type Settings = typeof DEFAULTS;
 export const settings: Settings = structuredClone(DEFAULTS);
-
-const DEGREE = Math.PI / 180;
-
-const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
 
 /** Smooth ramp from 0 at `low` to 1 at `high`. */
 const smoothstep = (low: number, high: number, value: number) => {

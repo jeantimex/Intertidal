@@ -14,30 +14,6 @@
  * Order within a bin does not matter and may differ from run to run.
  */
 
-/// Where a liquid particle is. Kept apart from Motion because most kernels need only one of the two.
-struct Particle {
-  /// Metres. x <= 0 marks an unused slot.
-  position: vec3f,
-  /// Random number that stays with the particle for life.
-  id: u32,
-}
-
-/// Velocity of a particle and how it changes around the particle (the APIC matrix). The gradient has one row per
-/// velocity component; vxDyz, for example, holds d(vx)/dy and d(vx)/dz. The odd split fits the 16-byte alignment of
-/// vec3f, so that nothing is wasted on padding.
-struct Motion {
-  /// m/s
-  velocity: vec3f,
-  /// All gradients in 1/s.
-  vxDx: f32,
-  vxDyz: vec2f,
-  vyDxy: vec2f,
-  vyDz: f32,
-  vzDx: f32,
-  vzDyz: vec2f,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
 /// Output. sim.ts swaps it with `particles` afterwards.
 @group(0) @binding(2) var<storage, read_write> sortedParticles: array<Particle>;
@@ -76,7 +52,7 @@ fn bin_of(position: vec3f) -> u32 {
 /// how many workgroups fit along one axis.
 @compute @workgroup_size(256)
 fn tally(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i < params.maxParticles) {
     atomicAdd(&binCounts[bin_of(particles[i].position)], 1u);
   }
@@ -130,7 +106,7 @@ fn free_count() {
 /// Copy each particle to the next free slot of its bin.
 @compute @workgroup_size(256)
 fn place(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i >= params.maxParticles) {
     return;
   }

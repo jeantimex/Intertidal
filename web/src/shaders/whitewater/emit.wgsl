@@ -10,33 +10,6 @@
  * Input:  particles, motions, fillLevels. Output: new entries in whitewater, a pool that is used in a circle.
  */
 
-/// A particle of the liquid.
-struct Particle {
-  position: vec3f, // metres; x <= 0 marks a free slot
-  id: u32, // random number that stays with the particle
-}
-
-/// Velocity of a liquid particle and its gradient, row by row. The odd grouping avoids padding: 48 bytes in total.
-struct Motion {
-  velocity: vec3f, // m/s
-  vxDx: f32, // change of x velocity along x, 1/s
-  vxDyz: vec2f, // change of x velocity along y and z
-  vyDxy: vec2f, // change of y velocity along x and y
-  vyDz: f32, // change of y velocity along z
-  vzDx: f32, // change of z velocity along x
-  vzDyz: vec2f, // change of z velocity along y and z
-}
-
-/// A particle of whitewater: spray, foam or a bubble.
-struct Whitewater {
-  position: vec3f, // metres
-  life: f32, // what is left of its life; 0 or less marks a free slot
-  velocity: vec3f, // m/s
-  bits: u32, // lowest two bits: kind (0 spray, 1 foam, 2 bubble); above them a random id
-}
-
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// All liquid particles.
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
 /// Smoothed share of each cell that is filled with water. 0 is air, about 1 is full.
@@ -51,14 +24,6 @@ struct Whitewater {
 @group(0) @binding(7) var<storage, read_write> mist: array<Mist>;
 /// Bookkeeping of that pool.
 @group(0) @binding(8) var<storage, read_write> mistHead: MistHead;
-
-/// A droplet of fine spray (see drift.wgsl).
-struct Mist {
-  position: vec3f, // metres
-  life: f32, // seconds left; 0 or less marks a free slot
-  velocity: vec3f, // m/s
-  id: u32, // random number
-}
 
 /// Bookkeeping of the pool of fine droplets.
 struct MistHead {
@@ -132,8 +97,7 @@ fn patches(position: vec2f, random: f32) -> bool {
 /// Let one liquid particle give birth to whitewater, if it traps air.
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) invocation: vec3u) {
-  // The long list is dispatched in rows of 65536 (see `linear` in gpu.ts).
-  let index = invocation.x + invocation.y * 65536u;
+  let index = list_index(invocation);
   if (index >= params.maxParticles) {
     return;
   }
@@ -152,21 +116,20 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
   // Deep inside there is no air to trap. In a nearly empty cell there is no water to trap it.
   let cell = vec3u(particle.position * params.invDx);
-  let cellIndex = (cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z;
+  let cellIndex = cell_index(cell);
   let fill = fillLevels[cellIndex];
   if (fill < 0.06 || fill > 0.93) {
     return;
   }
 
   // There must be open air two cells above or to one of the four sides.
-  let strideX = params.gridSize.z;
-  let strideY = params.gridSize.x * params.gridSize.z;
+  let strides = cell_strides();
   if
     (min(
       fillLevels[cellIndex + 2u],
       min(
-        min(fillLevels[cellIndex + 2u * strideX], fillLevels[cellIndex - 2u * strideX]),
-        min(fillLevels[cellIndex + 2u * strideY], fillLevels[cellIndex - 2u * strideY]),
+        min(fillLevels[cellIndex + 2u * strides.x], fillLevels[cellIndex - 2u * strides.x]),
+        min(fillLevels[cellIndex + 2u * strides.y], fillLevels[cellIndex - 2u * strides.y]),
       ),
     ) > 0.40)
   {

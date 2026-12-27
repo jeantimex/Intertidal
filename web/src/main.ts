@@ -344,7 +344,7 @@ async function main(): Promise<void> {
 
   addEventListener('keydown', (event) => {
     // Leave shortcuts of the browser alone, and let Space press a button that has the focus.
-    const onControl = event.target instanceof HTMLElement && /^(SELECT|INPUT|BUTTON|A)$/.test(event.target.tagName);
+    const onControl = event.target instanceof HTMLElement && /^(INPUT|BUTTON|A)$/.test(event.target.tagName);
     if (event.ctrlKey || event.metaKey || event.altKey || (onControl && event.key === ' ')) {
       return;
     }

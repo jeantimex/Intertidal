@@ -8,14 +8,6 @@
  * Input:  dropList (compact.wgsl), depthTexture. `view` and its helpers come from view.wgsl.
  */
 
-/// One droplet to draw.
-struct Drop {
-  position: vec3f, // metres
-  radius: f32, // metres
-  velocity: vec3f, // m/s
-  id: u32, // random number for variation in size and brightness
-}
-
 /// Droplets, one per instance.
 @group(0) @binding(0) var<storage, read> dropList: array<Drop>;
 /// Distance along each pixel's ray to the first visible surface, metres.
@@ -133,11 +125,7 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
 
   // Clay: plain grey with one lamp from the upper left, like the rest of that view.
   if (mode == 1.0) {
-    return
-      vec4f(
-        vec3f(0.62 * (0.50 + 0.22 * n.z + 0.62 * max(dot(n, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0))),
-        coverage,
-      );
+    return vec4f(vec3f(0.62 * clay_light(n)), coverage);
   }
 
   // Particles: orange when slow, pale yellow from 3 m/s on.

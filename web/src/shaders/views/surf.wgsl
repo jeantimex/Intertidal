@@ -5,9 +5,6 @@
  * has no entry point. A view (beauty.wgsl, clay.wgsl and so on) is a function that turns a `Surf` into a colour.
  */
 
-/// Settings and state of the simulation (see common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
-
 /// From rock.wgsl: colour of the rock when dry.
 @group(0) @binding(1) var dryTexture: texture_2d<f32>;
 

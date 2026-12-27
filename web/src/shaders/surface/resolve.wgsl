@@ -6,8 +6,6 @@
  * Two repairs happen here: next to rock the density is raised, and deep water is filled in from the solver's grid.
  */
 
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// Sums of the splats as integers, 4096 = the peak of one particle (splat.wgsl).
 @group(0) @binding(1) var<storage, read> densitySums: array<u32>;
 /// Smoothed share of each solver cell that is filled with water.
@@ -20,19 +18,13 @@
 /// Interpolate a solver grid between its eight nearest values. `field` 0 is the fill level, 1 the distance to rock.
 /// `position` is in solver cells.
 fn sample_trilinear(field: u32, position: vec3f) -> f32 {
-  let gridPosition = clamp(position, vec3f(0), vec3f(params.gridSize) - 1.01);
-  let corner = vec3u(gridPosition);
-  let fraction = gridPosition - vec3f(corner);
-
-  // Index of the lowest corner, and the distances in memory to the next value along x and y (along z it is 1).
-  let base = (corner.y * params.gridSize.x + corner.x) * params.gridSize.z + corner.z;
-  let strideX = params.gridSize.z;
-  let strideY = params.gridSize.x * params.gridSize.z;
+  let spot = grid_spot(position);
+  let strides = cell_strides();
 
   // The three bits of `i` say which corner it is: along x, y and z.
   var values: array<f32, 8>;
   for (var i = 0u; i < 8u; i++) {
-    let index = base + (i & 1u) * strideX + ((i >> 1u) & 1u) * strideY + (i >> 2u);
+    let index = spot.index + (i & 1u) * strides.x + ((i >> 1u) & 1u) * strides.y + (i >> 2u);
     if (field == 0u) {
       values[i] = fillLevels[index];
     } else {
@@ -40,15 +32,12 @@ fn sample_trilinear(field: u32, position: vec3f) -> f32 {
     }
   }
 
-  // Interpolate along z, then x, then y.
-  let alongZ =
-    mix(
+  return
+    trilinear(
       vec4f(values[0], values[1], values[2], values[3]),
       vec4f(values[4], values[5], values[6], values[7]),
-      fraction.z,
+      spot.fraction,
     );
-  let alongX = mix(alongZ.xz, alongZ.yw, fraction.x);
-  return mix(alongX.x, alongX.y, fraction.y);
 }
 
 /// Compute the density of one voxel.

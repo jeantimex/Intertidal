@@ -5,7 +5,6 @@
  * agree. The result then goes twice through solidblur.wgsl and on to solidface.wgsl.
  */
 
-@group(0) @binding(0) var<uniform> params: Params;
 /// Output: signed distance to the rock in metres at the lower corner of every cell, negative inside rock.
 @group(0) @binding(1) var<storage, read_write> solidIn: array<f32>;
 /// The baked signed distance volume.
@@ -19,6 +18,6 @@ fn sample_field(@builtin(global_invocation_id) cell: vec3u) {
   if (any(cell >= params.gridSize)) {
     return;
   }
-  solidIn[(cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z] =
+  solidIn[cell_index(cell)] =
     textureSampleLevel(rockTexture, linearSampler, (vec3f(cell) * params.dx - ROCK_ORIGIN) / ROCK_SIZE, 0.0).r - 0.001;
 }

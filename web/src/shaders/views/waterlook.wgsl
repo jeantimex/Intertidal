@@ -17,6 +17,13 @@ fn bubble_density(p: vec3f) -> f32 {
   return density / (1.0 + 0.012 * density);
 }
 
+/// Normal of the water with ripples. They are finer than the simulation can resolve, so they only tilt the normal, and
+/// they fade out on steep water.
+fn rippled_normal(position: vec3f, normal: vec3f) -> vec3f {
+  let slope = ripples(position.xy, view.time) * view.rippleStrength;
+  return normalize(normal - vec3f(slope, 0) * max(normal.z, 0.0));
+}
+
 /// Colour of the water surface at a point.
 ///
 /// `surfacePoint` is the visible point, `surfaceNormal` its normal without ripples, `rayDirection` the direction from
@@ -31,9 +38,7 @@ fn shade_water(
 ) -> vec3f {
   // ---- Normal with ripples ----
 
-  // Ripples are finer than the simulation can resolve, so they only tilt the normal. They fade out on steep water.
-  let rippleSlope = ripples(surfacePoint.xy, view.time) * view.rippleStrength;
-  var normal = normalize(surfaceNormal - vec3f(rippleSlope, 0) * max(surfaceNormal.z, 0.0));
+  var normal = rippled_normal(surfacePoint, surfaceNormal);
 
   // The tilt must not turn a visible surface away from the eye.
   let facing = dot(normal, rayDirection);
@@ -105,9 +110,7 @@ fn shade_water(
     if (farWater < farRock) {
       // More water: a cheaper version of this whole function, with sky reflection, a colour by depth, and bubbles.
       let farPoint = backPoint + rayDirection * farWater;
-      let farSurfaceNormal = water_normal(farPoint);
-      let farRipples = ripples(farPoint.xy, view.time) * view.rippleStrength;
-      let farNormal = normalize(farSurfaceNormal - vec3f(farRipples, 0) * max(farSurfaceNormal.z, 0.0));
+      let farNormal = rippled_normal(farPoint, water_normal(farPoint));
       let farDepth = rock_hit_coarse(farPoint, normalize(rayDirection * 0.75 - farNormal * 0.35), 0.004, 0.5);
       let farBubbles = bubble_density(farPoint - farNormal * 0.01);
       behind =

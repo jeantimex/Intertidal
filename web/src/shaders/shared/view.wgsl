@@ -50,9 +50,7 @@ struct View {
   /// Which of the tiles have their turn to be shaded in this frame (see rock.wgsl).
   tilePhase: f32,
   prevRight: vec3f,
-  pad1: f32,
   prevUp: vec3f,
-  pad2: f32,
   // ---- Look of water and foam (panel settings) ----
 
   /// Light scattered back by the water, red, green and blue.
@@ -75,19 +73,14 @@ struct View {
 
   /// Unit vector towards the sun.
   sunDirection: vec3f,
-  pad3: f32,
   /// Colour and strength of direct sunlight.
   sunColor: vec3f,
-  pad4: f32,
   /// Light of the sky, relative to the default.
   skyLight: vec3f,
-  pad5: f32,
   /// Sunlight that enters the water, relative to the default. A low sun enters at a slant and gives less.
   sunInWater: vec3f,
-  pad6: f32,
   /// Warm glow around a low sun. Zero while the sun is high.
   duskGlow: vec3f,
-  pad7: f32,
 }
 
 /// Camera, look and light of this frame.
@@ -215,4 +208,9 @@ fn ray_box(origin: vec3f, invDir: vec3f, boxMin: vec3f, boxMax: vec3f) -> vec2f 
 /// 1 / d per component, with components close to zero replaced by a tiny number, so nothing becomes infinite.
 fn safe_inverse(d: vec3f) -> vec3f {
   return 1.0 / select(d, vec3f(1e-6), abs(d) < vec3f(1e-6));
+}
+
+/// Brightness of a plain grey surface, for the clay view: a little light from above and a lamp from the side.
+fn clay_light(n: vec3f) -> f32 {
+  return 0.50 + 0.22 * n.z + 0.62 * max(dot(n, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0);
 }

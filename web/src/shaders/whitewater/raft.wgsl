@@ -6,8 +6,6 @@
  * A raw count per 6 mm cell is noisy, and its slope would shake the foam, so it is blurred a little first.
  */
 
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// Foam particles per map cell. Bubble counts of the volume grid follow behind them and are not used here.
 @group(0) @binding(1) var<storage, read> whitewaterCounts: array<u32>;
 /// Foam per area, 1 = one closed layer.

@@ -167,22 +167,23 @@ export class Renderer {
     // Shader files that several pipelines share
     const base = ['common', 'view'];
     const rock = ['rockbox', 'rockfield'];
-    const water = [...base, 'waves', ...rock, 'water'];
+    const water = [...base, 'grid', 'waves', ...rock, 'water'];
+    const whitewater = [...base, 'records'];
     const views = ['beauty', 'clay', 'particles', 'wetness', 'mesh'];
     const sprite = { vs: 'vs', fs: 'fs', strip: true };
 
     const pending = {
       rock: gpu.render([...base, ...rock, 'terrain', 'rock'], into(HDR, HDR, HDR, DISTANCE)),
       water: gpu.render([...water, 'waterg'], into(HDR, DISTANCE)),
-      foam: gpu.render([...base, 'foam'], [{ format: HDR, blend: addKeepHighest }], sprite),
-      points: gpu.render([...base, 'foam'], [{ format: HDR, blend: add }], {
+      foam: gpu.render([...whitewater, 'foam'], [{ format: HDR, blend: addKeepHighest }], sprite),
+      points: gpu.render([...whitewater, 'foam'], [{ format: HDR, blend: add }], {
         vs: 'vs_points',
         fs: 'points',
         strip: true,
       }),
-      domes: gpu.render([...base, 'domesize', 'domes'], into(HDR), { ...sprite, depth: true }),
-      mist: gpu.render([...base, 'droplet', 'mist'], [{ format: HDR, blend: layer }], sprite),
-      drops: gpu.render([...base, 'drops'], [{ format: HDR, blend: over }], sprite),
+      domes: gpu.render([...whitewater, 'grid', 'domesize', 'domes'], into(HDR), { ...sprite, depth: true }),
+      mist: gpu.render([...whitewater, 'droplet', 'mist'], [{ format: HDR, blend: layer }], sprite),
+      drops: gpu.render([...whitewater, 'drops'], [{ format: HDR, blend: over }], sprite),
       shade: gpu.render([...water, 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR)),
 
       // Blurs shrink the picture first, then smooth it along one axis at a time.

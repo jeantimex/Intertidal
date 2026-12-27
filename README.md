@@ -234,7 +234,7 @@ Momentum is divided by mass, and gravity (9.81 m/s²) is added to the vertical f
 
 ### 4.6 Pressure
 
-*[`matrix.wgsl`](web/src/shaders/solver/matrix.wgsl), [`sor.wgsl`](web/src/shaders/solver/sor.wgsl), [`project.wgsl`](web/src/shaders/solver/project.wgsl)*
+*[`matrix.wgsl`](web/src/shaders/solver/matrix.wgsl), [`freesurface.wgsl`](web/src/shaders/solver/freesurface.wgsl), [`sor.wgsl`](web/src/shaders/solver/sor.wgsl), [`project.wgsl`](web/src/shaders/solver/project.wgsl)*
 
 The pressure must cancel the divergence of the velocity. To keep constants out of the way, the solver works with $`q = p\,\Delta t/(\rho h)`$, which has the unit of a velocity. A cell counts as liquid if it holds at least one particle or if $`\varphi > 0.85`$. For a liquid cell $`c`$ with neighbours $`n`$ across faces $`f`$:
 
@@ -900,9 +900,9 @@ This is a simulation made to look right in real time, not an engineering tool. K
 | Step | File |
 |---|---|
 | Order of all passes | [`sim/sim.ts`](web/src/sim/sim.ts) |
-| Shared parameters, noise | [`shared/common.wgsl`](web/src/shaders/shared/common.wgsl) |
+| Shared parameters, noise, particle layouts, grid lookup | [`shared/common.wgsl`](web/src/shaders/shared/common.wgsl), [`shared/records.wgsl`](web/src/shaders/shared/records.wgsl), [`shared/grid.wgsl`](web/src/shaders/shared/grid.wgsl) |
 | Particles to grid | [`solver/p2g.wgsl`](web/src/shaders/solver/p2g.wgsl) |
-| Pressure system, solve, projection | [`solver/matrix.wgsl`](web/src/shaders/solver/matrix.wgsl), [`solver/sor.wgsl`](web/src/shaders/solver/sor.wgsl), [`solver/project.wgsl`](web/src/shaders/solver/project.wgsl) |
+| Pressure system, solve, projection | [`solver/matrix.wgsl`](web/src/shaders/solver/matrix.wgsl), [`solver/freesurface.wgsl`](web/src/shaders/solver/freesurface.wgsl), [`solver/sor.wgsl`](web/src/shaders/solver/sor.wgsl), [`solver/project.wgsl`](web/src/shaders/solver/project.wgsl) |
 | Grid to particles | [`solver/g2p.wgsl`](web/src/shaders/solver/g2p.wgsl), [`solver/gather.wgsl`](web/src/shaders/solver/gather.wgsl) |
 | SPH solver | [`sph/`](web/src/shaders/sph/) |
 | Rock openings | [`solver/solidface.wgsl`](web/src/shaders/solver/solidface.wgsl) |

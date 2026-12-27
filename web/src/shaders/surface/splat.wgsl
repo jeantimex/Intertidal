@@ -9,14 +9,6 @@
  * of the slow atomic additions to the shared buffer. Sums are integers, so the result does not depend on the order.
  */
 
-/// A particle of the liquid.
-struct Particle {
-  position: vec3f, // metres; x <= 0 marks a free slot
-  id: u32, // random number that stays with the particle, not used here
-}
-
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// All liquid particles.
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
 /// Smoothed share of each solver cell that is filled with water.
@@ -39,8 +31,7 @@ var<workgroup> windowUsed: atomic<u32>;
 fn main(@builtin(global_invocation_id) invocation: vec3u, @builtin(local_invocation_index) localIndex: u32) {
   // --- Load ---
 
-  // The long list is dispatched in rows of 65536 (see `linear` in gpu.ts).
-  let index = invocation.x + invocation.y * 65536u;
+  let index = list_index(invocation);
   var position = vec3f(-1);
   if (index < params.maxParticles) {
     position = particles[index].position;
@@ -56,7 +47,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u, @builtin(local_invocat
   var needed = position.x > 0.0;
   if (needed) {
     let cell = vec3u(position * params.invDx);
-    needed = fillLevels[(cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z] <= 0.985;
+    needed = fillLevels[cell_index(cell)] <= 0.985;
   }
 
   // --- Add the blob ---

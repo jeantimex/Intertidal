@@ -5,17 +5,6 @@
  * level in the inlet and derives a small current from it, which gridupdate.wgsl adds to the incoming waves.
  */
 
-/// State of the level control, kept from step to step.
-struct WaterLevel {
-  /// Smoothed shortfall in metres: positive when the inlet is too low.
-  lift: f32,
-  /// Mean level measured in this step, metres. Only read by the tests.
-  level: f32,
-  pad0: f32,
-  pad1: f32,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 /// Fill level of each cell, 0 air to 1 full.
 @group(0) @binding(1) var<storage, read> fillLevels: array<f32>;
 /// Signed distance to the rock, metres.
@@ -30,7 +19,7 @@ var<workgroup> tops: array<f32, 60>;
 fn column(probe: u32) {
   let p = vec2f(1.0 + f32(probe % 10u) * 0.08, 0.32 + f32(probe / 10u) * 0.09);
   let cell = vec2u(p * params.invDx);
-  let bottom = (cell.y * params.gridSize.x + cell.x) * params.gridSize.z;
+  let bottom = cell_index(vec3u(cell, 0u));
 
   // Skip points in the wave band, where the level is prescribed, and points above rock (tested 27 cm up).
   if (wave_band(p) > 0.0 || solidDistance[bottom + u32(0.27 * params.invDx)] < 0.0) {

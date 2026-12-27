@@ -6,16 +6,6 @@
  * face and the z velocity at its lower z face. That is why the waves are sampled at three different points below.
  */
 
-/// State of the level control, see level.wgsl.
-struct WaterLevel {
-  /// Smoothed shortfall of the sea level in the inlet, metres.
-  lift: f32,
-  level: f32,
-  pad0: f32,
-  pad1: f32,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 /// Sums from p2g.wgsl: per cell 3 masses, then 3 momenta, in fixed point. Both have the same scale, so it cancels.
 @group(0) @binding(1) var<storage, read> gridSums: array<i32>;
 /// Output. xyz: velocity on the cell's lower faces, m/s. w: validity bits, one set per axis a:
@@ -31,7 +21,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
 
   // Velocity = momentum / mass on each face. Faces with next to no mass are left out: dividing by it would only
   // amplify rounding errors. The limit is 8 / 65536 of a particle.
-  let index = (cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z;
+  let index = cell_index(cell);
   let mass = vec3f(vec3i(gridSums[index * 6u], gridSums[index * 6u + 1u], gridSums[index * 6u + 2u]));
   let momentum = vec3f(vec3i(gridSums[index * 6u + 3u], gridSums[index * 6u + 4u], gridSums[index * 6u + 5u]));
   let touched = mass > vec3f(8.0);
@@ -50,12 +40,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
   let half = 0.5 * params.dx;
   let band = wave_band(corner.xy + half);
   if (band > 0.0 && (any(touched) || band > 0.9)) {
-    // The current that keeps the sea level steady: 8 1/s times the shortfall, limited, along the wave direction.
-    let current = clamp(waterLevel.lift * 8.0, -0.4, 0.6);
-
-    // Share of the formula taken over in this step: gentle at the inner end of the band, all of it at the outer end.
-    // Scaling with dt makes the result independent of the length of a step.
-    let blend = max(band * min(params.dt * 60.0, 1.0), smooth_ramp(0.9, 1.0, band));
+    let current = sea_current(waterLevel.lift);
 
     // Each component is evaluated at the centre of its own face.
     let wave =
@@ -66,7 +51,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
       );
 
     // Faces that hold no water take the formula only at the very edge, where new water is about to be seeded.
-    v = select(select(v, wave, band > 0.9), mix(v, wave, blend), touched);
+    v = select(select(v, wave, band > 0.9), mix(v, wave, wave_blend(band, params.dt)), touched);
   }
 
   // Stirring with the pointer: blend towards its velocity, with a Gaussian falloff around it.

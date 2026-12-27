@@ -5,33 +5,6 @@
  * `load` runs once per step and fetches the velocities, `main` once per substep. Next comes sphsort.wgsl.
  */
 
-struct Particle {
-  /// Metres. x <= 0 marks an unused slot.
-  position: vec3f,
-  /// Random number that stays with the particle for life.
-  id: u32,
-}
-
-/// See g2p.wgsl. Only the velocity is used here.
-struct Motion {
-  velocity: vec3f,
-  vxDx: f32,
-  vxDyz: vec2f,
-  vyDxy: vec2f,
-  vyDz: f32,
-  vzDx: f32,
-  vzDyz: vec2f,
-}
-
-/// State of the level control, see level.wgsl.
-struct WaterLevel {
-  lift: f32,
-  level: f32,
-  pad0: f32,
-  pad1: f32,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
 @group(0) @binding(2) var<storage, read> motions: array<Motion>;
 /// Velocities in m/s, in the order of `particles`.
@@ -42,7 +15,7 @@ struct WaterLevel {
 
 @compute @workgroup_size(256)
 fn load(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i < params.maxParticles) {
     sphVelocities[i] = vec4f(motions[i].velocity, 0);
   }
@@ -50,7 +23,7 @@ fn load(@builtin(global_invocation_id) id: vec3u) {
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i >= params.maxParticles) {
     return;
   }
@@ -70,9 +43,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   let band = wave_band(position.xy);
   if (band > 0.0) {
-    let current = clamp(waterLevel.lift * 8.0, -0.4, 0.6);
-    let wave = wave_velocity(position) + vec3f(WAVE_DIRECTION * current, 0.0);
-    v = mix(v, wave, max(band * min(dt * 60.0, 1.0), smooth_ramp(0.9, 1.0, band)));
+    let wave = wave_velocity(position) + vec3f(WAVE_DIRECTION * sea_current(waterLevel.lift), 0.0);
+    v = mix(v, wave, wave_blend(band, dt));
   }
 
   if (params.push.w > 0.0) {

@@ -11,14 +11,6 @@
  *   place        copy every particle to its place
  */
 
-struct Particle {
-  /// Metres. x <= 0 marks an unused slot.
-  position: vec3f,
-  /// Random number that stays with the particle for life.
-  id: u32,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
 @group(0) @binding(2) var<storage, read> sphVelocities: array<vec4f>;
 /// Counts at first, then where each bin starts. After place(), where each bin ends.
@@ -83,7 +75,7 @@ fn spread(@builtin(global_invocation_id) id: vec3u) {
 
 @compute @workgroup_size(256)
 fn place(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i >= params.maxParticles) {
     return;
   }

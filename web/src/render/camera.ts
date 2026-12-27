@@ -5,6 +5,8 @@
  * reads the position and the three axes. World space has x to the right, y into the inlet and z up, in metres.
  */
 
+import { clamp, DEGREE } from '../core/math';
+
 export type Vec3 = [number, number, number];
 
 /** a + b * scale */
@@ -14,8 +16,6 @@ const cross = (a: Vec3, b: Vec3): Vec3 => [
   a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0],
 ];
-const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
-const DEGREE = Math.PI / 180;
 
 /** Radians per pixel of dragging. */
 const ORBIT_SPEED = 0.004;

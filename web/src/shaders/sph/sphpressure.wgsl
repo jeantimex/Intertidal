@@ -5,13 +5,6 @@
  * makes it slightly compressible, like a stiff spring. A stiffer one needs shorter substeps (see Sim.substeps).
  */
 
-struct Particle {
-  /// Metres. x <= 0 marks an unused slot.
-  position: vec3f,
-  id: u32,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 /// Where the particles are heading, sorted by bin.
 @group(0) @binding(1) var<storage, read> sortedParticles: array<Particle>;
 @group(0) @binding(2) var<storage, read> sphSortedVelocities: array<vec4f>;
@@ -40,7 +33,7 @@ fn pressures(density: vec2f) -> vec2f {
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i >= params.maxParticles) {
     return;
   }

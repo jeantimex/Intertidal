@@ -6,13 +6,6 @@
  * keeps particles from clustering in pairs.
  */
 
-struct Particle {
-  /// Metres, looking ahead. x <= 0 marks an unused slot.
-  position: vec3f,
-  id: u32,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> sortedParticles: array<Particle>;
 /// Where each bin ends.
 @group(0) @binding(2) var<storage, read> sphBins: array<u32>;
@@ -23,7 +16,7 @@ struct Particle {
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i >= params.maxParticles) {
     return;
   }

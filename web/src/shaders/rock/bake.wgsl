@@ -18,21 +18,6 @@
  * for long. A slab goes into plain buffers first and is copied into the texture from there (see render/rock.ts).
  */
 
-/// Which part of the volume is being worked on.
-struct Slab {
-  /// World position of the volume's lower corner, in metres (ROCK_ORIGIN).
-  origin: vec3f,
-  /// Edge length of a voxel, in metres.
-  voxel: f32,
-  /// Number of voxels of the whole volume along x, y and z.
-  size: vec3u,
-  /// Index of the slab's lowest slice within the whole volume.
-  firstSlice: u32,
-}
-
-/// Which part of the volume is being worked on.
-@group(0) @binding(0) var<uniform> slab: Slab;
-
 /// Rock distance at every voxel of this slab, x fastest, then y, then z. Written by `rock`, read by `settle`.
 @group(0) @binding(1) var<storage, read_write> raw: array<f32>;
 

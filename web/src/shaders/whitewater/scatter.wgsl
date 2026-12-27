@@ -8,16 +8,6 @@
  *         with which visible bubbles keep each other at a distance (diffuse.wgsl).
  */
 
-/// A particle of whitewater: spray, foam or a bubble.
-struct Whitewater {
-  position: vec3f, // metres
-  life: f32, // what is left of its life; 0 or less marks a free slot
-  velocity: vec3f, // m/s
-  bits: u32, // lowest two bits: kind (0 spray, 1 foam, 2 bubble); above them a random id
-}
-
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// All whitewater particles.
 @group(0) @binding(1) var<storage, read> whitewater: array<Whitewater>;
 /// Counters: first all cells of the flat foam map, then all cells of the coarse volume grid.
@@ -28,8 +18,7 @@ struct Whitewater {
 /// Add one particle to the grid of its kind. Spray is in the air and counts nowhere.
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) invocation: vec3u) {
-  // The long list is dispatched in rows of 65536 (see `linear` in gpu.ts).
-  let index = invocation.x + invocation.y * 65536u;
+  let index = list_index(invocation);
   if (index >= params.maxWhitewater) {
     return;
   }

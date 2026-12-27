@@ -15,21 +15,6 @@
  * check` verifies that no value ends up more than 4 voxels too large.
  */
 
-/// Which part of the volume `limit` is working on. The same layout as in bake.wgsl.
-struct Slab {
-  /// World position of the volume's lower corner, in metres. Not needed here.
-  origin: vec3f,
-  /// Edge length of a voxel, in metres.
-  voxel: f32,
-  /// Number of voxels of the whole volume along x, y and z.
-  size: vec3u,
-  /// Index of the slab's lowest slice within the whole volume.
-  firstSlice: u32,
-}
-
-/// Which part of the volume `limit` is working on.
-@group(0) @binding(0) var<uniform> slab: Slab;
-
 /// The baked volume so far: signed distance in metres, negative inside rock.
 @group(0) @binding(1) var rockTexture: texture_3d<f32>;
 

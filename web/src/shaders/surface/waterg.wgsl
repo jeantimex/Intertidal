@@ -5,8 +5,6 @@
  * Input:  rockDepthTexture. Uses water.wgsl for the search. Output: two textures, normal and depth.
  */
 
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// Distance along each pixel's ray to the rock, metres. Very large where there is none.
 @group(0) @binding(1) var rockDepthTexture: texture_2d<f32>;
 

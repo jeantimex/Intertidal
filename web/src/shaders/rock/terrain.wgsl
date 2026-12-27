@@ -14,10 +14,11 @@
  * coast.
  */
 
-/// Outline of the large rock on the left, seen from above: corners in metres, x to the right and y away from the
-/// viewer. Several outlines run far outside the picture, so that their outer edges never show.
-var<private> LEFT_ROCK: array<vec2f, 13> =
+/// Outlines of the three rocks, seen from above: corners in metres, x to the right and y away from the viewer. Some run
+/// far outside the picture, so that their outer edges never show.
+var<private> OUTLINES: array<vec2f, 31> =
   array(
+    // The large rock on the left
     vec2f(-1.5, -1.5),
     vec2f(0.56, -1.5),
     vec2f(0.62, 0.15),
@@ -31,11 +32,7 @@ var<private> LEFT_ROCK: array<vec2f, 13> =
     vec2f(0.3, 2.0),
     vec2f(0.2, 3.6),
     vec2f(-1.5, 3.6),
-  );
-
-/// Outline of the buttress in the middle, which narrows to a point towards the sea.
-var<private> MIDDLE_ROCK: array<vec2f, 10> =
-  array(
+    // The buttress in the middle, which narrows to a point towards the sea
     vec2f(1.05, 0.81),
     vec2f(1.16, 0.92),
     vec2f(1.215, 1.15),
@@ -46,11 +43,7 @@ var<private> MIDDLE_ROCK: array<vec2f, 10> =
     vec2f(0.70, 1.42),
     vec2f(0.86, 1.13),
     vec2f(0.95, 0.95),
-  );
-
-/// Outline of the wall at the back right.
-var<private> BACK_ROCK: array<vec2f, 8> =
-  array(
+    // The wall at the back right
     vec2f(1.1, 1.22),
     vec2f(1.3, 1.13),
     vec2f(1.45, 1.17),
@@ -61,48 +54,32 @@ var<private> BACK_ROCK: array<vec2f, 8> =
     vec2f(1.1, 3.6),
   );
 
-/// One edge of a polygon, as part of a signed distance to its outline.
-///
-/// `accumulator.x` keeps the smallest squared distance to any edge so far. `accumulator.y` holds the sign, which
-/// flips each time a horizontal line from p crosses an edge. An odd number of crossings means that p lies inside.
-fn polygon_edge(p: vec2f, start: vec2f, end: vec2f, accumulator: ptr<function, vec2f>) {
-  // Vector from the nearest point on the edge to p. The clamp keeps that point between the two ends.
-  let along = end - start;
-  let toPoint = p - start;
-  let nearest = toPoint - along * clamp(dot(toPoint, along) / dot(along, along), 0.0, 1.0);
-  (*accumulator).x = min((*accumulator).x, dot(nearest, nearest));
+/// Where each outline starts in the list, and how many corners it has.
+const LEFT_ROCK = vec2i(0, 13);
+const MIDDLE_ROCK = vec2i(13, 10);
+const BACK_ROCK = vec2i(23, 8);
 
-  // Does the edge span the height of p, and does it cross to the right of p?
-  if ((start.y > p.y) != (end.y > p.y) && p.x < along.x * toPoint.y / along.y + start.x) {
-    (*accumulator).y = -(*accumulator).y;
-  }
-}
+/// Distance from p to an outline: positive inside, negative outside.
+fn outline_distance(p: vec2f, outline: vec2i) -> f32 {
+  var nearestSquared = 1e9;
+  // Flips each time a horizontal line from p crosses an edge. An odd number of crossings means that p lies inside.
+  var side = -1.0;
+  for (var i = 0; i < outline.y; i++) {
+    let start = OUTLINES[outline.x + i];
+    let end = OUTLINES[outline.x + (i + outline.y - 1) % outline.y];
 
-/// Distance from p to the outline of the left rock: positive inside the outline, negative outside.
-fn left_rock_distance(p: vec2f) -> f32 {
-  var accumulator = vec2f(1e9, -1.0);
-  for (var i = 0; i < 13; i++) {
-    polygon_edge(p, LEFT_ROCK[i], LEFT_ROCK[(i + 12) % 13], &accumulator);
-  }
-  return accumulator.y * sqrt(accumulator.x);
-}
+    // Vector from the nearest point on the edge to p. The clamp keeps that point between the two ends.
+    let along = end - start;
+    let toPoint = p - start;
+    let nearest = toPoint - along * clamp(dot(toPoint, along) / dot(along, along), 0.0, 1.0);
+    nearestSquared = min(nearestSquared, dot(nearest, nearest));
 
-/// Distance from p to the outline of the middle rock: positive inside the outline, negative outside.
-fn middle_rock_distance(p: vec2f) -> f32 {
-  var accumulator = vec2f(1e9, -1.0);
-  for (var i = 0; i < 10; i++) {
-    polygon_edge(p, MIDDLE_ROCK[i], MIDDLE_ROCK[(i + 9) % 10], &accumulator);
+    // Does the edge span the height of p, and does it cross to the right of p?
+    if ((start.y > p.y) != (end.y > p.y) && p.x < along.x * toPoint.y / along.y + start.x) {
+      side = -side;
+    }
   }
-  return accumulator.y * sqrt(accumulator.x);
-}
-
-/// Distance from p to the outline of the back wall: positive inside the outline, negative outside.
-fn back_rock_distance(p: vec2f) -> f32 {
-  var accumulator = vec2f(1e9, -1.0);
-  for (var i = 0; i < 8; i++) {
-    polygon_edge(p, BACK_ROCK[i], BACK_ROCK[(i + 7) % 8], &accumulator);
-  }
-  return accumulator.y * sqrt(accumulator.x);
+  return side * sqrt(nearestSquared);
 }
 
 /// The larger of two values, with the crease between them rounded off where they are within `radius` of each other.
@@ -118,9 +95,9 @@ fn terrain_height(p0: vec2f) -> f32 {
   let p = p0 + 0.035 * vec2f(noise(noisePosition), noise(noisePosition + vec3f(31, 7, 0)));
 
   // How far inside (positive) or outside (negative) of each rock the point lies.
-  let leftInside = left_rock_distance(p);
-  let middleInside = middle_rock_distance(p);
-  let backInside = back_rock_distance(p);
+  let leftInside = outline_distance(p, LEFT_ROCK);
+  let middleInside = outline_distance(p, MIDDLE_ROCK);
+  let backInside = outline_distance(p, BACK_ROCK);
 
   // The sea bed rises towards the rocks, and more steeply at the far end of the channel between left and middle rock.
   var bed = 0.06 + 0.13 * smooth_ramp(-0.7, 0.0, max(max(leftInside, middleInside), backInside));
@@ -157,6 +134,11 @@ fn rough_mask(p: vec3f) -> f32 {
   return smooth_ramp(-0.12, 0.16, fbm(p * vec3f(3.2, 4.6, 6.0) + vec3f(7, 1, 3), 4));
 }
 
+/// Random height of a rock layer, between -0.5 and 0.5.
+fn layer_offset(layer: i32, seed: i32) -> f32 {
+  return f32(hash3(layer, seed, 5) >> 8u) / 16777216.0 - 0.5;
+}
+
 /// Thin rock layers: how far each one sticks out or lies back, in metres. `amplitude` is the full range.
 ///
 /// `thickness` is the height of a layer in metres. `seed` gives each use its own set of random layers.
@@ -167,8 +149,8 @@ fn strata(q: vec3f, thickness: f32, amplitude: f32, seed: i32) -> f32 {
   let fraction = layerPosition - layer;
 
   // A random value between -0.5 and 0.5 for this layer and for the one above.
-  let thisLayer = f32(hash3(i32(layer), seed, 5) >> 8u) / 16777216.0 - 0.5;
-  let nextLayer = f32(hash3(i32(layer) + 1, seed, 5) >> 8u) / 16777216.0 - 0.5;
+  let thisLayer = layer_offset(i32(layer), seed);
+  let nextLayer = layer_offset(i32(layer) + 1, seed);
 
   // A layer is even over 80 % of its height, then steps to the next one. A groove marks the border between them.
   return
@@ -184,8 +166,8 @@ fn ledges(q: vec3f) -> f32 {
   let layerPosition =
     dot(q, vec3f(0.27, -0.33, 0.905)) / 0.055 + 1.6 * noise(q * 4.0 + 3.0) + 0.5 * noise(q * 11.0 + 8.0);
   let layer = floor(layerPosition);
-  let thisLayer = f32(hash3(i32(layer), 3, 5) >> 8u) / 16777216.0 - 0.5;
-  let nextLayer = f32(hash3(i32(layer) + 1, 3, 5) >> 8u) / 16777216.0 - 0.5;
+  let thisLayer = layer_offset(i32(layer), 3);
+  let nextLayer = layer_offset(i32(layer) + 1, 3);
 
   // A gentle step over most of the height, and no ledges at all in some places.
   return

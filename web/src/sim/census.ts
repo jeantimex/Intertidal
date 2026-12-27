@@ -44,7 +44,8 @@ export class Census {
     this.busy = true;
 
     const { maxParticles } = sim;
-    // The first word is the number of unused particle slots, the second that of fine droplets. The arguments of the draw calls go behind it, at word 4.
+    // The first word is the number of unused particle slots, the second that of fine droplets. The arguments of the draw
+    // calls go behind them, at word 4.
     encoder.copyBufferToBuffer(sim.resources.freeSlots as GPUBuffer, 0, this.readback, 0, 4);
     encoder.copyBufferToBuffer(sim.resources.mistHead as GPUBuffer, 4, this.readback, 4, 4);
     encoder.copyBufferToBuffer(sim.resources.drawArgs as GPUBuffer, 0, this.readback, 16, 48);

@@ -13,16 +13,6 @@
  * Helpers from gather.wgsl: sample_velocity, sample_solid, solid_normal.
  */
 
-/// A particle of whitewater: spray, foam or a bubble.
-struct Whitewater {
-  position: vec3f, // metres
-  life: f32, // what is left of its life; 0 or less marks a free slot
-  velocity: vec3f, // m/s
-  bits: u32, // lowest two bits: kind (0 spray, 1 foam, 2 bubble); above them a random id
-}
-
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// All whitewater particles.
 @group(0) @binding(1) var<storage, read_write> whitewater: array<Whitewater>;
 /// Velocity on the faces of the grid cells, m/s; w holds validity bits (see gather.wgsl).
@@ -65,35 +55,21 @@ fn bubble_crowd(position: vec3f) -> f32 {
 
 /// Fill level at any point, interpolated between the eight nearest cell centres.
 fn sample_fill(position: vec3f) -> f32 {
-  // Position in cells. Minus one half, because values belong to cell centres.
-  let gridPosition = clamp(position * params.invDx - 0.5, vec3f(0), vec3f(params.gridSize) - 1.01);
-  let corner = vec3u(gridPosition);
-  let fraction = gridPosition - vec3f(corner);
-
-  // Index of the lowest corner, and the distances in memory to the next cell along x and y (along z it is 1).
-  let base = (corner.y * params.gridSize.x + corner.x) * params.gridSize.z + corner.z;
-  let strideX = params.gridSize.z;
-  let strideY = params.gridSize.x * params.gridSize.z;
-
-  // Interpolate along z for four columns at once, then along x, then along y.
-  let alongZ =
-    mix(
+  // Minus one half, because values belong to cell centres.
+  let spot = grid_spot(position * params.invDx - 0.5);
+  let strides = cell_strides();
+  let columns = spot.index + vec4u(0u, strides.x, strides.y, strides.y + strides.x);
+  return
+    trilinear(
+      vec4f(fillLevels[columns.x], fillLevels[columns.y], fillLevels[columns.z], fillLevels[columns.w]),
       vec4f(
-        fillLevels[base],
-        fillLevels[base + strideX],
-        fillLevels[base + strideY],
-        fillLevels[base + strideY + strideX],
+        fillLevels[columns.x + 1u],
+        fillLevels[columns.y + 1u],
+        fillLevels[columns.z + 1u],
+        fillLevels[columns.w + 1u],
       ),
-      vec4f(
-        fillLevels[base + 1u],
-        fillLevels[base + strideX + 1u],
-        fillLevels[base + strideY + 1u],
-        fillLevels[base + strideY + strideX + 1u],
-      ),
-      fraction.z,
+      spot.fraction,
     );
-  let alongX = mix(alongZ.xz, alongZ.yw, fraction.x);
-  return mix(alongX.x, alongX.y, fraction.y);
 }
 
 /// Foam potential at any point of the map, interpolated between the four nearest cells.
@@ -152,8 +128,7 @@ fn swirl(position: vec3f, frequency: f32, phase: f32) -> vec2f {
 /// Advance one whitewater particle by one step.
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) invocation: vec3u) {
-  // The long list is dispatched in rows of 65536 (see `linear` in gpu.ts).
-  let index = invocation.x + invocation.y * 65536u;
+  let index = list_index(invocation);
   if (index >= params.maxWhitewater) {
     return;
   }

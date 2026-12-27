@@ -6,7 +6,6 @@
  * wave.
  */
 
-@group(0) @binding(0) var<uniform> params: Params;
 /// Counts from scatter.wgsl: first the cells of the flat foam map, then bubbles per cell of this volume.
 @group(0) @binding(1) var<storage, read> whitewaterCounts: array<u32>;
 /// Liquid particles in each solver cell.
@@ -41,7 +40,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
   for (var i = 0u; i < 8u; i++) {
     let solverCell = cell * 2u + vec3u(i & 1u, (i >> 1u) & 1u, i >> 2u);
     if (all(solverCell < params.gridSize)) {
-      liquid += cellCounts[(solverCell.y * params.gridSize.x + solverCell.x) * params.gridSize.z + solverCell.z];
+      liquid += cellCounts[cell_index(solverCell)];
     }
   }
   if (liquid > 1u) {

@@ -95,6 +95,15 @@ fn my_turn(pixel: vec2i) -> bool {
   return turn == u32(view.tilePhase);
 }
 
+/// Where a point was in the last picture, in pixels. The point is given relative to the last eye, with its depth.
+fn previous_pixel(fromPreviousEye: vec3f, depth: f32) -> vec2f {
+  return
+    vec2f(
+      dot(fromPreviousEye, view.prevRight),
+      -dot(fromPreviousEye, view.prevUp),
+    ) / (depth * view.pixelSize) + view.resolution * 0.5;
+}
+
 /// Finds the rock along a ray from the previous picture instead of tracing it, which is much cheaper.
 ///
 /// `direction` is the ray of this pixel from the current eye. Returns the distance to the surface that the previous
@@ -116,10 +125,7 @@ fn carried_t(pixel: vec2i, direction: vec3f) -> f32 {
     if (depth < 0.05) {
       return 0.0;
     }
-    let previousPixel =
-      vec2f(dot(fromPreviousEye, view.prevRight), -dot(fromPreviousEye, view.prevUp)) / (depth * view.pixelSize)
-        + view.resolution * 0.5
-        - 0.5;
+    let previousPixel = previous_pixel(fromPreviousEye, depth) - 0.5;
     if (any(previousPixel < vec2f(1)) || any(previousPixel > view.resolution - 3.0)) {
       return 0.0;
     }
@@ -273,11 +279,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
   if (samples == 0.0 && view.history > 0.0 && rayDistance < 1e3) {
     let fromPreviousEye = view.eye + rayDirection * rayDistance - view.prevEye;
     let depth = dot(fromPreviousEye, view.prevForward);
-    let previousPixel =
-      vec2f(
-        dot(fromPreviousEye, view.prevRight),
-        -dot(fromPreviousEye, view.prevUp),
-      ) / (depth * view.pixelSize) + view.resolution * 0.5;
+    let previousPixel = previous_pixel(fromPreviousEye, depth);
     if (depth > 0.05 && all(previousPixel > vec2f(1)) && all(previousPixel < view.resolution - 1.0)) {
       let previousDistance = length(fromPreviousEye);
 
@@ -436,10 +438,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
 
     // Clay view: a plain grey material, lit softly from above and from a lamp at the upper left.
     let clayNormal = normalize(normal * 0.7 + grainNormal * 0.3);
-    clayShade =
-      mix(0.165, 0.085, roughness)
-        * occlusion
-        * (0.50 + 0.22 * clayNormal.z + 0.62 * max(dot(clayNormal, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0));
+    clayShade = mix(0.165, 0.085, roughness) * occlusion * clay_light(clayNormal);
   } else {
     // No rock here: the sky and the haze at the horizon.
     dry = backdrop(rayDirection);

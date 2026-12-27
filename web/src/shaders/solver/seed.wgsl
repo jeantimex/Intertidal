@@ -5,38 +5,6 @@
  *   main           tops up the wave band in every step, after g2p.wgsl
  */
 
-/// Where a liquid particle is. Kept apart from Motion because most kernels need only one of the two.
-struct Particle {
-  /// Metres. x <= 0 marks an unused slot.
-  position: vec3f,
-  /// Random number that stays with the particle for life.
-  id: u32,
-}
-
-/// Velocity of a particle and how it changes around the particle (the APIC matrix). The gradient has one row per
-/// velocity component; vxDyz, for example, holds d(vx)/dy and d(vx)/dz. The odd split fits the 16-byte alignment of
-/// vec3f, so that nothing is wasted on padding.
-struct Motion {
-  /// m/s
-  velocity: vec3f,
-  /// All gradients in 1/s.
-  vxDx: f32,
-  vxDyz: vec2f,
-  vyDxy: vec2f,
-  vyDz: f32,
-  vzDx: f32,
-  vzDyz: vec2f,
-}
-
-/// Stack of unused particle slots.
-struct FreeSlots {
-  /// How many there are.
-  count: atomic<i32>,
-  /// Their indices. The next one to use is slots[count - 1].
-  slots: array<u32>,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 /// New particles are written here.
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
 /// Signed distance to the rock, metres.
@@ -69,7 +37,7 @@ fn spawn(cell: vec3u, cellIndex: u32, count: u32, waveShare: f32) {
 
     // Not in rock. The nearest grid point is accurate enough for this.
     let corner = vec3u(position * params.invDx + 0.5);
-    if (solidDistance[(corner.y * params.gridSize.x + corner.x) * params.gridSize.z + corner.z] < 0.1 * params.dx) {
+    if (solidDistance[cell_index(corner)] < 0.1 * params.dx) {
       continue;
     }
 
@@ -94,7 +62,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
     return;
   }
 
-  let index = (cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z;
+  let index = cell_index(cell);
   let center = (vec2f(cell.xy) + 0.5) * params.dx;
   let band = wave_band(center);
   let top = f32(cell.z + 1u) * params.dx;
@@ -124,7 +92,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
 /// Mark every slot as unused and put all of them on the stack.
 @compute @workgroup_size(256)
 fn reset(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i >= params.maxParticles) {
     return;
   }

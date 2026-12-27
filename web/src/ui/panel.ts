@@ -365,7 +365,8 @@ export function createPanel(hooks: Hooks): Panel {
     add('dt', '', row).textContent = action;
     add('kbd', '', add('dd', '', row)).textContent = key;
   }
-  // lil-gui makes a button out of a function. The solver, detail and resolution stay: changing them starts over or changes the speed.
+  // lil-gui makes a button out of a function. The solver, detail and resolution stay: changing them starts over or
+  // changes the speed.
   const actions = {
     reset() {
       const kept = ['solver', 'detail', 'resolution', 'reset'];
@@ -384,23 +385,17 @@ export function createPanel(hooks: Hooks): Panel {
   // -------------------------------------------------------------------------------------------------------------------
   // Focus. A mouse click should not leave focus on a button, or Space would press it again instead of pausing.
 
-  const releaseFocus = () =>
+  gui.domElement.addEventListener('click', (event) => {
+    // `detail` counts mouse clicks. It is 0 when a key pressed the button, and then the focus must stay.
+    if (event.detail === 0) {
+      return;
+    }
     setTimeout(() => {
       const focused = document.activeElement;
       if (focused instanceof HTMLElement && gui.domElement.contains(focused) && !focused.matches('input')) {
         focused.blur();
       }
     });
-  gui.domElement.addEventListener('click', (event) => {
-    // `detail` counts mouse clicks. It is 0 when a key pressed the button, and then the focus must stay.
-    if (event.detail > 0 && !(event.target as Element).closest('select')) {
-      releaseFocus();
-    }
-  });
-  gui.domElement.addEventListener('change', (event) => {
-    if ((event.target as Element).matches('select')) {
-      releaseFocus();
-    }
   });
 
   // -------------------------------------------------------------------------------------------------------------------

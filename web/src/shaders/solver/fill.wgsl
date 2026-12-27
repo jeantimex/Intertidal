@@ -5,7 +5,6 @@
  * from water. A raw particle count jumps around, so it is smoothed.
  */
 
-@group(0) @binding(0) var<uniform> params: Params;
 /// Liquid particles in each cell.
 @group(0) @binding(1) var<storage, read> cellCounts: array<u32>;
 /// Open fractions of the cells; only w, the open volume, is used here.
@@ -18,7 +17,7 @@
 /// Half of the buried volume therefore counts as liquid.
 fn raw_fill(cell: vec3i) -> f32 {
   let inside = vec3u(clamp(cell, vec3i(0), vec3i(params.gridSize) - 1));
-  let index = (inside.y * params.gridSize.x + inside.x) * params.gridSize.z + inside.z;
+  let index = cell_index(inside);
   let open = openFractions[index].w;
   return min(f32(cellCounts[index]) / PARTICLES_PER_CELL, 2.0) + select(0.0, 0.5 * (1.0 - open), open < 0.5);
 }
@@ -36,5 +35,5 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
     let weight = 2 - abs(offset);
     sum += raw_fill(vec3i(cell) + offset) * f32(weight.x * weight.y * weight.z);
   }
-  fillLevels[(cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z] = sum / 64.0;
+  fillLevels[cell_index(cell)] = sum / 64.0;
 }

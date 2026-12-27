@@ -6,7 +6,6 @@
  * water.
  */
 
-@group(0) @binding(0) var<uniform> params: Params;
 /// Input and output. xyz: velocity on the lower faces, m/s. w: validity bits: 1 << axis if particles touched the
 /// face, 8 << axis if its velocity is final.
 @group(0) @binding(1) var<storage, read_write> gridVelocity: array<vec4f>;
@@ -26,8 +25,8 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
     return;
   }
 
-  let strides = vec3u(params.gridSize.z, params.gridSize.x * params.gridSize.z, 1u);
-  let index = (cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z;
+  let strides = cell_strides();
+  let index = cell_index(cell);
   var v = gridVelocity[index];
   var bits = u32(v.w);
 
@@ -54,22 +53,18 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
         continue;
       }
 
+      // Faces on the edge of the box, with air on one side, keep the velocity they have.
       var difference = 0.0;
       let atWall = cell[axis] == 1u || cell[axis] == params.gridSize[axis] - 1u;
       if (upperIsWater && lowerIsWater) {
         difference = pressure[index] - pressure[below];
-      } else if (atWall) {
-        // Faces on the edge of the box keep the velocity they have.
-        difference = 0.0;
-      } else if (upperIsWater) {
-        // Water above the face, air below. Pressure is zero at the water surface, whose distance from the centre of
-        // the cell follows from the fill levels. This must match the ghost fluid term in matrix.wgsl.
-        let fill = max(fillLevels[index], 0.52);
-        difference = pressure[index] / clamp((fill - 0.5) / (fill - min(fillLevels[below], 0.48)), 0.15, 1.0);
-      } else {
-        // The same with water below and air above.
-        let fill = max(fillLevels[below], 0.52);
-        difference = -pressure[below] / clamp((fill - 0.5) / (fill - min(fillLevels[index], 0.48)), 0.15, 1.0);
+      } else if (!atWall) {
+        // Water on one side, air on the other. Pressure is zero at the water surface.
+        if (upperIsWater) {
+          difference = pressure[index] / surface_distance(fillLevels[index], fillLevels[below]);
+        } else {
+          difference = -pressure[below] / surface_distance(fillLevels[below], fillLevels[index]);
+        }
       }
 
       v[axis] -= difference;

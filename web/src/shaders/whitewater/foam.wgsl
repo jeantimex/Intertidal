@@ -8,14 +8,6 @@
  * Output of fs: red = coverage, added up over all specks; alpha = height of the tallest speck (blended with "max").
  */
 
-/// A particle of whitewater: spray, foam or a bubble.
-struct Whitewater {
-  position: vec3f, // metres
-  life: f32, // what is left of its life; 0 or less marks a free slot
-  velocity: vec3f, // m/s
-  bits: u32, // lowest two bits: kind (0 spray, 1 foam, 2 bubble); above them a random id
-}
-
 /// All whitewater particles.
 @group(0) @binding(0) var<storage, read> whitewater: array<Whitewater>;
 /// Indices of the foam and bubbles to draw, one per instance.

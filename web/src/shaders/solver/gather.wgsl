@@ -12,15 +12,13 @@ fn sample_face_velocity(position: vec3f, axis: u32) -> vec4f {
   // This component is stored on the lower faces along its own axis, and so in the middle of the other two.
   var shift = vec3f(0.5);
   shift[axis] = 0.0;
-  let gridPosition = clamp(position * params.invDx - shift, vec3f(0), vec3f(params.gridSize) - 1.01);
-  let base = vec3u(gridPosition);
-  let fraction = gridPosition - vec3f(base);
+  let spot = grid_spot(position * params.invDx - shift);
+  let index = spot.index;
+  let fraction = spot.fraction;
 
   // The eight faces around the point. Four columns are listed here; +1 is the next face up in each.
-  let index = (base.y * params.gridSize.x + base.x) * params.gridSize.z + base.z;
-  let strideX = params.gridSize.z;
-  let strideY = params.gridSize.x * params.gridSize.z;
-  var columns = array(index, index + strideX, index + strideY, index + strideY + strideX);
+  let strides = cell_strides();
+  var columns = array(index, index + strides.x, index + strides.y, index + strides.y + strides.x);
 
   // Read them and rate each: 2 final after the pressure solve, 1 only touched by particles, 0 nothing there.
   var values: array<f32, 8>;
@@ -89,32 +87,20 @@ fn sample_velocity(position: vec3f, fallback: vec3f) -> vec3f {
 
 /// Signed distance to the rock in metres, negative inside. Stored at cell corners, so there is no half-cell shift.
 fn sample_solid(position: vec3f) -> f32 {
-  let gridPosition = clamp(position * params.invDx, vec3f(0), vec3f(params.gridSize) - 1.01);
-  let base = vec3u(gridPosition);
-  let fraction = gridPosition - vec3f(base);
-  let index = (base.y * params.gridSize.x + base.x) * params.gridSize.z + base.z;
-  let strideX = params.gridSize.z;
-  let strideY = params.gridSize.x * params.gridSize.z;
-
-  // Trilinear interpolation, along z, x and y in turn.
-  let alongZ =
-    mix(
+  let spot = grid_spot(position * params.invDx);
+  let strides = cell_strides();
+  let columns = spot.index + vec4u(0u, strides.x, strides.y, strides.y + strides.x);
+  return
+    trilinear(
+      vec4f(solidDistance[columns.x], solidDistance[columns.y], solidDistance[columns.z], solidDistance[columns.w]),
       vec4f(
-        solidDistance[index],
-        solidDistance[index + strideX],
-        solidDistance[index + strideY],
-        solidDistance[index + strideY + strideX],
+        solidDistance[columns.x + 1u],
+        solidDistance[columns.y + 1u],
+        solidDistance[columns.z + 1u],
+        solidDistance[columns.w + 1u],
       ),
-      vec4f(
-        solidDistance[index + 1u],
-        solidDistance[index + strideX + 1u],
-        solidDistance[index + strideY + 1u],
-        solidDistance[index + strideY + strideX + 1u],
-      ),
-      fraction.z,
+      spot.fraction,
     );
-  let alongX = mix(alongZ.xz, alongZ.yw, fraction.x);
-  return mix(alongX.x, alongX.y, fraction.y);
 }
 
 /// Unit vector away from the rock: the direction in which the distance grows fastest, from central differences over

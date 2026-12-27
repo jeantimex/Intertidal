@@ -1,5 +1,5 @@
 /*
- * Shared by the passes that run only on listed blocks (resolve, surfblur, surfpack); blocks.wgsl makes the list.
+ * Shared by the passes that run only on listed blocks (resolve, surfblur); blocks.wgsl makes the list.
  * Those passes are dispatched indirectly with (number of blocks, 2, 1) workgroups: two workgroups share one block of
  * 8 x 8 x 8 voxels, each taking a half that is 4 voxels high.
  */

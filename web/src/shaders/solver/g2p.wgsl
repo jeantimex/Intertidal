@@ -6,38 +6,6 @@
  * water in the wave band.
  */
 
-/// Where a liquid particle is. Kept apart from Motion because most kernels need only one of the two.
-struct Particle {
-  /// Metres. x <= 0 marks an unused slot.
-  position: vec3f,
-  /// Random number that stays with the particle for life.
-  id: u32,
-}
-
-/// Velocity of a particle and how it changes around the particle (the APIC matrix). The gradient has one row per
-/// velocity component; vxDyz, for example, holds d(vx)/dy and d(vx)/dz. The odd split fits the 16-byte alignment of
-/// vec3f, so that nothing is wasted on padding.
-struct Motion {
-  /// m/s
-  velocity: vec3f,
-  /// All gradients in 1/s.
-  vxDx: f32,
-  vxDyz: vec2f,
-  vyDxy: vec2f,
-  vyDz: f32,
-  vzDx: f32,
-  vzDyz: vec2f,
-}
-
-/// Stack of unused particle slots.
-struct FreeSlots {
-  /// How many there are.
-  count: atomic<i32>,
-  /// Their indices. The next one to use is slots[count - 1].
-  slots: array<u32>,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 /// Input and output.
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
 /// Final velocities on the cell faces, m/s, with validity bits in w. Read through gather.wgsl.
@@ -55,7 +23,7 @@ struct FreeSlots {
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i >= params.maxParticles) {
     return;
   }
@@ -116,7 +84,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Distance to the rock with a margin of 0.12 cells.
   let distance = sample_solid(newPosition) - 0.12 * params.dx;
   let cell = vec3u(position * params.invDx);
-  let cellIndex = (cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z;
+  let cellIndex = cell_index(cell);
   let crowd = f32(cellCounts[cellIndex]);
   // A new random number for this particle in every step.
   let random = hash1(particle.id ^ (params.stepIndex * 7919u));

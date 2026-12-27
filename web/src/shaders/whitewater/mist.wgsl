@@ -8,14 +8,6 @@
  * Input:  mist, depthTexture. The result is premultiplied by alpha.
  */
 
-/// A droplet of fine spray (see drift.wgsl).
-struct Mist {
-  position: vec3f, // metres
-  life: f32, // seconds left; 0 or less marks a free slot
-  velocity: vec3f, // m/s
-  id: u32, // random number
-}
-
 /// The pool of fine droplets, one per instance.
 @group(0) @binding(0) var<storage, read> mist: array<Mist>;
 /// Distance along each pixel's ray to the first visible surface, metres.

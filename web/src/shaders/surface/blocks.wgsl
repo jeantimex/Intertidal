@@ -11,8 +11,6 @@
  * The CPU resets blockArgs to (0, 2, 1) before each frame.
  */
 
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// Liquid particles per solver cell.
 @group(0) @binding(1) var<storage, read> cellCounts: array<u32>;
 /// 1 for each block that holds water now.
@@ -49,7 +47,7 @@ fn mark(@builtin(global_invocation_id) block: vec3u) {
   for (var y = low.y; y < high.y; y++) {
     for (var x = low.x; x < high.x; x++) {
       for (var z = low.z; z < high.z; z++) {
-        found |= cellCounts[(y * params.gridSize.x + x) * params.gridSize.z + z];
+        found |= cellCounts[cell_index(vec3u(x, y, z))];
       }
     }
   }

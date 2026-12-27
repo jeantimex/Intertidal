@@ -5,7 +5,6 @@
  * particles and give jagged faces. Two passes of a small blur remove them.
  */
 
-@group(0) @binding(0) var<uniform> params: Params;
 /// Signed distance to the rock, metres.
 @group(0) @binding(1) var<storage, read> solidIn: array<f32>;
 /// The same, smoothed.
@@ -14,7 +13,7 @@
 /// Distance at a grid point. Points outside the grid take the value at its edge.
 fn distance_at(point: vec3i) -> f32 {
   let inside = vec3u(clamp(point, vec3i(0), vec3i(params.gridSize) - 1));
-  return solidIn[(inside.y * params.gridSize.x + inside.x) * params.gridSize.z + inside.z];
+  return solidIn[cell_index(inside)];
 }
 
 /// Average over the 3 x 3 x 3 neighbours with weights 1-2-1 along each axis. They add up to 4^3 = 64.
@@ -31,5 +30,5 @@ fn blur(@builtin(global_invocation_id) cell: vec3u) {
     let weight = 2 - abs(offset);
     sum += distance_at(vec3i(cell) + offset) * f32(weight.x * weight.y * weight.z);
   }
-  solidOut[(cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z] = sum / 64.0;
+  solidOut[cell_index(cell)] = sum / 64.0;
 }

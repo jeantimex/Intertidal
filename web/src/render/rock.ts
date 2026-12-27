@@ -45,14 +45,15 @@ export class RockVolume {
   }
 
   private static async compile(gpu: Gpu) {
-    const shape = ['common', 'terrain', 'bake'];
+    const shape = ['common', 'terrain', 'slab', 'bake'];
+    const clearance = ['slab', 'clearance'];
     // A small one goes first: Gpu.enqueue judges the driver by it.
     const [seed, field, settle, spread, limit] = await Promise.all([
-      gpu.compute(['clearance'], 'seed'),
+      gpu.compute(clearance, 'seed'),
       gpu.compute(shape, 'rock'),
       gpu.compute(shape, 'settle'),
-      gpu.compute(['clearance'], 'spread'),
-      gpu.compute(['clearance'], 'limit'),
+      gpu.compute(clearance, 'spread'),
+      gpu.compute(clearance, 'limit'),
     ]);
     return { field, settle, seed, spread, limit };
   }

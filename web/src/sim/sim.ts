@@ -115,6 +115,12 @@ const PARAM_SETTINGS = 160;
 const PARAM_FOAM_LIFE = 164;
 const PARAM_SUBSTEP = 175;
 
+/** Compiles kernels from shader files, joined with those that all of them need. */
+const compilerFor =
+  (gpu: Gpu) =>
+  (shaders: string[], entry?: string, constants?: Record<string, number>): Promise<Kernel> =>
+    gpu.compute(['common', 'records', 'grid', ...shaders], entry, constants);
+
 /** Wait for a set of kernels. */
 const collect = async (pending: Record<string, Promise<Kernel>>): Promise<Kernels> =>
   Object.fromEntries(
@@ -157,7 +163,7 @@ export class Sim {
 
   /** Bins of the particle sort: one per block of 4³ cells, and a last one for unused particles. */
   private readonly binCount: number;
-  /** One small uniform per half sweep of the pressure solver. It holds the relaxation factor and the colour. */
+  /** Uniforms for the red and the black half of a pressure sweep. They hold the relaxation factor and the colour. */
   private readonly halfSweeps: GPUBuffer[];
 
   /** The parameter block as it is sent to the GPU, seen as floats and as whole numbers. */
@@ -243,6 +249,9 @@ export class Sim {
   private createSortBuffers(): void {
     // Sorting copies from one pair of buffers to the other, and then they swap roles.
     this.createBuffer('sortedParticles', this.maxParticles * PARTICLE_BYTES);
+    if (this.solver === 'sph') {
+      return; // it has a sort of its own, see createSphBuffers
+    }
     this.createBuffer('sortedMotions', this.maxParticles * MOTION_BYTES);
 
     // Bins are summed up in groups of 256. Both buffers are rounded up to whole workgroups.
@@ -332,13 +341,13 @@ export class Sim {
     return texture;
   }
 
-  /** The solver alternates between red and black cells. Each half sweep gets its own uniform, written only once. */
+  /** The pressure solver alternates between red and black cells. Each colour has its own uniform, written only once. */
   private createHalfSweeps(): GPUBuffer[] {
-    return Array.from({ length: this.quality.sweeps * 2 }, (_, i) => {
+    return [0, 1].map((color) => {
       const buffer = this.gpu.uniform('sweep', 16);
       const data = new DataView(new ArrayBuffer(16));
       data.setFloat32(0, OVER_RELAXATION, true);
-      data.setUint32(4, i % 2, true);
+      data.setUint32(4, color, true);
       this.gpu.device.queue.writeBuffer(buffer, 0, data.buffer);
       this.owned.push(buffer);
       return buffer;
@@ -370,14 +379,13 @@ export class Sim {
   }
 
   /**
-   * Compile the kernels that every solver needs. A kernel is a list of shader files joined together, and the name of the function to start.
-   * They do not depend on the level of detail, so once is enough.
+   * Compile the kernels that every solver needs. A kernel is a list of shader files joined together, and the name of the
+   * function to start. They do not depend on the level of detail, so once is enough.
    */
   static async compile(gpu: Gpu): Promise<Kernels> {
-    const compile = (shaders: string[], entry?: string, constants?: Record<string, number>) =>
-      gpu.compute(['common', ...shaders], entry, constants);
+    const compile = compilerFor(gpu);
 
-    const pending = {
+    return collect({
       // Rock, once at the start
       sampleRock: compile(['rockbox', 'solidgrid'], 'sample_field'),
       smoothRock: compile(['solidblur'], 'blur'),
@@ -405,14 +413,12 @@ export class Sim {
       markBlocks: compile(['blocks'], 'mark'),
       listBlocks: compile(['blocks'], 'list'),
       resolve: compile(['block', 'resolve']),
-      smoothSurface: compile(['block', 'surfblur']),
-      packSurface: compile(['block', 'surfpack']),
+      smoothSurface: compile(['block', 'surfblur'], 'blur'),
+      packSurface: compile(['block', 'surfblur'], 'blur_and_pack'),
       occupancy: compile(['occupancy']),
       listDrops: compile(['waves', 'domesize', 'compact'], 'liquid'),
       listWhitewater: compile(['waves', 'domesize', 'compact'], 'white'),
-    };
-
-    return collect(pending);
+    });
   }
 
   /**
@@ -420,8 +426,7 @@ export class Sim {
    * half a second, so nobody should wait for those of the other solver.
    */
   static async compileSolver(gpu: Gpu, solver: Solver): Promise<Kernels> {
-    const compile = (shaders: string[], entry?: string, constants?: Record<string, number>) =>
-      gpu.compute(['common', ...shaders], entry, constants);
+    const compile = compilerFor(gpu);
 
     if (solver === 'apic') {
       return collect({
@@ -439,10 +444,10 @@ export class Sim {
 
         // Liquid
         gridForces: compile(['waves', 'gridupdate']),
-        pressureRows: compile(['matrix']),
+        pressureRows: compile(['freesurface', 'matrix']),
         sweepArgs: compile(['args']),
         pressureSweep: compile(['sor']),
-        applyPressure: compile(['project']),
+        applyPressure: compile(['freesurface', 'project']),
         gridToParticles: compile(['waves', 'gather', 'g2p']),
 
         moveWhitewater: compile(['gather', 'domesize', 'diffuse']),
@@ -593,10 +598,13 @@ export class Sim {
     run('sweepArgs', [1]);
     const sweepKernel = kernels.pressureSweep!;
     pass.setPipeline(sweepKernel.pipeline);
-    this.halfSweeps.forEach((sweep, i) => {
-      gpu.bind(pass, sweepKernel, { ...resources, sweep });
-      pass.dispatchWorkgroupsIndirect(resources.sweepArgs as GPUBuffer, (i % 2) * 16);
-    });
+    const halfSweeps = this.halfSweeps.map((sweep) => ({ ...resources, sweep }));
+    for (let i = 0; i < this.quality.sweeps; i++) {
+      halfSweeps.forEach((bindings, color) => {
+        gpu.bind(pass, sweepKernel, bindings);
+        pass.dispatchWorkgroupsIndirect(resources.sweepArgs as GPUBuffer, color * 16);
+      });
+    }
     run('applyPressure', gridSize);
 
     // Grid to particles, and new water at the open sides

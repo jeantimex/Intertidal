@@ -62,7 +62,7 @@ fn bin_cell(position: vec3f) -> vec3i {
 
 /// Number of that bin. Bins of one column follow each other, so three stacked bins are one stretch of memory.
 fn bin_index(cell: vec3i) -> u32 {
-  return (u32(cell.y) * params.gridSize.x + u32(cell.x)) * params.gridSize.z + u32(cell.z);
+  return cell_index(vec3u(cell));
 }
 
 /// The bins of column (x, y) that a sphere of the size of the reach touches, as the lowest and highest z. The column is

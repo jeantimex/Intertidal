@@ -12,39 +12,6 @@
  * Before this runs, the CPU sets every instance count in drawArgs to zero.
  */
 
-/// A particle of the liquid.
-struct Particle {
-  position: vec3f, // metres; x <= 0 marks a free slot
-  id: u32, // random number that stays with the particle
-}
-
-/// Velocity of a liquid particle and its gradient, row by row. The odd grouping avoids padding: 48 bytes in total.
-struct Motion {
-  velocity: vec3f, // m/s
-  vxDx: f32, // change of x velocity along x, 1/s
-  vxDyz: vec2f, // change of x velocity along y and z
-  vyDxy: vec2f, // change of y velocity along x and y
-  vyDz: f32, // change of y velocity along z
-  vzDx: f32, // change of z velocity along x
-  vzDyz: vec2f, // change of z velocity along y and z
-}
-
-/// A particle of whitewater: spray, foam or a bubble.
-struct Whitewater {
-  position: vec3f, // metres
-  life: f32, // what is left of its life; 0 or less marks a free slot
-  velocity: vec3f, // m/s
-  bits: u32, // lowest two bits: kind (0 spray, 1 foam, 2 bubble); above them a random id
-}
-
-/// One droplet to draw (see drops.wgsl).
-struct Drop {
-  position: vec3f, // metres
-  radius: f32, // metres
-  velocity: vec3f, // m/s, for motion blur
-  id: u32, // random number for variation in size and brightness
-}
-
 /// Arguments of one indirect draw call, in the layout WebGPU prescribes.
 struct Draw {
   vertexCount: u32, // 4 corners of a square, as a triangle strip; 0 for the plain count
@@ -53,8 +20,6 @@ struct Draw {
   firstInstance: u32,
 }
 
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// All liquid particles.
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
 /// All whitewater particles.
@@ -93,8 +58,7 @@ fn add_drop(drop: Drop) {
 /// this a splash would vanish as soon as it broke up.
 @compute @workgroup_size(256)
 fn liquid(@builtin(global_invocation_id) invocation: vec3u) {
-  // The long list is dispatched in rows of 65536 (see `linear` in gpu.ts).
-  let index = invocation.x + invocation.y * 65536u;
+  let index = list_index(invocation);
   if (index >= params.maxParticles) {
     return;
   }
@@ -144,7 +108,7 @@ fn liquid(@builtin(global_invocation_id) invocation: vec3u) {
 /// Sort living whitewater into the lists by kind.
 @compute @workgroup_size(256)
 fn white(@builtin(global_invocation_id) invocation: vec3u) {
-  let index = invocation.x + invocation.y * 65536u;
+  let index = list_index(invocation);
   if (index >= params.maxWhitewater) {
     return;
   }

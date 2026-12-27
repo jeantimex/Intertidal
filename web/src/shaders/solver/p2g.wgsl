@@ -9,30 +9,6 @@
  * threads add, so the same run always gives the same water.
  */
 
-/// Where a liquid particle is. Kept apart from Motion because most kernels need only one of the two.
-struct Particle {
-  /// Metres. x <= 0 marks an unused slot.
-  position: vec3f,
-  /// Random number that stays with the particle for life.
-  id: u32,
-}
-
-/// Velocity of a particle and how it changes around the particle (the APIC matrix). The gradient has one row per
-/// velocity component; vxDyz, for example, holds d(vx)/dy and d(vx)/dz. The odd split fits the 16-byte alignment of
-/// vec3f, so that nothing is wasted on padding.
-struct Motion {
-  /// m/s
-  velocity: vec3f,
-  /// All gradients in 1/s.
-  vxDx: f32,
-  vxDyz: vec2f,
-  vyDxy: vec2f,
-  vyDz: f32,
-  vzDx: f32,
-  vzDyz: vec2f,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
 /// Output: per cell the masses on its lower x, y and z face, then the momenta, all times FIXED_POINT. Zeroed before.
 @group(0) @binding(2) var<storage, read_write> gridSums: array<atomic<i32>>;
@@ -55,7 +31,7 @@ var<workgroup> windowStart: vec3i;
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) localIndex: u32) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   var particle = Particle(vec3f(-1), 0u);
   if (i < params.maxParticles) {
     particle = particles[i];
@@ -70,7 +46,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
   if (particle.position.x > 0.0) {
     let motion = motions[i];
     let cell = vec3u(particle.position * params.invDx);
-    atomicAdd(&cellCounts[(cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z], 1u);
+    atomicAdd(&cellCounts[cell_index(cell)], 1u);
 
     // Rows of the velocity gradient, one per velocity component.
     let gradient =
@@ -110,10 +86,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
           atomicAdd(&window[slot + 3u], momentum);
         } else {
           // Stragglers write straight to the grid.
-          let slot =
-            (((base.y + offset.y) * params.gridSize.x + base.x + offset.x) * params.gridSize.z
-              + base.z
-              + offset.z) * 6u + axis;
+          let slot = cell_index(base + offset) * 6u + axis;
           atomicAdd(&gridSums[slot], mass);
           atomicAdd(&gridSums[slot + 3u], momentum);
         }
@@ -129,7 +102,7 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
       continue;
     }
 
-    let slot = ((u32(node.y) * params.gridSize.x + u32(node.x)) * params.gridSize.z + u32(node.z)) * 6u;
+    let slot = cell_index(vec3u(node)) * 6u;
     for (var n = 0u; n < 6u; n++) {
       let value = atomicLoad(&window[k * 6u + n]);
       if (value != 0) {

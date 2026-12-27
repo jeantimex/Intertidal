@@ -5,7 +5,6 @@
  * then flows along a sloping rock smoothly and does not climb a staircase of cells.
  */
 
-@group(0) @binding(0) var<uniform> params: Params;
 /// Signed distance to the rock at the lower corner of every cell, metres, negative inside rock.
 @group(0) @binding(1) var<storage, read> solidIn: array<f32>;
 /// Output. xyz: open fraction, 0 to 1, of the cell's lower x, y and z face; w: open fraction of its volume.
@@ -14,7 +13,7 @@
 /// Distance at a grid point. Points beyond the upper end of the grid take the value at its edge.
 fn distance_at(point: vec3u) -> f32 {
   let inside = min(point, params.gridSize - 1u);
-  return solidIn[(inside.y * params.gridSize.x + inside.x) * params.gridSize.z + inside.z];
+  return solidIn[cell_index(inside)];
 }
 
 /// Open fraction of an edge whose ends are at distances a and b from the rock. The distance is taken to change
@@ -61,7 +60,7 @@ fn faces(@builtin(global_invocation_id) cell: vec3u) {
   let middle = (corner + cornerX + cornerY + cornerZ + cornerXY + cornerYZ + cornerXZ + distance_at(cell + 1u)) / 8.0;
 
   // The open volume follows from how far the rock surface is from the centre, relative to half a cell either way.
-  openFractions[(cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z] =
+  openFractions[cell_index(cell)] =
     vec4f(
       open_face_share(corner, cornerY, cornerYZ, cornerZ),
       open_face_share(corner, cornerX, cornerXZ, cornerZ),

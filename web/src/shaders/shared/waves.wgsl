@@ -102,3 +102,15 @@ fn wave_velocity(p: vec3f) -> vec3f {
   }
   return result;
 }
+
+/// Speed in m/s, along the wave direction, of the current that keeps the sea level steady. `lift` is the shortfall in
+/// metres (level.wgsl).
+fn sea_current(lift: f32) -> f32 {
+  return clamp(lift * 8.0, -0.4, 0.6);
+}
+
+/// Share of the wave formula that the water takes over within `dt` seconds: gentle at the inner end of the band, all of
+/// it at the outer end. Scaling with dt makes the result independent of the length of a step.
+fn wave_blend(band: f32, dt: f32) -> f32 {
+  return max(band * min(dt * 60.0, 1.0), smooth_ramp(0.9, 1.0, band));
+}

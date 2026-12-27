@@ -11,8 +11,6 @@
  * Input:  foamLayers. Output: foamPotential, in m²/s, so that its slope is directly a velocity in m/s.
  */
 
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// Foam per area, one value per map cell. 1 = one closed layer of bubbles.
 @group(0) @binding(1) var<storage, read> foamLayers: array<f32>;
 /// The same map blurred along x only: the result of the first pass and the input of the second.

@@ -19,19 +19,6 @@
  * everything the solver needs, so solving reads memory in order.
  */
 
-/// Equation of one cell.
-struct Row {
-  /// Index of the cell.
-  cell: u32,
-  /// Right-hand side: how much the pressure has to correct, m/s.
-  rhs: f32,
-  /// 1 / diagonal.
-  inverseDiagonal: f32,
-  /// Couplings to the neighbours at -x, -y, -z, +x, +y, +z. 0 for air and rock.
-  weights: array<f32, 6>,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 /// Velocity on the lower faces of each cell, m/s.
 @group(0) @binding(1) var<storage, read> gridVelocity: array<vec4f>;
 /// xyz: open fraction of the lower faces; w: open volume.
@@ -86,8 +73,8 @@ fn build_row(cell: vec3u) -> bool {
     return false;
   }
 
-  let strides = vec3u(params.gridSize.z, params.gridSize.x * params.gridSize.z, 1u);
-  let index = (cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z;
+  let strides = cell_strides();
+  let index = cell_index(cell);
 
   // Assume the cell is inactive, but remember its last pressure.
   activeCells[index] = 0u;
@@ -106,9 +93,7 @@ fn build_row(cell: vec3u) -> bool {
   // Stays true if no neighbour is air.
   var inside = true;
 
-  // A water cell at the surface may be less than half full. For the distance to the surface it counts as just above
-  // it.
-  let fill = max(fillLevels[index], 0.52);
+  let fill = fillLevels[index];
 
   for (var axis = 0u; axis < 3u; axis++) {
     var unit = vec3u(0);
@@ -123,15 +108,14 @@ fn build_row(cell: vec3u) -> bool {
     let lowerKind = cell_kind(cell - unit, index - stride, strides);
     let upperKind = cell_kind(cell + unit, index + stride, strides);
 
-    // Next to air the surface is where the fill level, taken to change linearly between the two centres, crosses 0.5.
-    // Pressure drops to zero over that shorter distance, so the face counts for more: open / distance. The lower
-    // limit of 0.15 cells keeps the system solvable. project.wgsl must use exactly the same distance.
+    // Next to air, pressure drops to zero at the surface, which is closer than the next centre. So the face counts for
+    // more: open / distance.
     if (lowerKind == 1u) {
       diagonal += lowerOpen;
       lowerWeights[axis] = lowerOpen;
     } else if (lowerKind == 0u) {
       inside = false;
-      diagonal += lowerOpen / clamp((fill - 0.5) / (fill - min(fillLevels[index - stride], 0.48)), 0.15, 1.0);
+      diagonal += lowerOpen / surface_distance(fill, fillLevels[index - stride]);
     }
 
     if (upperKind == 1u) {
@@ -139,7 +123,7 @@ fn build_row(cell: vec3u) -> bool {
       upperWeights[axis] = upperOpen;
     } else if (upperKind == 0u) {
       inside = false;
-      diagonal += upperOpen / clamp((fill - 0.5) / (fill - min(fillLevels[index + stride], 0.48)), 0.15, 1.0);
+      diagonal += upperOpen / surface_distance(fill, fillLevels[index + stride]);
     }
   }
 

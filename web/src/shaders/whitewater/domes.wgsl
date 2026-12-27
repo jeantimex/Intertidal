@@ -10,16 +10,6 @@
  *         bubble's diameter in pixels plus one, the fraction is how milky it is. w = 0 means no bubble.
  */
 
-/// A particle of whitewater: spray, foam or a bubble.
-struct Whitewater {
-  position: vec3f, // metres
-  life: f32, // what is left of its life; 0 or less marks a free slot
-  velocity: vec3f, // m/s
-  bits: u32, // lowest two bits: kind (0 spray, 1 foam, 2 bubble); above them a random id
-}
-
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// All whitewater particles.
 @group(0) @binding(1) var<storage, read> whitewater: array<Whitewater>;
 /// Indices of the visible bubbles, one per instance.

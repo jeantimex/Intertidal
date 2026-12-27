@@ -4,9 +4,9 @@
  */
 
 /// Number of rows in the red list and in the black list. The other two entries are unused.
-@group(0) @binding(0) var<storage, read> rowCounts: array<u32, 4>;
+@group(0) @binding(1) var<storage, read> rowCounts: array<u32, 4>;
 /// Output: two sets of indirect dispatch arguments, four words each: workgroups along x, y and z, and padding.
-@group(0) @binding(1) var<storage, read_write> sweepArgs: array<u32, 8>;
+@group(0) @binding(2) var<storage, read_write> sweepArgs: array<u32, 8>;
 
 @compute @workgroup_size(1)
 fn main() {

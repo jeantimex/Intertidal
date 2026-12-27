@@ -9,22 +9,12 @@
  * arc, one of 0.3 mm is slowed soon and comes down at 1 m/s. Both start out in free fall.
  */
 
-/// A droplet of fine spray.
-struct Mist {
-  position: vec3f, // metres
-  life: f32, // seconds left; 0 or less marks a free slot
-  velocity: vec3f, // m/s
-  id: u32, // random number; diameter and lifetime follow from it (droplet.wgsl)
-}
-
 /// Bookkeeping of the pool.
 struct MistHead {
   next: u32, // slots handed out so far (emit.wgsl)
   live: atomic<u32>, // droplets in the air, set to zero before every step
 }
 
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// The pool of fine droplets.
 @group(0) @binding(1) var<storage, read_write> mist: array<Mist>;
 /// Velocity on the faces of the grid cells. Only gather.wgsl needs it.
@@ -51,7 +41,7 @@ fn air_velocity(position: vec3f) -> vec3f {
 /// Advance one droplet by one step.
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) invocation: vec3u) {
-  let index = invocation.x + invocation.y * 65536u;
+  let index = list_index(invocation);
   if (index >= arrayLength(&mist)) {
     return;
   }
@@ -77,7 +67,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     drop.life = -1.0;
   } else {
     let cell = vec3u(drop.position * params.invDx);
-    let fill = fillLevels[(cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z];
+    let fill = fillLevels[cell_index(cell)];
     if (fill > 0.5 || sample_solid(drop.position) < 0.0) {
       drop.life = -1.0;
     }

@@ -5,7 +5,6 @@
  * solved here; the particles have done that among themselves.
  */
 
-@group(0) @binding(0) var<uniform> params: Params;
 /// Sums from p2g.wgsl: per cell 3 masses, then 3 momenta, in fixed point.
 @group(0) @binding(1) var<storage, read> gridSums: array<i32>;
 /// Output. xyz: velocity on the cell's lower faces, m/s. w: validity bits, 1 << axis if particles touched the face.
@@ -16,7 +15,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
   if (any(cell >= params.gridSize)) {
     return;
   }
-  let index = (cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z;
+  let index = cell_index(cell);
   let mass = vec3f(vec3i(gridSums[index * 6u], gridSums[index * 6u + 1u], gridSums[index * 6u + 2u]));
   let momentum = vec3f(vec3i(gridSums[index * 6u + 3u], gridSums[index * 6u + 4u], gridSums[index * 6u + 5u]));
   let touched = mass > vec3f(8.0);

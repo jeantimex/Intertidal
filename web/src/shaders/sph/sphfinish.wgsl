@@ -5,30 +5,6 @@
  * instead of summed over neighbours. It then has the same smoothing as with the grid solver, so the limits in emit.wgsl
  * hold for both.
  */
-struct Particle {
-  /// Metres. x <= 0 marks an unused slot.
-  position: vec3f,
-  id: u32,
-}
-
-/// Velocity of a particle and its gradient, see g2p.wgsl.
-struct Motion {
-  velocity: vec3f,
-  vxDx: f32,
-  vxDyz: vec2f,
-  vyDxy: vec2f,
-  vyDz: f32,
-  vzDx: f32,
-  vzDyz: vec2f,
-}
-
-/// Stack of unused particle slots.
-struct FreeSlots {
-  count: atomic<i32>,
-  slots: array<u32>,
-}
-
-@group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
 @group(0) @binding(2) var<storage, read> gridVelocity: array<vec4f>;
 @group(0) @binding(3) var<storage, read> solidDistance: array<f32>;
@@ -56,7 +32,7 @@ fn read_gradient(i: u32, position: vec3f) {
 /// gradient found here the transfer is repeated, and now keeps the steep changes at crests that whitewater needs.
 @compute @workgroup_size(256)
 fn sharpen(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i < params.maxParticles && particles[i].position.x > 0.0) {
     read_gradient(i, particles[i].position);
   }
@@ -64,7 +40,7 @@ fn sharpen(@builtin(global_invocation_id) id: vec3u) {
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x + id.y * 65536u;
+  let i = list_index(id);
   if (i >= params.maxParticles) {
     return;
   }
@@ -81,7 +57,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     remove = remove || position.z > wave_height(position.xy) + 0.4 * params.dx;
   }
   let cell = vec3u(position * params.invDx);
-  let crowd = f32(cellCounts[(cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z]);
+  let crowd = f32(cellCounts[cell_index(cell)]);
   // Water at the bottom is a little compressed, so the limit is higher than there.
   let limit = 12.0 + 2.0 * params.calm;
   if (band > 0.3 && crowd > limit) {

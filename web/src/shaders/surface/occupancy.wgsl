@@ -7,8 +7,6 @@
  * the way out over a block whose lowest value is above it.
  */
 
-/// Simulation parameters (common.wgsl).
-@group(0) @binding(0) var<uniform> params: Params;
 /// The finished surface density, one value per voxel, x fastest.
 @group(0) @binding(1) var<storage, read> densityIn: array<f32>;
 /// Not zero for blocks with water in them or next to them (blocks.wgsl).

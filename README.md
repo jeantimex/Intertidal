@@ -8,7 +8,7 @@ https://github.com/user-attachments/assets/57ce30dd-eba8-4852-a167-de49933edca9
 
 *One minute of the real-time version, filmed frame by frame on High: the finished picture, then the clay, particles, wetness and mesh views compared with it.*
 
-This document explains how it works, as a tutorial. It starts from the equations, goes through the liquid solver step by step, and then spends most of its time on the part that is hardest to find written down: how **spray, foam and bubbles** are born, move, hold together and die. Formulas and constants are the ones in the shaders, and each section names the file to read.
+This document explains how it works, as a tutorial. It starts from the equations, goes through the two liquid solvers, PIC/APIC and SPH, step by step, and then spends most of its time on the part that is hardest to find written down: how **spray, foam and bubbles** are born, move, hold together and die. Formulas and constants are the ones in the shaders, and each section names the file to read.
 
 | Folder | What it is |
 |---|---|
@@ -47,7 +47,7 @@ Units are metres, seconds and radians unless stated otherwise.
 
 There are two simulations, one feeding the other.
 
-* **The liquid.** About three million particles carry the water. In each step they hand their velocity to a grid, the grid makes the flow incompressible, and the particles take the corrected velocity back and move.
+* **The liquid.** About three million particles carry the water. In each step they hand their velocity to a grid, the grid makes the flow incompressible, and the particles take the corrected velocity back and move. (That is the default, PIC/APIC. With SPH, particles push each other directly.)
 * **The whitewater.** Up to two million much smaller particles stand for trapped air. They are born where the liquid tumbles or collides, and are then carried by it. They do not push back on the liquid.
 
 Then the picture: the liquid particles are turned into a smooth surface, and the whitewater is drawn on, in and above it.
@@ -625,45 +625,135 @@ And as a check that whitewater really comes from the motion and is not painted o
 
 *[`shaders/sph/`](web/src/shaders/sph/), chosen with* Solver *in the panel or with `?solver=sph`*
 
-![One interface, two solvers](docs/images/solver-interface.svg)
+![A wave breaking in the inlet, simulated with SPH](docs/images/sph-beauty.jpg)
 
-PIC/APIC and *smoothed particle hydrodynamics* both carry the liquid on particles. They differ in where pressure is worked out: on a grid, or directly between neighbouring particles. Waves, whitewater, surface and views are the same for both.
+*SPH on High, 6 simulated seconds after a restart.*
 
-### 9.1 Density and pressure
+> **Solver 2 of 2.** Everything in this section is specific to SPH, and takes the place of [section 4](#4-liquid-solver-pic-and-apic). Waves, whitewater, surface and views are the same for both.
 
-Particles sit half a cell apart, as with the grid solver, and feel each other within $`R = 0.8575\,h`$, which is 1.715 times their spacing. With $`q = |\mathbf{x}_i - \mathbf{x}_j| / R`$ and the volume $`V_0 = (h/2)^3`$ of a particle at rest, each has two densities, both relative to water at rest:
+### 9.1 The idea: no grid, only neighbours
+
+*Smoothed particle hydrodynamics* (SPH) also carries the water on particles. The difference is where pressure comes from.
+
+![Two ways to find the pressure](docs/images/sph-idea.svg)
+
+SPH reads any quantity $`A`$ of the fluid as a weighted mean over the particles nearby:
+
+```math
+A(\mathbf{x}) = \sum_j V_j\,A_j\,W(|\mathbf{x} - \mathbf{x}_j|)
+```
+
+$`V_j`$ is the volume a particle stands for, and the *kernel* $`W`$ is a smooth bump that falls to zero at the distance $`R`$. Every term of the equations in [section 3](#3-the-equations) becomes a sum over neighbours:
+
+| | PIC / APIC | SPH |
+|---|---|---|
+| Advection | particles move | particles move |
+| Pressure | one equation system for the whole grid | each particle, from its own density |
+| Incompressible | yes, up to the error of the solver | nearly: water is a very stiff spring |
+| A push travels | through all the water in one step | from neighbour to neighbour, a short way per substep |
+| Costs time | sweeps of the pressure solver | finding and reading neighbours, several times per step |
+
+Particles start half a cell apart, as with the grid solver, and feel each other within $`R = 0.8575\,h`$, which is 1.715 times their spacing. In still water that is about 20 neighbours.
+
+### 9.2 Density, twice
+
+*[`sphdensity.wgsl`](web/src/shaders/sph/sphdensity.wgsl), [`sphkernel.wgsl`](web/src/shaders/sph/sphkernel.wgsl)*
+
+With $`q = |\mathbf{x}_i - \mathbf{x}_j| / R`$ and the volume $`V_0 = (h/2)^3`$ of a particle at rest, each particle has two densities, both relative to water at rest:
 
 ```math
 \rho_i = \frac{V_0}{1.06}\sum_j \frac{15}{2\pi R^3}(1-q)^2, \qquad \rho^\text{near}_i = V_0\sum_j \frac{15}{\pi R^3}(1-q)^3
 ```
 
-(1.06 corrects for summing over a few points instead of integrating.) This is the *double density* of Clavet et al. (2005). The first measures crowding. The second is steeper and counts mostly particles that almost touch, which keeps them from clustering in pairs. Each gives a pressure, here divided by the density of water:
+The sums include the particle itself. (1.06 corrects for adding up a few points instead of integrating.) This is the *double density* of Clavet et al. (2005).
+
+![What one neighbour adds, and the pressure that follows](docs/images/sph-density.svg)
+
+**Why two?** The first density only says how crowded a place is. Two particles on the same spot and two at a small distance count almost the same, so nothing would keep particles from clustering in pairs. The near density is steeper. It hardly notices the usual spacing, but rises quickly when two particles almost touch, and pushing against it keeps them evenly spread.
+
+### 9.3 Pressure and viscosity
+
+*[`sphpressure.wgsl`](web/src/shaders/sph/sphpressure.wgsl)*
+
+Each density gives a pressure, here divided by the density of water:
 
 ```math
 p_i = c^2 (\rho_i - 1), \qquad p^\text{near}_i = 0.0075\,c^2 \rho^\text{near}_i
 ```
 
-$`c`$ is the speed of sound, the *Stiffness* slider, 5 m/s by default. Where $`\rho_i < 1`$ the pressure is negative and pulls. Only 5 % of that is kept: enough for a little cohesion, not enough to tear a splash into clumps. Neighbours push each other by the mean of their pressures:
+Where $`\rho_i < 1`$ the pressure is negative and pulls. Only 5 % of that is kept: enough for a little cohesion, not enough to tear a splash into clumps. Two neighbours push with the mean of their pressures, along the line between them:
 
 ```math
 \mathbf{a}_i = \frac{1}{\rho_i}\sum_j V_0 \left[ \frac{p_i + p_j}{2\rho_j}\,\bigl|\nabla W_{ij}\bigr| + \frac{p^\text{near}_i + p^\text{near}_j}{2\rho^\text{near}_j}\,\bigl|\nabla W^\text{near}_{ij}\bigr| \right] \frac{\mathbf{x}_i - \mathbf{x}_j}{|\mathbf{x}_i - \mathbf{x}_j|}
 ```
 
-Densities are not taken where the particles are but where they will be 1.5 substeps later. That damps vibration. *Viscosity* lets neighbours take on a share of each other's velocity.
+**How stiff is the water?** $`c`$ is the speed of sound, the *Stiffness* slider, 5 m/s by default. Real water has about 1480 m/s. The choice is a trade:
 
-### 9.2 Rock
+* **Soft water sags.** To carry the water above it, a particle at depth $`d`$ has to be compressed until its pressure is $`g\,d`$. That needs $`\rho - 1 = g\,d/c^2`$, which is 12 % under 30 cm of water. Measured in deep water, the median is 13 %. Doubling $`c`$ would make it a quarter of that.
+* **Stiff water needs short substeps.** A push only reaches the next neighbours, so in one substep $`\delta t`$ sound must not outrun them. Here $`c\,\delta t \le 0.6\,h`$, or the water explodes. Twice the $`c`$ means twice the substeps.
 
-Rock holds no particles, so next to it the sums come out too low. The missing part is known: it is the integral of the weight over everything behind a flat wall at distance $`d = qR`$, which the signed distance field supplies.
+**Looking ahead.** Densities and pressures are not taken where the particles are, but where they will be after 1.5 substeps, $`\mathbf{x}^* = \mathbf{x} + 1.5\,\delta t\,\mathbf{v}`$. Two particles that approach each other then start to push before they meet. That damps the vibration that a stiff spring otherwise has.
+
+**Viscosity** lets neighbours take on a share of each other's velocity:
+
+```math
+\Delta\mathbf{v}_i = \min(\nu\,\delta t,\,0.5)\,\sum_j V_0\,\frac{315}{64\pi R^3}\,(1-q^2)^3\,(\mathbf{v}_j - \mathbf{v}_i)
+```
+
+$`\nu`$ is the *Viscosity* slider, 3 per second by default. It is there to calm noise between particles; it is far more than water has.
+
+**Safety limits.** No push changes a velocity by more than 1 m/s per substep, which only matters for particles that were added on top of each other. Particles with fewer than 8 neighbours are slowed a little by the air. Speed is limited to 6 m/s, as with the grid.
+
+### 9.4 Rock
+
+*[`sphwalls.wgsl`](web/src/shaders/sph/sphwalls.wgsl)*
+
+Rock holds no particles, so next to it the sums come out too low. A common cure is to fill walls with fixed particles. Here the missing part is worked out instead: it is the integral of the weight over everything behind a flat wall at distance $`d = qR`$, and the signed distance field of the rock supplies $`d`$.
+
+![The part that is missing at a wall](docs/images/sph-wall.svg)
 
 ```math
 \rho_\text{wall}(q) = 15\left(\tfrac{1}{30} - \tfrac{q}{12} + \tfrac{q^3}{6} - \tfrac{q^4}{6} + \tfrac{q^5}{20}\right)
 ```
 
-It is $`\tfrac12`$ at the wall and 0 at $`q = 1`$. The near density has a similar one. Their slopes give the push away from the wall, as if water of the same pressure stood behind it. No boundary particles are needed.
+```math
+\rho^\text{near}_\text{wall}(q) = 30\left(\tfrac{1}{60} - \tfrac{q}{20} + \tfrac{q^3}{6} - \tfrac{q^4}{4} + \tfrac{3q^5}{20} - \tfrac{q^6}{30}\right)
+```
 
-### 9.3 One step
+Both are $`\tfrac12`$ right at the wall, because half of the sphere lies behind it, and 0 at $`q = 1`$. Their slopes give the push away from the wall, as if water of the same pressure stood behind it. The wall never pulls. A particle that still comes closer than $`0.12\,h`$ is moved out along the normal and loses the part of its velocity that points into the rock, as in [section 4.7](#47-grid-to-particles-and-moving). The sides of the box work the same way.
 
-Sound must not cross more than 0.6 cells in a substep, or the water explodes. That makes 6 substeps per step at Medium:
+Treating the rock as flat is fair, because $`R`$ is only about 1 cm. In sharp corners the share of the wall is an estimate.
+
+### 9.5 Finding neighbours on a GPU
+
+*[`sphsort.wgsl`](web/src/shaders/sph/sphsort.wgsl), [`sphforces.wgsl`](web/src/shaders/sph/sphforces.wgsl)*
+
+This is where the time goes. In every substep, up to millions of particles each need to know who is near. Comparing all pairs is out of the question, so particles are sorted by grid cell. As $`R`$ is smaller than a cell, all neighbours are in the 3 × 3 × 3 cells around a particle.
+
+![Finding the neighbours](docs/images/sph-neighbours.svg)
+
+The sort is a **counting sort**: count the particles per cell, turn the counts into starting places, and copy each particle to its place. The middle step is a running total over millions of cells, where each number depends on all before it. It is split into two levels, so that a GPU can work on it in parallel:
+
+```text
+count        particles per cell                                   parallel
+group sums   add up each group of 256 cells                       parallel
+block sums   running total of the groups in blocks of 256 groups  parallel
+scan         running total of the blocks, about a hundred at most  one thread
+spread       every cell learns where its particles start          parallel
+place        copy particles to their places                       parallel
+```
+
+Three details make the search fast:
+
+* **Cells of one column follow each other in memory.** The 27 cells are then at most nine stretches, and each is read from start to end.
+* **Cells out of reach are skipped** before any particle is read. Only one in ten particles of the 27 cells is a neighbour.
+* **Particles sit in memory next to their neighbours**, so reading them makes good use of the cache.
+
+### 9.6 One step
+
+![One time step of the SPH solver](docs/images/sph-step.svg)
+
+The number of substeps follows from the limit on sound, $`\lceil c\,\Delta t / (0.6\,h) \rceil`$. With the default stiffness that is 5 at Low, 6 at Medium, 4 at High and 5 at Ultra.
 
 ```text
 repeat ⌈ c · Δt / (0.6 h) ⌉ times:
@@ -671,14 +761,14 @@ repeat ⌈ c · Δt / (0.6 h) ⌉ times:
     sort        counting sort by the cell of x*
     density     ρ and ρ_near from the neighbours, plus the wall
     pressure    v ← v + δt · (a + viscosity);  x ← x + δt · v;  keep out of rock
-to the grid     mass, momentum and count per cell;  fill level;  velocity = momentum / mass
+to the grid     mass, momentum and count per cell;  velocity = momentum / mass
 gradient        each particle reads ∇v from the grid
-again           both once more, now with the gradient, as in APIC
+again           to the grid with the gradient, as in APIC;  fill fraction;  read ∇v once more
 ```
 
-Sorting puts the particles of a cell next to each other, and cells of one column follow each other. Neighbours are therefore up to nine short stretches of memory, and bins out of reach are skipped.
+### 9.7 Handing over to the rest
 
-### 9.4 What the rest needs
+![One contract, two solvers](docs/images/solver-interface.svg)
 
 Everything after the solver reads only these buffers:
 
@@ -698,17 +788,50 @@ Foam needs a few adjustments. Water moved by SPH comes to rest between waves, an
 - thick foam ages as fast as thin foam, instead of at less than half that rate (`RAFT_AGEING` in `diffuse.wgsl`),
 - next to steep rock every speck keeps its own distance of up to 1.5 cells, or they would line up along the water's edge (`WALL_ROOM`).
 
-### 9.5 Compared
+### 9.8 What it looks like
+
+All pictures are from the same run on High. Half a second before the picture at the top of this section, two streams meet between the rocks and throw up foam and spray:
+
+![Two streams colliding](docs/images/sph-crash.jpg)
+
+Half a second later the foam has gathered along the crest. Close up, it is a patchwork: dense where currents push it together, loose bubbles in between, and clear water in the gaps.
+
+![Close-up of the foam](docs/images/sph-close.jpg)
+
+The same instant in the other views ([section 2](#2-what-each-view-shows) explains them):
+
+| Particles | Clay | Mesh |
+|---|---|---|
+| ![Particles view](docs/images/sph-particles.jpg) | ![Clay view](docs/images/sph-clay.jpg) | ![Mesh view](docs/images/sph-mesh.jpg) |
+
+In the particles view, foam (mint to white) lines up along the crests, bubbles (blue) fill the water that has just broken, and droplets (orange) still fall from the rock. The mesh shows how smooth the water below the foam is. The patch on the rock to the left is a puddle that an earlier wave left behind.
+
+### 9.9 Compared
+
+The same moments after a restart, at Medium with default settings:
+
+| | PIC / APIC | SPH |
+|---|---|---|
+| 6 s, a wave has just broken | ![PIC/APIC after a wave](docs/images/compare-apic-6s.jpg) | ![SPH after a wave](docs/images/compare-sph-6s.jpg) |
+| 9 s, the lull that follows | ![PIC/APIC in the lull](docs/images/compare-apic-9s.jpg) | ![SPH in the lull](docs/images/compare-sph-9s.jpg) |
+
+![Both solvers over twelve seconds, measured](docs/images/sph-compare.svg)
+
+While waves arrive, both move the water at a similar speed. Then they part. PIC/APIC keeps moving at about 0.3 m/s and keeps making foam, which currents stretch into streaks and lace. SPH comes to rest, and its foam arrives in bursts and is gone again a few seconds later. Its water is then clearer and darker, because few bubbles are left in it.
 
 | Medium, RTX 5090 | PIC / APIC | SPH |
 |---|---|---|
-| GPU time per step, whitewater included | about 2 ms | about 9 ms |
-| Compression | none by design | density 12 % above rest on average |
+| GPU time per step, whitewater included | 1.7 ms | 9 ms |
+| Mean speed while waves arrive (1 to 5 s) / in the lull (7 to 11 s) | 0.52 / 0.33 m/s | 0.47 / 0.15 m/s |
+| Foam particles at 6 s / 10 s | 396 000 / 211 000 | 236 000 / 19 000 |
+| Bubbles at 6 s / 10 s | 272 000 / 218 000 | 213 000 / 3 000 |
+| Compression in deep water | none by design | 13 % (median) |
 | Particles per cell well below the surface | 8 to 13, scatter ± 5 and more | 8 to 9, scatter ± 1.4 |
 | Mean sea level over 8 s, 0.34 m wanted (Low) | 0.323 m | 0.358 m |
-| Mean speed at the first surge (3 s) / in the lull (8 s) | 0.42 / 0.29 m/s | 0.41 / 0.16 m/s |
 
-SPH spreads its particles more evenly. It costs over four times as much, and its water calms down sooner between waves, with fewer bubbles under it. On that card, Medium runs at full speed and High at about 70 % of it. To make the first surge match, SPH is given 28 % higher waves.
+Speeds leave out the band where waves are imposed. Part of the difference in foam is a choice: it lives shorter with SPH ([section 9.7](#97-handing-over-to-the-rest)), and SPH is given 28 % higher waves, so that the first surge moves as much water as with the grid.
+
+**Which one to use?** PIC/APIC is the default. It is about five times as fast, does not compress, and its restless water makes the richer foam. SPH spreads its particles more evenly and calms down between waves. On the card above, Medium runs at full speed, while High needs about 14 ms per step and reaches some 60 % of it.
 
 ---
 
@@ -741,9 +864,10 @@ After 12.6 s, full cells in the inlet held 8 particles in the median, and 90 % o
 This is a simulation made to look right in real time, not an engineering tool. Known shortcuts:
 
 * **Water ignores whitewater.** Foam and bubbles do not slow the water, make it lighter or displace it.
-* **No surface tension and no viscosity** in the liquid. Thin sheets break up at the scale of the grid and not where physics would break them. The remaining damping is numerical.
+* **No surface tension and no viscosity** in the liquid with PIC/APIC. Thin sheets break up at the scale of the grid and not where physics would break them. The remaining damping is numerical.
 * **No air.** It has no pressure and no wind. A pocket enclosed by water collapses instead of cushioning.
-* **The pressure solve stops early**, after a fixed number of sweeps, and the drift correction adds small divergence on purpose. Volume is held in balance, not conserved exactly. Particles are also added and removed in the wave band.
+* **SPH water is compressible**, by 12 % under 30 cm of water, and thicker than real water. Newer methods such as IISPH and DFSPH ([references](#13-references)) solve for a pressure that keeps the density constant. They allow longer steps, but need several rounds over all neighbours per step.
+* **The pressure solve of PIC/APIC stops early**, after a fixed number of sweeps, and the drift correction adds small divergence on purpose. Volume is held in balance, not conserved exactly. Particles are also added and removed in the wave band.
 * **Large steps.** At the 6 m/s limit a particle crosses about 2.6 cells per step at High. Most water moves far slower.
 * **Trapped particles.** Some liquid particles collect in crevices of the rock and in corners. After 12.6 s, about 12 % of all particles sat in some 640 cells that held more than 100 each. It does not show, but it wastes memory.
 * **Whitewater constants are tuned by eye** against footage of real waves. The structure of the model has physical reasons. Its numbers are not measurements.

@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" role="img" aria-label="Room for another solver" font-family="'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif">
-<title>Room for another solver</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" role="img" aria-label="One contract, two solvers" font-family="'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif">
+<title>One contract, two solvers</title>
 <rect width="960" height="470" rx="14" fill="#10181d"/>
 <rect x="30.0" y="30.0" width="430.0" height="176.0" rx="12" fill="none" stroke="#338ced" stroke-width="2" />
 <text x="50.0" y="62.0" font-size="18" fill="#e8eff2" text-anchor="start" font-weight="600" >PIC / APIC</text>
@@ -8,13 +8,13 @@
 <text x="50.0" y="116.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >pressure is solved on a grid</text>
 <text x="50.0" y="140.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >gradient: comes free with the transfer</text>
 <text x="50.0" y="164.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >fill and grid velocity: already there</text>
-<rect x="500.0" y="30.0" width="430.0" height="176.0" rx="12" fill="none" stroke="#e8eff2" stroke-width="2"/>
+<rect x="500.0" y="30.0" width="430.0" height="176.0" rx="12" fill="none" stroke="#00a888" stroke-width="2" />
 <text x="520.0" y="62.0" font-size="18" fill="#e8eff2" text-anchor="start" font-weight="600" >SPH</text>
 <text x="910.0" y="62.0" font-size="14" fill="#9fb0b8" text-anchor="end" font-weight="400" >?solver=sph</text>
 <text x="520.0" y="92.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >particles carry velocity and density</text>
 <text x="520.0" y="116.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >pressure is solved between neighbours</text>
-<text x="520.0" y="140.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >gradient: read from the grid</text>
-<text x="520.0" y="164.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >fill and grid velocity: one extra splat</text>
+<text x="520.0" y="140.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >gradient: read back from the grid</text>
+<text x="520.0" y="164.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >fill and grid velocity: two extra splats</text>
 <line x1="245.0" y1="207.0" x2="245.0" y2="238.0" stroke="#e8eff2" stroke-width="2" />
 <path d="M245.0,248.0L240.0,238.0L250.0,238.0Z" fill="#e8eff2"/>
 <line x1="715.0" y1="207.0" x2="715.0" y2="238.0" stroke="#e8eff2" stroke-width="2" />

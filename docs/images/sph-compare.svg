@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" role="img" aria-label="Both solvers over twelve seconds, measured" font-family="'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif">
+<title>Both solvers over twelve seconds, measured</title>
+<rect width="960" height="380" rx="14" fill="#10181d"/>
+<text x="40.0" y="40.0" font-size="16" fill="#e8eff2" text-anchor="start" font-weight="600" >How fast the water moves</text>
+<line x1="70.0" y1="320.0" x2="400.0" y2="320.0" stroke="#26343c" stroke-width="1" />
+<text x="62.0" y="324.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0</text>
+<line x1="70.0" y1="262.5" x2="400.0" y2="262.5" stroke="#26343c" stroke-width="1" />
+<text x="62.0" y="266.5" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0.2</text>
+<line x1="70.0" y1="205.0" x2="400.0" y2="205.0" stroke="#26343c" stroke-width="1" />
+<text x="62.0" y="209.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0.4</text>
+<line x1="70.0" y1="147.5" x2="400.0" y2="147.5" stroke="#26343c" stroke-width="1" />
+<text x="62.0" y="151.5" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0.6</text>
+<line x1="70.0" y1="90.0" x2="400.0" y2="90.0" stroke="#26343c" stroke-width="1" />
+<text x="62.0" y="94.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0.8</text>
+<text x="70.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0</text>
+<line x1="70.0" y1="320.0" x2="70.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="125.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >2</text>
+<line x1="125.0" y1="320.0" x2="125.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="180.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >4</text>
+<line x1="180.0" y1="320.0" x2="180.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="235.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >6</text>
+<line x1="235.0" y1="320.0" x2="235.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="290.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >8</text>
+<line x1="290.0" y1="320.0" x2="290.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="345.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >10</text>
+<line x1="345.0" y1="320.0" x2="345.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="400.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >12</text>
+<line x1="400.0" y1="320.0" x2="400.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<line x1="70.0" y1="320.0" x2="400.0" y2="320.0" stroke="#34454f" stroke-width="1.5" />
+<text x="235.0" y="360.0" font-size="13" fill="#9fb0b8" text-anchor="middle" font-weight="400" >simulated seconds after a restart</text>
+<text x="70.0" y="78.0" font-size="13" fill="#9fb0b8" text-anchor="start" font-weight="400" >mean speed (m/s)</text>
+<path d="M70.0,320.0L83.8,236.6L97.5,170.5L111.2,207.9L125.0,170.5L138.8,153.3L152.5,153.3L166.2,199.2L180.0,159.0L193.8,130.2L207.5,193.5L221.2,210.8L235.0,190.6L248.8,202.1L262.5,225.1L276.2,213.6L290.0,219.4L303.8,228.0L317.5,230.9L331.2,228.0L345.0,225.1L358.8,230.9L372.5,228.0L386.2,216.5L400.0,207.9" fill="none" stroke="#338ced" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M70.0,320.0L83.8,259.6L97.5,207.9L111.2,242.4L125.0,182.0L138.8,164.8L152.5,176.2L166.2,199.2L180.0,164.8L193.8,124.5L207.5,193.5L221.2,236.6L235.0,216.5L248.8,239.5L262.5,279.8L276.2,251.0L290.0,265.4L303.8,285.5L317.5,288.4L331.2,274.0L345.0,276.9L358.8,279.8L372.5,282.6L386.2,253.9L400.0,253.9" fill="none" stroke="#00a888" stroke-width="2.5" stroke-linejoin="round" />
+<text x="295.5" y="202.1" font-size="14" fill="#338ced" text-anchor="start" font-weight="600" >PIC / APIC</text>
+<text x="287.2" y="305.6" font-size="14" fill="#00a888" text-anchor="start" font-weight="600" >SPH</text>
+<text x="530.0" y="40.0" font-size="16" fill="#e8eff2" text-anchor="start" font-weight="600" >How much foam there is</text>
+<line x1="560.0" y1="320.0" x2="890.0" y2="320.0" stroke="#26343c" stroke-width="1" />
+<text x="552.0" y="324.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0</text>
+<line x1="560.0" y1="243.3" x2="890.0" y2="243.3" stroke="#26343c" stroke-width="1" />
+<text x="552.0" y="247.3" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >150</text>
+<line x1="560.0" y1="166.7" x2="890.0" y2="166.7" stroke="#26343c" stroke-width="1" />
+<text x="552.0" y="170.7" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >300</text>
+<line x1="560.0" y1="90.0" x2="890.0" y2="90.0" stroke="#26343c" stroke-width="1" />
+<text x="552.0" y="94.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >450</text>
+<text x="560.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0</text>
+<line x1="560.0" y1="320.0" x2="560.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="615.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >2</text>
+<line x1="615.0" y1="320.0" x2="615.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="670.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >4</text>
+<line x1="670.0" y1="320.0" x2="670.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="725.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >6</text>
+<line x1="725.0" y1="320.0" x2="725.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="780.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >8</text>
+<line x1="780.0" y1="320.0" x2="780.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="835.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >10</text>
+<line x1="835.0" y1="320.0" x2="835.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<text x="890.0" y="339.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >12</text>
+<line x1="890.0" y1="320.0" x2="890.0" y2="324.0" stroke="#34454f" stroke-width="1" />
+<line x1="560.0" y1="320.0" x2="890.0" y2="320.0" stroke="#34454f" stroke-width="1.5" />
+<text x="725.0" y="360.0" font-size="13" fill="#9fb0b8" text-anchor="middle" font-weight="400" >simulated seconds after a restart</text>
+<text x="560.0" y="78.0" font-size="13" fill="#9fb0b8" text-anchor="start" font-weight="400" >foam particles (thousands)</text>
+<path d="M560.0,320.0L573.8,316.4L587.5,301.6L601.2,259.7L615.0,250.5L628.8,242.3L642.5,220.8L656.2,197.3L670.0,219.3L683.8,163.1L697.5,163.6L711.2,140.1L725.0,117.6L738.8,114.0L752.5,141.6L766.2,136.0L780.0,140.6L793.8,168.2L807.5,173.8L821.2,201.9L835.0,212.2L848.8,234.6L862.5,209.6L876.2,224.4L890.0,251.5" fill="none" stroke="#338ced" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M560.0,320.0L573.8,315.4L587.5,314.9L601.2,299.0L615.0,290.4L628.8,278.6L642.5,248.4L656.2,253.0L670.0,258.7L683.8,199.9L697.5,198.9L711.2,204.0L725.0,199.4L738.8,213.7L752.5,244.4L766.2,253.6L780.0,270.4L793.8,286.8L807.5,298.0L821.2,306.2L835.0,310.3L848.8,310.8L862.5,312.3L876.2,312.8L890.0,307.7" fill="none" stroke="#00a888" stroke-width="2.5" stroke-linejoin="round" />
+<text x="799.2" y="153.9" font-size="14" fill="#338ced" text-anchor="start" font-weight="600" >PIC / APIC</text>
+<text x="686.5" y="268.9" font-size="14" fill="#00a888" text-anchor="start" font-weight="600" >SPH</text>
+</svg>

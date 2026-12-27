@@ -259,13 +259,130 @@ def dome():
     share = (1 - .22) / 2; f.lines(500, 74, ['The sphere is real, not a drawn half circle.', '', 'Its centre sits 0.22 r below the water, measured along', 'the local slope, so it tilts with the wave.', '', f'The part above the water is a cap 0.78 r high,', f'{share * 100:.0f} % of the sphere\'s area.', '', 'A depth buffer decides which of two neighbours is in', 'front, so crowded bubbles meet in clean creases.'], 15, INK, step=23); f.save()
 
 def interface():
-    f = Fig('solver-interface', 960, 470, 'Room for another solver')
-    f.rect(30, 30, 430, 176, 'none', BLUE, 12, 2); f.text(50, 62, 'PIC / APIC', 18, weight=600); f.text(440, 62, 'today', 14, DIM, 'end'); f.lines(50, 92, ['particles carry velocity and its gradient', 'pressure is solved on a grid', 'gradient: comes free with the transfer', 'fill and grid velocity: already there'], 14.5, INK, step=24)
-    f.rect(500, 30, 430, 176, 'none', DIM, 12, 2, 'stroke-dasharray="8 6"'); f.text(520, 62, 'SPH', 18, weight=600); f.text(910, 62, 'planned, not built yet', 14, DIM, 'end'); f.lines(520, 92, ['particles carry velocity and density', 'pressure is solved between neighbours', 'gradient: a sum over neighbours', 'fill and grid velocity: one extra splat'], 14.5, INK, step=24)
+    f = Fig('solver-interface', 960, 470, 'One contract, two solvers')
+    f.rect(30, 30, 430, 176, 'none', BLUE, 12, 2); f.text(50, 62, 'PIC / APIC', 18, weight=600); f.text(440, 62, 'default', 14, DIM, 'end'); f.lines(50, 92, ['particles carry velocity and its gradient', 'pressure is solved on a grid', 'gradient: comes free with the transfer', 'fill and grid velocity: already there'], 14.5, INK, step=24)
+    f.rect(500, 30, 430, 176, 'none', AQUA, 12, 2); f.text(520, 62, 'SPH', 18, weight=600); f.text(910, 62, '?solver=sph', 14, DIM, 'end'); f.lines(520, 92, ['particles carry velocity and density', 'pressure is solved between neighbours', 'gradient: read back from the grid', 'fill and grid velocity: two extra splats'], 14.5, INK, step=24)
     f.arrow(245, 207, 245, 248, INK, 2, 10); f.arrow(715, 207, 715, 248, INK, 2, 10); f.rect(30, 250, 900, 88, CARD, INK, 12, 2); f.text(480, 280, 'The contract', 17, INK, 'middle', 600); f.text(480, 303, 'positions  ·  velocities  ·  velocity gradients', 14.5, DIM, 'middle'); f.text(480, 324, 'cell counts  ·  fill fraction  ·  grid velocity with validity bits', 14.5, DIM, 'middle')
     for x, t, c, s in [(30, 'Whitewater', AQUA, 'spray, foam, bubbles'), (340, 'Surface', ORANGE, 'density, smoothing, ray march'), (650, 'Views', DIM, 'Beauty, Clay, Particles ...')]: f.arrow(x + 140, 339, x + 140, 376, INK, 2, 10); f.box(x, 378, 280, 70, t, [s], c)
     f.save()
 
+# ---- SPH ----
+SPH_R = .8575 # reach in cells
+SPH_V = .125 / SPH_R ** 3 # volume of a particle at rest over the cube of the reach
+
+def sph_idea():
+    f = Fig('sph-idea', 960, 420, 'Two ways to find the pressure'); s = 76; random.seed(5)
+    pts = [((i + .5 + random.uniform(-.13, .13)) * .5, (j + .5 + random.uniform(-.13, .13)) * .5) for j in range(6) for i in range(8)]
+    for k, (X, t, sub) in enumerate([(40, 'PIC / APIC: ask the grid', BLUE), (516, 'SPH: ask the neighbours', AQUA)]):
+        x0, y0 = X + 48, 70; f.text(X, 42, t, 18, weight=600)
+        if k == 0:
+            for j in range(3):
+                for i in range(4): f.rect(x0 + i * s, y0 + j * s, s, s, CARD, LINE, 0)
+            for x, y in pts: f.dot(x0 + x * s, y0 + y * s, 4, AQUA, extra='fill-opacity="0.55"')
+            for j in range(3):
+                for i in range(4): f.dot(x0 + (i + .5) * s, y0 + (j + .5) * s, 6, INK)
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)): f.arrow(x0 + (1.5 + dx * .86) * s, y0 + (1.5 + dy * .86) * s, x0 + (1.5 + dx * .16) * s, y0 + (1.5 + dy * .16) * s, BLUE, 3, 10)
+            f.lines(X, 334, ['Particles are averaged onto cells. One pressure per cell', '(white) is solved so that no cell gains or loses water,', 'and all cells have to agree with each other.'], 14.5, INK, step=23)
+        else:
+            f.rect(x0, y0, 4 * s, 3 * s, CARD, LINE, 0); c = min(range(len(pts)), key=lambda i: math.dist(pts[i], (2, 1.5))); cx, cy = x0 + pts[c][0] * s, y0 + pts[c][1] * s
+            f.dot(cx, cy, SPH_R * s, AQUA, AQUA, 2, 'fill-opacity="0.12"')
+            for i, (x, y) in enumerate(pts):
+                px, py = x0 + x * s, y0 + y * s; d = math.dist(pts[i], pts[c])
+                if i != c and d < SPH_R:
+                    q = d / SPH_R; l = 6 + 30 * (1 - q); ux, uy = (cx - px) / (d * s), (cy - py) / (d * s); f.dot(px, py, 5, AQUA); f.arrow(px + ux * 7, py + uy * 7, px + ux * (7 + l), py + uy * (7 + l), INK, 2, 7)
+                elif i != c: f.dot(px, py, 4, DIM, extra='fill-opacity="0.5"')
+            f.dot(cx, cy, 7, ORANGE); f.line(cx + SPH_R * s * .71, cy - SPH_R * s * .71, x0 + 4.08 * s, y0 - .12 * s, DIM, 1); f.text(x0 + 4.13 * s, y0 - .1 * s, 'reach R', 14)
+            f.lines(X, 334, ['Every particle within reach adds to the density. Where', 'it is too high, particles push each other away, and', 'closer ones push harder. Nobody asks further than R.'], 14.5, INK, step=23)
+    f.save()
+
+def sph_kernels():
+    f = Fig('sph-density', 960, 440, 'What one neighbour adds, and the pressure that follows'); f.text(40, 40, 'What one neighbour adds to the density', 16, weight=600)
+    X, Y = f.axes(80, 90, 350, 250, (0, 1), (0, 1), (0, .2, .4, .6, .8, 1), (0, .25, .5, .75, 1), 'q = distance / R', 'share of the density of water')
+    qs = [i / 100 for i in range(101)]; far = lambda q: 2.3873 * SPH_V / 1.06 * (1 - q) ** 2; near = lambda q: 4.7746 * SPH_V * (1 - q) ** 3
+    q0 = .5 / SPH_R; f.line(X(q0), Y(0), X(q0), Y(.62), DIM, 1, 'stroke-dasharray="4 5"'); f.text(X(q0), Y(.70), 'next particle', 13, DIM, 'middle'); f.text(X(q0), Y(.645), 'at rest', 13, DIM, 'middle')
+    f.path([(X(q), Y(far(q))) for q in qs], BLUE, 2.5); f.path([(X(q), Y(near(q))) for q in qs], ORANGE, 2.5)
+    f.line(X(.10), Y(.86), X(.16), Y(.86), ORANGE, 3); f.text(X(.18), Y(.845), 'near density: only counts close ones', 13.5); f.line(X(.10), Y(.79), X(.16), Y(.79), BLUE, 3); f.text(X(.18), Y(.775), 'density', 13.5)
+    f.lines(40, 408, [f'At the spacing of still water the density gets {far(q0):.3f} per', f'neighbour, the near density {near(q0):.3f}. At a touch it is {far(0):.2f} and {near(0):.2f}.'], 13.5)
+    f.text(520, 40, 'Pressure from the density, at c = 5 m/s', 16, weight=600); X, Y = f.axes(560, 90, 360, 250, (.8, 1.2), (-5, 5), (.8, .9, 1, 1.1, 1.2), (-5, -2.5, 0, 2.5, 5), 'density, relative to water at rest', 'pressure / density of water (m²/s²)')
+    f.path([(X(.8), Y(-5)), (X(1), Y(0))], DIM, 1.5, extra='stroke-dasharray="5 5"'); f.path([(X(.8), Y(-.25)), (X(1), Y(0)), (X(1.2), Y(5))], AQUA, 2.5)
+    f.text(X(.815), Y(.45), '5 % of the pull is kept', 13.5); f.text(X(.905), Y(-3.3), 'the full pull would tear', 13, DIM); f.text(X(.905), Y(-4.05), 'splashes into clumps', 13, DIM)
+    r = 1 + 9.81 * .3 / 25; f.dot(X(r), Y(25 * (r - 1)), 6, AQUA, BG, 2); f.text(X(r) - 14, Y(25 * (r - 1)) - 22, '30 cm of water', 13.5, INK, 'end'); f.text(X(r) - 14, Y(25 * (r - 1)) - 5, f'on top: {(r - 1) * 100:.0f} % denser', 13.5, INK, 'end')
+    f.lines(520, 408, ['Pressure and density hang together like the two ends of a spring.', 'To hold up the water above, a particle has to be squeezed a little.'], 13.5); f.save()
+
+def sph_neighbours():
+    f = Fig('sph-neighbours', 960, 520, 'Finding the neighbours'); s = 74; px, py, pz = .70, .30, .5; random.seed(8); READ = '#17463f'
+    gap = lambda v, c: max(c - v, 0, v - c - 1)
+    def cells(i, j):
+        left = SPH_R ** 2 - gap(px, i) ** 2 - gap(py, j) ** 2
+        if left <= 0: return []
+        r = math.sqrt(left); return list(range(math.floor(pz - r), math.floor(pz + r) + 1))
+    cols = [(i, j) for j in (-1, 0, 1) for i in (-1, 0, 1)]
+    f.text(40, 40, '1. From above: 3 × 3 columns', 16, weight=600); x0, y0 = 40 + s, 62 + s # cell (0, 0)
+    for i, j in cols: f.rect(x0 + i * s, y0 - j * s, s, s, READ if cells(i, j) else CARD, LINE, 0); f.text(x0 + i * s + 8, y0 - j * s + 18, 'ABCDEFGHI'[cols.index((i, j))], 13, INK if cells(i, j) else DIM, weight=600)
+    cx, cy = x0 + px * s, y0 + (1 - py) * s; f.dot(cx, cy, SPH_R * s, 'none', AQUA, 2); f.dot(cx, cy, 6, ORANGE)
+    out = 'ABCDEFGHI'[[bool(cells(i, j)) for i, j in cols].index(False)]; f.lines(40, 314, [f'The circle of radius R misses', f'column {out}, which is skipped.'], 14)
+    f.text(330, 40, '2. From the side: D, E and F', 16, weight=600); x1, y1 = 330 + s, 62 + s
+    for i in (-1, 0, 1):
+        for k in (-1, 0, 1): f.rect(x1 + i * s, y1 - k * s, s, s, READ if k in cells(i, 0) else CARD, LINE, 0)
+        f.text(x1 + i * s + 8, y1 - s + 18, 'DEF'[i + 1], 13, INK, weight=600)
+    f.dot(x1 + px * s, y1 + (1 - pz) * s, SPH_R * s, 'none', AQUA, 2); f.dot(x1 + px * s, y1 + (1 - pz) * s, 6, ORANGE); f.lines(330, 314, ['Of each column, only cells that', 'the sphere touches are read.'], 14)
+    n = sum(len(cells(i, j)) for i, j in cols)
+    f.lines(620, 84, ['Particles sit half a cell apart, so a', 'full cell holds 8 of them.', '', '27 cells hold about 216 particles, but', f'only about {4 / 3 * math.pi * SPH_R ** 3 * 8:.0f} are within reach.', '', f'Here {n} of the 27 cells are read.', '', 'Cells smaller than R would fit more', 'tightly, but there would be more of', 'them to look up.'], 14.5, INK, step=22)
+    f.text(40, 390, '3. In memory: cells of a column follow each other, so each column is one stretch', 16, weight=600); w = 880 / (9 * 3 + 8 * 1.1); x = 40
+    for a, (i, j) in enumerate(cols):
+        for k in (-1, 0, 1):
+            on = k in cells(i, j); f.rect(x, 410, w, 40, READ if on else CARD, AQUA if on else LINE, 0, 1)
+            for _ in range(8): f.dot(x + random.uniform(4, w - 4), 410 + random.uniform(5, 35), 2, AQUA if on else LINE)
+            x += w
+        f.text(x - 1.5 * w, 470, 'ABCDEFGHI'[a], 13, INK if cells(i, j) else DIM, 'middle', 600)
+        if a < 8: f.text(x + .55 * w, 434, '…', 15, DIM, 'middle'); x += 1.1 * w
+    f.text(40, 500, 'Dots are particles. Two numbers, the start and the end, are all it takes to read a stretch.', 13.5, DIM); f.save()
+
+def sph_wall():
+    f = Fig('sph-wall', 960, 420, 'The part that is missing at a wall'); random.seed(3); f.text(40, 40, 'Rock holds no particles', 16, weight=600); x0, y0, W, H = 40, 62, 400, 262; R = 104; d = .45 * R; wy = y0 + 186
+    f.add(f'<clipPath id="w"><rect x="{x0}" y="{y0}" width="{W}" height="{H}"/></clipPath>'); f.rect(x0, y0, W, H, CARD, LINE, 0); f.rect(x0, wy, W, H - 186, ROCK, 'none', 0, 0); cx, cy = x0 + 170, wy - d
+    a = math.asin(d / R); arc = [(cx + R * math.cos(t), cy + R * math.sin(t)) for t in [a + (math.pi - 2 * a) * i / 40 for i in range(41)]]
+    sp = R / 1.715
+    for j in range(5):
+        for i in range(8):
+            x, y = x0 + 14 + i * sp + random.uniform(-6, 6), wy - 13 - j * sp * .82 + random.uniform(-5, 5)
+            if y > y0 + 6 and math.dist((x, y), (cx, cy)) > 24 and x < x0 + W - 6: f.dot(x, y, 4.5, AQUA if math.dist((x, y), (cx, cy)) < R else DIM, extra='' if math.dist((x, y), (cx, cy)) < R else 'fill-opacity="0.5"')
+    f.dot(cx, cy, R, 'none', AQUA, 2); f.path(arc, ORANGE, 2, ORANGE, 'fill-opacity="0.45"', True); f.dot(cx, cy, 7, INK); f.arrow(cx, cy, cx, wy, INK, 2, 8); f.text(cx + 9, cy + d / 2 + 5, 'd', 15, weight=600); f.text(x0 + W - 12, wy + 28, 'rock', 15, INK, 'end')
+    f.lines(40, 354, ['Orange: the part of the sphere without particles. Left out, water', 'at the wall seems too thin, has no pressure and is squeezed', 'flat. So its share is added, as if there were water at rest.'], 14, INK, step=22)
+    f.text(520, 40, 'What the wall adds', 16, weight=600); X, Y = f.axes(560, 90, 350, 250, (0, 1), (0, .5), (0, .2, .4, .6, .8, 1), (0, .1, .2, .3, .4, .5), 'q = distance to the wall / R', 'share of the density of water')
+    far = lambda q: 15 * (1 / 30 - q / 12 + q ** 3 * (1 / 6 - q / 6 + q * q / 20)); near = lambda q: 30 * (1 / 60 - q / 20 + q ** 3 * (1 / 6 - q / 4 + q * q * (.15 - q / 30)))
+    qs = [i / 100 for i in range(101)]; f.path([(X(q), Y(far(q))) for q in qs], BLUE, 2.5); f.path([(X(q), Y(near(q))) for q in qs], ORANGE, 2.5); f.dot(X(.45), Y(far(.45)), 6, BLUE, BG, 2); f.text(X(.45) + 10, Y(far(.45)) - 10, f'left picture: {far(.45):.2f}', 13.5)
+    f.line(X(.42), Y(.44), X(.48), Y(.44), BLUE, 3); f.text(X(.50), Y(.432), 'to the density', 13.5); f.line(X(.42), Y(.40), X(.48), Y(.40), ORANGE, 3); f.text(X(.50), Y(.392), 'to the near density', 13.5); f.save()
+
+def sph_step():
+    f = Fig('sph-step', 960, 500, 'One time step of the SPH solver'); f.rect(20, 20, 920, 200, 'none', AQUA, 12, 1.5); f.text(38, 48, 'Among the particles', 16, weight=600); f.text(922, 48, '4 to 6 substeps per step', 13, DIM, 'end')
+    b = [('Forces', ['gravity, wave band,', 'pointer; look ahead']), ('Sort', ['by grid cell']), ('Density', ['neighbours', 'and wall']), ('Pressure', ['push, viscosity,', 'wall']), ('Move', ['new velocity,', 'then new place'])]
+    for i, (t, s) in enumerate(b):
+        x = 38 + i * 179; f.box(x, 66, 168, 92, t, s, AQUA)
+        if i < 4: f.arrow(x + 168, 112, x + 179, 112)
+    f.path([(838, 159), (838, 192), (122, 192)], DIM, 2); f.arrow(122, 192, 122, 159); f.text(480, 210, 'again, until the step is done', 13, DIM, 'middle')
+    f.arrow(480, 221, 480, 250); f.rect(20, 252, 920, 146, 'none', BLUE, 12, 1.5); f.text(38, 280, 'Handing over to the grid', 16, weight=600); f.text(922, 280, 'once per step', 13, DIM, 'end')
+    b = [('Splat', ['mass and momentum', 'to the cells']), ('Gradient', ['each particle reads', 'it from the grid']), ('Splat again', ['now with the gradient,', 'as in APIC']), ('Fill fraction', ['count, smoothed']), ('Gradient', ['once more, from', 'the sharper grid'])]
+    for i, (t, s) in enumerate(b):
+        x = 38 + i * 179; f.box(x, 296, 168, 86, t, s, BLUE)
+        if i < 4: f.arrow(x + 168, 339, x + 179, 339)
+    f.arrow(480, 399, 480, 422); f.rect(20, 424, 920, 58, CARD, LINE, 12); f.text(480, 449, 'The same shared state as with PIC / APIC', 15, INK, 'middle', 600); f.text(480, 470, 'whitewater, surface and views carry on from here', 13.5, DIM, 'middle'); f.save()
+
+# Measured at Medium with default settings, every half second after a restart, without the wave band.
+# Mean speed of the liquid particles in m/s, and foam particles in thousands.
+MEASURED = {
+    'PIC / APIC': (BLUE, [0, .29, .52, .39, .52, .58, .58, .42, .56, .66, .44, .38, .45, .41, .33, .37, .35, .32, .31, .32, .33, .31, .32, .36, .39], [0, 7, 36, 118, 136, 152, 194, 240, 197, 307, 306, 352, 396, 403, 349, 360, 351, 297, 286, 231, 211, 167, 216, 187, 134]),
+    'SPH': (AQUA, [0, .21, .39, .27, .48, .54, .50, .42, .54, .68, .44, .29, .36, .28, .14, .24, .19, .12, .11, .16, .15, .14, .13, .23, .23], [0, 9, 10, 41, 58, 81, 140, 131, 120, 235, 237, 227, 236, 208, 148, 130, 97, 65, 43, 27, 19, 18, 15, 14, 24]),
+}
+def sph_compare():
+    f = Fig('sph-compare', 960, 380, 'Both solvers over twelve seconds, measured')
+    for k, (x, title, top, ticks, unit) in enumerate([(70, 'How fast the water moves', .8, (0, .2, .4, .6, .8), 'mean speed (m/s)'), (560, 'How much foam there is', 450, (0, 150, 300, 450), 'foam particles (thousands)')]):
+        f.text(x - 30, 40, title, 16, weight=600); X, Y = f.axes(x, 90, 330, 230, (0, 12), (0, top), (0, 2, 4, 6, 8, 10, 12), ticks, 'simulated seconds after a restart', unit)
+        for name, row in MEASURED.items(): f.path([(X(i / 2), Y(v)) for i, v in enumerate(row[k + 1])], row[0], 2.5)
+        for name, at in zip(MEASURED, [((8.2, .41), (7.9, .05)), ((8.7, 325), (4.6, 100))][k]): f.text(X(at[0]), Y(at[1]), name, 14, MEASURED[name][0], weight=600)
+    f.save()
+
+
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
-    for draw in (pipeline, mac, transfer, window, boundaries, redblack, waves, lifecycle, emission, cohesion, lifetime, surface, dome, interface): draw()
+    for draw in (pipeline, mac, transfer, window, boundaries, redblack, waves, lifecycle, emission, cohesion, lifetime, surface, dome, interface, sph_idea, sph_kernels, sph_neighbours, sph_wall, sph_step, sph_compare): draw()

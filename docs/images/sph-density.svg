@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-label="What one neighbour adds, and the pressure that follows" font-family="'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif">
+<title>What one neighbour adds, and the pressure that follows</title>
+<rect width="960" height="440" rx="14" fill="#10181d"/>
+<text x="40.0" y="40.0" font-size="16" fill="#e8eff2" text-anchor="start" font-weight="600" >What one neighbour adds to the density</text>
+<line x1="80.0" y1="340.0" x2="430.0" y2="340.0" stroke="#26343c" stroke-width="1" />
+<text x="72.0" y="344.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0</text>
+<line x1="80.0" y1="277.5" x2="430.0" y2="277.5" stroke="#26343c" stroke-width="1" />
+<text x="72.0" y="281.5" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0.25</text>
+<line x1="80.0" y1="215.0" x2="430.0" y2="215.0" stroke="#26343c" stroke-width="1" />
+<text x="72.0" y="219.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0.5</text>
+<line x1="80.0" y1="152.5" x2="430.0" y2="152.5" stroke="#26343c" stroke-width="1" />
+<text x="72.0" y="156.5" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0.75</text>
+<line x1="80.0" y1="90.0" x2="430.0" y2="90.0" stroke="#26343c" stroke-width="1" />
+<text x="72.0" y="94.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >1</text>
+<text x="80.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0</text>
+<line x1="80.0" y1="340.0" x2="80.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<text x="150.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0.2</text>
+<line x1="150.0" y1="340.0" x2="150.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<text x="220.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0.4</text>
+<line x1="220.0" y1="340.0" x2="220.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<text x="290.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0.6</text>
+<line x1="290.0" y1="340.0" x2="290.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<text x="360.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0.8</text>
+<line x1="360.0" y1="340.0" x2="360.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<text x="430.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >1</text>
+<line x1="430.0" y1="340.0" x2="430.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<line x1="80.0" y1="340.0" x2="430.0" y2="340.0" stroke="#34454f" stroke-width="1.5" />
+<text x="255.0" y="380.0" font-size="13" fill="#9fb0b8" text-anchor="middle" font-weight="400" >q = distance / R</text>
+<text x="80.0" y="78.0" font-size="13" fill="#9fb0b8" text-anchor="start" font-weight="400" >share of the density of water</text>
+<line x1="284.1" y1="340.0" x2="284.1" y2="185.0" stroke="#9fb0b8" stroke-width="1" stroke-dasharray="4 5"/>
+<text x="284.1" y="165.0" font-size="13" fill="#9fb0b8" text-anchor="middle" font-weight="400" >next particle</text>
+<text x="284.1" y="178.8" font-size="13" fill="#9fb0b8" text-anchor="middle" font-weight="400" >at rest</text>
+<path d="M80.0,228.4L83.5,230.6L87.0,232.8L90.5,235.0L94.0,237.1L97.5,239.3L101.0,241.4L104.5,243.5L108.0,245.5L111.5,247.6L115.0,249.6L118.5,251.6L122.0,253.6L125.5,255.5L129.0,257.4L132.5,259.4L136.0,261.2L139.5,263.1L143.0,264.9L146.5,266.8L150.0,268.6L153.5,270.3L157.0,272.1L160.5,273.8L164.0,275.5L167.5,277.2L171.0,278.9L174.5,280.5L178.0,282.1L181.5,283.7L185.0,285.3L188.5,286.9L192.0,288.4L195.5,289.9L199.0,291.4L202.5,292.8L206.0,294.3L209.5,295.7L213.0,297.1L216.5,298.5L220.0,299.8L223.5,301.1L227.0,302.5L230.5,303.7L234.0,305.0L237.5,306.2L241.0,307.5L244.5,308.6L248.0,309.8L251.5,311.0L255.0,312.1L258.5,313.2L262.0,314.3L265.5,315.3L269.0,316.4L272.5,317.4L276.0,318.4L279.5,319.4L283.0,320.3L286.5,321.2L290.0,322.1L293.5,323.0L297.0,323.9L300.5,324.7L304.0,325.5L307.5,326.3L311.0,327.1L314.5,327.8L318.0,328.6L321.5,329.3L325.0,330.0L328.5,330.6L332.0,331.2L335.5,331.9L339.0,332.5L342.5,333.0L346.0,333.6L349.5,334.1L353.0,334.6L356.5,335.1L360.0,335.5L363.5,336.0L367.0,336.4L370.5,336.8L374.0,337.1L377.5,337.5L381.0,337.8L384.5,338.1L388.0,338.4L391.5,338.6L395.0,338.9L398.5,339.1L402.0,339.3L405.5,339.5L409.0,339.6L412.5,339.7L416.0,339.8L419.5,339.9L423.0,340.0L426.5,340.0L430.0,340.0" fill="none" stroke="#338ced" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M80.0,103.4L83.5,110.4L87.0,117.3L90.5,124.0L94.0,130.6L97.5,137.1L101.0,143.5L104.5,149.7L108.0,155.7L111.5,161.7L115.0,167.5L118.5,173.2L122.0,178.7L125.5,184.2L129.0,189.5L132.5,194.7L136.0,199.7L139.5,204.7L143.0,209.5L146.5,214.2L150.0,218.8L153.5,223.3L157.0,227.7L160.5,232.0L164.0,236.1L167.5,240.2L171.0,244.1L174.5,247.9L178.0,251.7L181.5,255.3L185.0,258.8L188.5,262.3L192.0,265.6L195.5,268.8L199.0,272.0L202.5,275.0L206.0,278.0L209.5,280.8L213.0,283.6L216.5,286.3L220.0,288.9L223.5,291.4L227.0,293.8L230.5,296.2L234.0,298.4L237.5,300.6L241.0,302.7L244.5,304.8L248.0,306.7L251.5,308.6L255.0,310.4L258.5,312.2L262.0,313.8L265.5,315.4L269.0,317.0L272.5,318.4L276.0,319.8L279.5,321.2L283.0,322.5L286.5,323.7L290.0,324.9L293.5,326.0L297.0,327.0L300.5,328.0L304.0,329.0L307.5,329.9L311.0,330.7L314.5,331.5L318.0,332.2L321.5,333.0L325.0,333.6L328.5,334.2L332.0,334.8L335.5,335.3L339.0,335.8L342.5,336.3L346.0,336.7L349.5,337.1L353.0,337.5L356.5,337.8L360.0,338.1L363.5,338.4L367.0,338.6L370.5,338.8L374.0,339.0L377.5,339.2L381.0,339.4L384.5,339.5L388.0,339.6L391.5,339.7L395.0,339.8L398.5,339.8L402.0,339.9L405.5,339.9L409.0,339.9L412.5,340.0L416.0,340.0L419.5,340.0L423.0,340.0L426.5,340.0L430.0,340.0" fill="none" stroke="#e76624" stroke-width="2.5" stroke-linejoin="round" />
+<line x1="115.0" y1="125.0" x2="136.0" y2="125.0" stroke="#e76624" stroke-width="3" />
+<text x="143.0" y="128.8" font-size="13.5" fill="#e8eff2" text-anchor="start" font-weight="400" >near density: only counts close ones</text>
+<line x1="115.0" y1="142.5" x2="136.0" y2="142.5" stroke="#338ced" stroke-width="3" />
+<text x="143.0" y="146.2" font-size="13.5" fill="#e8eff2" text-anchor="start" font-weight="400" >density</text>
+<text x="40.0" y="408.0" font-size="13.5" fill="#9fb0b8" text-anchor="start" font-weight="400" >At the spacing of still water the density gets 0.078 per</text>
+<text x="40.0" y="428.0" font-size="13.5" fill="#9fb0b8" text-anchor="start" font-weight="400" >neighbour, the near density 0.069. At a touch it is 0.45 and 0.95.</text>
+<text x="520.0" y="40.0" font-size="16" fill="#e8eff2" text-anchor="start" font-weight="600" >Pressure from the density, at c = 5 m/s</text>
+<line x1="560.0" y1="340.0" x2="920.0" y2="340.0" stroke="#26343c" stroke-width="1" />
+<text x="552.0" y="344.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >-5</text>
+<line x1="560.0" y1="277.5" x2="920.0" y2="277.5" stroke="#26343c" stroke-width="1" />
+<text x="552.0" y="281.5" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >-2.5</text>
+<line x1="560.0" y1="215.0" x2="920.0" y2="215.0" stroke="#26343c" stroke-width="1" />
+<text x="552.0" y="219.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >0</text>
+<line x1="560.0" y1="152.5" x2="920.0" y2="152.5" stroke="#26343c" stroke-width="1" />
+<text x="552.0" y="156.5" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >2.5</text>
+<line x1="560.0" y1="90.0" x2="920.0" y2="90.0" stroke="#26343c" stroke-width="1" />
+<text x="552.0" y="94.0" font-size="12.5" fill="#9fb0b8" text-anchor="end" font-weight="400" >5</text>
+<text x="560.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0.8</text>
+<line x1="560.0" y1="340.0" x2="560.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<text x="650.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >0.9</text>
+<line x1="650.0" y1="340.0" x2="650.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<text x="740.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >1</text>
+<line x1="740.0" y1="340.0" x2="740.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<text x="830.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >1.1</text>
+<line x1="830.0" y1="340.0" x2="830.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<text x="920.0" y="359.0" font-size="12.5" fill="#9fb0b8" text-anchor="middle" font-weight="400" >1.2</text>
+<line x1="920.0" y1="340.0" x2="920.0" y2="344.0" stroke="#34454f" stroke-width="1" />
+<line x1="560.0" y1="340.0" x2="920.0" y2="340.0" stroke="#34454f" stroke-width="1.5" />
+<text x="740.0" y="380.0" font-size="13" fill="#9fb0b8" text-anchor="middle" font-weight="400" >density, relative to water at rest</text>
+<text x="560.0" y="78.0" font-size="13" fill="#9fb0b8" text-anchor="start" font-weight="400" >pressure / density of water (m²/s²)</text>
+<path d="M560.0,340.0L740.0,215.0" fill="none" stroke="#9fb0b8" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="5 5"/>
+<path d="M560.0,221.2L740.0,215.0L920.0,90.0" fill="none" stroke="#00a888" stroke-width="2.5" stroke-linejoin="round" />
+<text x="573.5" y="203.8" font-size="13.5" fill="#e8eff2" text-anchor="start" font-weight="400" >5 % of the pull is kept</text>
+<text x="654.5" y="297.5" font-size="13" fill="#9fb0b8" text-anchor="start" font-weight="400" >the full pull would tear</text>
+<text x="654.5" y="316.2" font-size="13" fill="#9fb0b8" text-anchor="start" font-weight="400" >splashes into clumps</text>
+<circle cx="845.9" cy="141.4" r="6.0" fill="#00a888" stroke="#10181d" stroke-width="2" />
+<text x="831.9" y="119.4" font-size="13.5" fill="#e8eff2" text-anchor="end" font-weight="400" >30 cm of water</text>
+<text x="831.9" y="136.4" font-size="13.5" fill="#e8eff2" text-anchor="end" font-weight="400" >on top: 12 % denser</text>
+<text x="520.0" y="408.0" font-size="13.5" fill="#9fb0b8" text-anchor="start" font-weight="400" >Pressure and density hang together like the two ends of a spring.</text>
+<text x="520.0" y="428.0" font-size="13.5" fill="#9fb0b8" text-anchor="start" font-weight="400" >To hold up the water above, a particle has to be squeezed a little.</text>
+</svg>

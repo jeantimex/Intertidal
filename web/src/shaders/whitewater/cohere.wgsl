@@ -80,12 +80,13 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // draws specks together, and beyond that it rises, which pushes crowds apart. Between the two, foam settles into rafts
   // of about one layer with open water around them, much as oil and water part. The strengths were tuned by eye.
   let packing = min(layers, 3.0) - 0.55;
-  let contact = 9.0e-4 * packing * packing;
+  let grip = select(1.0, 1.0 - 0.70 * params.calm, packing < 0.0);
+  let contact = 9.0e-4 * packing * packing * grip;
 
   // Without cohesion only the push is left. On top comes the pull towards foam further away.
   foamPotential[cell.y * mapSize.x + cell.x] =
     mix(7.5e-4 * crowding, contact, min(params.cohesion, 1.0)) - GATHER
       * params.cohesion
-      * (1.0 - 0.7 * params.calm)
+      * (1.0 - 0.88 * params.calm)
       * log(blurred + 0.02);
 }

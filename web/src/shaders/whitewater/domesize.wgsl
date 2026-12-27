@@ -3,8 +3,8 @@
  * them agree about every single bubble. Needs `params`.
  *
  * Foam is made of bubbles of nearly one size, with a few larger ones pressed in between. A foam particle normally
- * stands for a small cluster of those fine bubbles. One in ten is a single bubble instead, up to three times as wide as
- * a fine one, and one in fifty is a big one.
+ * stands for a small cluster of those fine bubbles. About one in eight is a single, larger bubble instead, and one
+ * in a hundred is a big one.
  */
 
 /// Cells of the contact map along one cell of the foam map. The contact map remembers one foam particle per cell of 2 mm,
@@ -26,8 +26,8 @@ fn dome_radius(bits: u32, life: f32) -> f32 {
 
   // With fewer particles in the pool the shares are higher, so every quality level shows about as many bubbles.
   let poolScale = 1.4e6 / f32(params.maxWhitewater);
-  let bigShare = 0.020 * poolScale;
-  let middleShare = 0.10 * poolScale;
+  let bigShare = 0.010 * poolScale;
+  let middleShare = 0.13 * poolScale;
 
   // The constant only makes this random number independent of others drawn from the same id.
   let pick = hash1(id ^ 0x5bd1u);
@@ -36,14 +36,14 @@ fn dome_radius(bits: u32, life: f32) -> f32 {
   }
 
   // Within its share the same number is evenly spread from 0 to 1 once more, and chooses the size. The powers keep the
-  // largest ones rare: 1.6 to 3.4 mm for big bubbles, 0.9 to 1.6 mm for the others.
+  // largest ones rare: 1.4 to 2.8 mm for big bubbles, 0.5 to 1.4 mm for the others.
   var radius = 0.0;
   if (pick < bigShare) {
     let u = pick / bigShare;
-    radius = 1.6e-3 + 1.8e-3 * u * u;
+    radius = 1.4e-3 + 1.4e-3 * u * u;
   } else {
     let u = (pick - bigShare) / middleShare;
-    radius = 0.9e-3 + 0.7e-3 * u * u * u;
+    radius = 0.5e-3 + 0.9e-3 * u * u;
   }
   return params.bubbleSize * radius * whitewater_rest(bits) * clamp(0.15 + 0.7 * life, 0.0, 1.0);
 }

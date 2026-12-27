@@ -79,6 +79,9 @@ const WAVE_GAIN = { apic: 1.25, adaptive: 1.45, sph: 1.6 } satisfies Record<Solv
  */
 const CHURN_GAIN = { apic: 1, adaptive: 1.2, sph: 1.4 } satisfies Record<Solver, number>;
 
+/** Old foam on water with low waves (emit.wgsl). SPH keeps more particles close to the surface, so each brings less. */
+const NET_RATE = { apic: 28, adaptive: 28, sph: 8 } satisfies Record<Solver, number>;
+
 /**
  * Foam lives shorter with SPH. Its water comes to rest between waves, so nothing tears foam apart, and at full life it
  * piles up into white sheets. The panel's setting is multiplied by this.
@@ -467,7 +470,11 @@ export class Sim {
     const compile = compilerFor(gpu);
     const move = ['solid', 'gather', 'domesize', 'diffuse'];
     return collect({
-      emit: compile(['waves', 'droplet', 'emit'], 'main', { CHURN_GAIN: CHURN_GAIN[solver] }),
+      emit: compile(['waves', 'droplet', 'emit'], 'main', {
+        CHURN_GAIN: CHURN_GAIN[solver],
+        NET_RATE: NET_RATE[solver],
+        NET_LIFE: solver === 'sph' ? 2 : 1,
+      }),
       moveMist: compile(['waves', 'solid', 'gather', 'droplet', 'drift']),
       countWhitewater: compile(['domesize', 'scatter']),
       foamLayers: compile(['raft']),

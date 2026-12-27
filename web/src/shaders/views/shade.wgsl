@@ -104,8 +104,11 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   let bubble = textureLoad(domeTexture, pixel, 0);
   let resolved = smooth_ramp(0.75, 1.7, fine_radius() / (surfaceDistance * view.pixelSize));
   let isCell = select(0.0, 1.0, bubble.w < 0.0);
-  let film = smooth_ramp(0.65, 1.05, foamDensity);
-  let ring = bubble_ring(max(-dot(bubble.xyz, rayDirection), 0.0)) * isCell;
+  let film = smooth_ramp(1.20, 1.60, foamDensity);
+
+  // Light comes mostly from the sky behind the foam, so each bubble is a little brighter on its far side and darker on
+  // the near one. Drawing the bright walls themselves would give every bubble an outline, like scales.
+  let bump = isCell * dot(bubble.xyz - normal, normalize(view.up + view.sunDirection * 0.7));
   sheetOpacity = mix(sheetOpacity, max(film, isCell), resolved);
   opacity = sheetOpacity;
 
@@ -149,7 +152,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
       max(bubble.w, 0.0) * surfaceDistance * view.pixelSize,
       resolved,
       isCell,
-      ring,
+      bump,
       film,
       foam.a,
     );

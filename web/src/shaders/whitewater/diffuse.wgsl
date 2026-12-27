@@ -87,18 +87,26 @@ fn sample_fill(position: vec3f) -> f32 {
     );
 }
 
-/// Foam potential at any point of the map, interpolated between the four nearest cells.
-fn pull_at(position: vec2f) -> f32 {
-  let mapPosition = clamp(position / params.foamMapCell - 0.5, vec2f(0), vec2f(params.foamMapSize) - 1.01);
-  let corner = vec2u(mapPosition);
-  let fraction = mapPosition - vec2f(corner);
-  let base = corner.y * params.foamMapSize.x + corner.x;
-  return
-    mix(
-      mix(foamPotential[base], foamPotential[base + 1u], fraction.x),
-      mix(foamPotential[base + params.foamMapSize.x], foamPotential[base + params.foamMapSize.x + 1u], fraction.x),
-      fraction.y,
-    );
+/// Which way foam slides at a point of the map: against the slope of the potential, in m/s.
+///
+/// The nine nearest cells are blended with quadratic B-splines, whose slope is continuous. With plain linear
+/// interpolation it would jump from cell to cell, and foam would come to rest along the lines of the map, with its
+/// holes in rows and columns.
+fn slide_at(position: vec2f) -> vec2f {
+  let mapPosition = clamp(position / params.foamMapCell, vec2f(1), vec2f(params.foamMapSize) - 1.01);
+  let cell = vec2i(mapPosition);
+  let f = mapPosition - vec2f(cell) - 0.5; // from the middle of the cell, -0.5 to 0.5
+  let weights = array(0.5 * (0.5 - f) * (0.5 - f), 0.75 - f * f, 0.5 * (0.5 + f) * (0.5 + f));
+  let slopes = array(f - 0.5, -2.0 * f, f + 0.5);
+
+  var slope = vec2f(0);
+  for (var i = 0; i < 9; i++) {
+    let offset = vec2i(i % 3, i / 3);
+    let other = cell + offset - 1;
+    let potential = foamPotential[other.y * i32(params.foamMapSize.x) + other.x];
+    slope += potential * vec2f(slopes[offset.x].x * weights[offset.y].y, weights[offset.x].x * slopes[offset.y].y);
+  }
+  return -slope / params.foamMapCell;
 }
 
 /// Bubbles cannot overlap: returns the direction and distance (metres) to move away from those that do. This is what
@@ -124,8 +132,8 @@ fn elbow(position: vec3f, radius: f32) -> vec2f {
     let overlap = radius + other.w - separation;
 
     // The second condition skips the particle itself, which is in the map too. The third skips foam on another level,
-    // such as a wave above. Mass goes with the cube of the
-    // radius, so a large bubble hardly moves and the fine ones give way.
+    // such as a wave above. Mass goes with the cube of the radius, so
+    // a large bubble hardly moves and the fine ones give way.
     if (overlap > 0.0 && separation > 2e-5 && abs(offset.z) < 0.01) {
       let mass = radius * radius * radius;
       let otherMass = other.w * other.w * other.w;
@@ -248,13 +256,8 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     let eddySpeed = 0.012 * clamp((tearing.y - 6.0) / 29.0, 0.0, 1.0);
 
     // Slide down the slope of the foam potential: away from crowds, towards foam nearby.
-    let probeStep = 0.005;
     let jitter = vec2f(hash1(id ^ (params.stepIndex * 31u)), hash1(id ^ (params.stepIndex * 57u))) * 2.0 - 1.0;
-    var push =
-      vec2f(
-        pull_at(particle.position.xy + vec2f(probeStep, 0)) - pull_at(particle.position.xy - vec2f(probeStep, 0)),
-        pull_at(particle.position.xy + vec2f(0, probeStep)) - pull_at(particle.position.xy - vec2f(0, probeStep)),
-      ) / (-2.0 * probeStep);
+    var push = slide_at(particle.position.xy);
 
     // 0 for a lonely speck, 1 inside a raft of foam, which moves as a whole and shields its bubbles.
     let mapCell = min(vec2u(max(particle.position.xy, vec2f(0)) / params.foamMapCell), params.foamMapSize - 1u);
@@ -283,15 +286,9 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         0.0,
       );
 
-    // Bubbles that touch make room for each other, at no more than 0.15 m/s ...
-    let bubbleRadius = dome_radius(particle.bits, particle.life);
+    // Bubbles that touch make room for each other, at no more than 0.15 m/s.
     let away = elbow(particle.position, contact_radius(particle.bits, particle.life)) * 16.0;
     drift += vec3f(away * min(1.0, 0.15 / max(length(away), 1e-6)), 0.0);
-
-    // ... and large ones follow the potential more strongly than fine foam does, so they gather in it.
-    if (bubbleRadius > 0.0) {
-      drift += vec3f(push * 0.8 * params.cohesion, 0.0);
-    }
 
     // Move with the water for this step, and by the slow forces for two. Only the water's velocity is kept, because
     // the plain steps in between must not repeat the slow forces.

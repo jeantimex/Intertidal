@@ -90,8 +90,8 @@ struct Surf {
   resolved: f32,
   /// 1 where a fine bubble covers the pixel, 0 where water shows between them.
   isCell: f32,
-  /// Of that bubble: 0 in its clear middle, 1 in the bright ring around it (`bubble_ring`).
-  ring: f32,
+  /// Of that bubble: above 0 on its lit side, below 0 on the other, 0 on top and without one.
+  bump: f32,
   /// Close up: 1 on the closed film of a raft, falling to 0 across its edge.
   film: f32,
   /// Height of the tiny bubble of fine foam at this pixel, 0 in the gaps between them.

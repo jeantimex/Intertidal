@@ -73,7 +73,7 @@ fn net(position: vec2f, random: f32, waves: f32) -> bool {
 
   // Very broad noise: where foam is common at all. There threads are wide and holes few.
   let plenty = noise(p * 2.6 + 31.0) + 0.5 * noise(p * 6.0 + 3.0);
-  if (plenty < mix(0.55, -0.45, waves)) {
+  if (plenty < mix(0.55, -0.75, waves)) {
     return false;
   }
 
@@ -93,12 +93,18 @@ fn net(position: vec2f, random: f32, waves: f32) -> bool {
   }
 
   // The middle of a hole stays clear. Threads swell and thin out along their way.
-  let width = clamp(0.12 + 0.13 * plenty + 0.12 * noise(p * 23.0 + 17.0), 0.05, 0.28);
+  let width = clamp(0.17 + 0.20 * plenty + 0.16 * noise(p * 23.0 + 17.0), 0.05, 0.40);
   return random < 1.0 - smooth_ramp(0.55 * width, width, second - nearest);
 }
 
 /// Births per second and water particle where the water tumbles most.
 const BIRTH_RATE = 75.0;
+
+/// Births per second and water particle in the net of old foam on water with low waves.
+override NET_RATE: f32 = 28.0;
+
+/// How long that foam lives, relative to PIC / APIC. Old foam needs time to gather, and with SPH all foam ages faster.
+override NET_LIFE: f32 = 1.0;
 
 /// Makes up for solvers whose velocity gradients come out smoother than those of PIC / APIC.
 override CHURN_GAIN: f32 = 1.0;
@@ -179,7 +185,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   if
     (params.calm > 0.0
       && fill < 0.6
-      && r.x < 15.0
+      && r.x < NET_RATE
         * smooth_ramp(0.0, 0.1, waves)
         * params.calm
         * params.dt
@@ -188,7 +194,16 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         * params.seaFoam
       && net(particle.position.xy, r.y, waves))
   {
-    create_whitewater(particle.position, 5.0 + 7.0 * r.z, motion.velocity, 1u, random, 1.0);
+    // Born anywhere within a cell or so: still water can stand in rows, above all with SPH, and foam must not show them.
+    let aside = vec2f(hash1(random + 4u), hash1(random + 5u)) * 2.4 - 1.2;
+    create_whitewater(
+      particle.position + vec3f(aside * params.dx, 0.0),
+      NET_LIFE * (4.0 + 6.0 * r.z),
+      motion.velocity,
+      1u,
+      random,
+      1.0,
+    );
   }
 
   // --- Trapped air ---

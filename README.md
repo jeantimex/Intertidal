@@ -29,6 +29,7 @@ This document explains how it works, as a tutorial. It starts from the equations
 11. [What is simplified](#11-what-is-simplified)
 12. [Where to find it in the code](#12-where-to-find-it-in-the-code)
 13. [References](#13-references)
+14. [Credit and license](#14-credit-and-license)
 
 **Notation.** $`h`$ is the cell size, $`\Delta t`$ the time step, $`\mathbf{x}_p, \mathbf{v}_p`$ the position and velocity of particle $`p`$, $`\varphi`$ the fill fraction of a cell (0 is air, 1 is water), and $`\xi`$ a fresh random number, uniform in $`[0,1)`$. $`S(a,b;x)`$ is the smoothstep ramp from 0 at $`a`$ to 1 at $`b`$:
 
@@ -707,3 +708,9 @@ This is a simulation made to look right in real time, not an engineering tool. K
 * M. Macklin, M. Müller (2013). [Position Based Fluids](https://doi.org/10.1145/2461912.2461984). *ACM Transactions on Graphics*.
 * D. Koschier, J. Bender (2017). [Density Maps for Improved SPH Boundary Handling](https://doi.org/10.1145/3099564.3099565). *Symposium on Computer Animation*.
 * D. Koschier, J. Bender, B. Solenthaler, M. Teschner (2019). [Smoothed Particle Hydrodynamics Techniques for the Physics Based Simulation of Fluids and Solids](https://doi.org/10.2312/egt.20191035). *Eurographics Tutorials*.
+
+## 14. Credit and license
+
+Intertidal is made by **Yong Su** ([jeantimex](https://github.com/jeantimex)) and released under the [MIT license](LICENSE). You may use, change and share it, also commercially, as long as the copyright notice stays with it.
+
+If it helps your own work, a link back or a citation is very welcome. GitHub shows a ready-made one under *Cite this repository*, from [`CITATION.cff`](CITATION.cff).

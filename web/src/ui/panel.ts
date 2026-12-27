@@ -59,8 +59,8 @@ const CLOSE = icon('<path d="M6 6l12 12M18 6L6 18" />');
 const VIEW_TIPS = [
   'The finished picture.',
   'Plain grey, to judge shapes.',
-  'Water in blue, foam in mint, spray in orange.',
-  'Dry rock in orange, wet rock in teal.',
+  'Foam in mint, bubbles in blue, spray in orange.',
+  'Wet rock in orange, dry rock dark. Water is bluer where deep.',
   'Rock and water as wireframes.',
 ];
 

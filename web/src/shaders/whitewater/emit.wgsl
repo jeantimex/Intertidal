@@ -212,7 +212,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
   // Births per second: it takes both, a clash and speed.
   let rate =
-    150.0
+    115.0
       * perParticle
       * params.swell.w
       * smooth_ramp(0.06 * params.shearLimit, 0.40 * params.shearLimit, trapping)

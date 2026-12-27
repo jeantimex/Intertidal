@@ -2,7 +2,7 @@
 
 Waves breaking into a basalt inlet, simulated and rendered live in the browser with WebGPU. Every drop, bubble and patch of foam in the picture is a particle that is being simulated while you watch. Nothing is played back.
 
-https://github.com/user-attachments/assets/9442cf17-a6b1-49a0-a1d3-04a5deeaeb21
+https://github.com/user-attachments/assets/57ce30dd-eba8-4852-a167-de49933edca9
 
 *One minute of the real-time version, filmed frame by frame on High: the finished picture, then the clay, particles, wetness and mesh views compared with it.*
 
@@ -396,7 +396,7 @@ D = 0.42\,h\,\sqrt{\frac{0.012}{h}}\;\sqrt{2.6\,|\mathbf{s}|^2 + 0.8\,|\mathbf{e
 The number of new particles per liquid particle per second is
 
 ```math
-R = 150\,k\;S(0.06,\,0.40;\,D)\;S(0.15,\,1.2;\,|\mathbf{v}|)
+R = 115\,k\;S(0.06,\,0.40;\,D)\;S(0.15,\,1.2;\,|\mathbf{v}|)
 ```
 
 where $`k`$ holds the *Amount* slider and a factor that keeps foam per area the same at every quality level. In a step a particle releases $`\lfloor R\,\Delta t + \xi \rfloor`$ of them, which is right on average even when $`R\,\Delta t`$ is far below 1.
@@ -458,6 +458,11 @@ Air that was beaten under is carried by the water and rises through it:
 There is no buoyancy force here, but a rise *speed*. A small bubble reaches its final speed within a few hundredths of a second, so its acceleration can be left out. The square makes slow bubbles common and fast ones rare. After a crash the big ones are up in no time, while the fine ones hang in the water as a milky cloud. That order is one of the strongest signs of real whitewater.
 
 Under water, life runs at only 0.12 per second, so most bubbles make it to the surface. There they turn into foam and *then* start to age. This is why foam keeps welling up for a while behind a wave that has already passed.
+
+Two details keep bubbles from collecting in one place. Without them, thousands ended up within a few millimetres, pressed into hollows of the rock, and showed as glowing squares in the water.
+
+* **At rock they slide.** Within one cell of a wall, the part of $`\mathbf{v}`$ that points into the rock is removed.
+* **In a crowd they scatter.** Each bubble takes a random walk whose diffusion grows with the number of bubbles around it, from zero below 3 per cm³ to 20 cm²/s at 40 per cm³. (These are simulated bubbles, on the scale of the milky water.)
 
 ### 6.5 Foam
 
@@ -646,9 +651,9 @@ Measured at High with default settings, at three moments after a restart:
 | Liquid particles | 2.75 M | 2.94 M | 3.07 M |
 | Cells in the pressure solve | 310 000 | 328 000 | 327 000 |
 | Pressure residual (RMS, share of right-hand side) | 3.9 % | 3.8 % | 4.5 % |
-| Spray, without liquid droplets | 8 800 | 7 700 | 300 |
-| Foam | 226 000 | 345 000 | 265 000 |
-| Bubbles | 188 000 | 373 000 | 227 000 |
+| Spray, without liquid droplets | 6 300 | 5 600 | 400 |
+| Foam | 185 000 | 280 000 | 257 000 |
+| Bubbles | 133 000 | 269 000 | 122 000 |
 
 After 12.6 s, full cells in the inlet held 8 particles in the median, and 90 % of them between 4 and 15.
 
@@ -714,3 +719,5 @@ This is a simulation made to look right in real time, not an engineering tool. K
 Intertidal is made by **Yong Su** ([jeantimex](https://github.com/jeantimex)) and released under the [MIT license](LICENSE). You may use, change and share it, also commercially, as long as the copyright notice stays with it.
 
 If it helps your own work, a link back or a citation is very welcome. GitHub shows a ready-made one under *Cite this repository*, from [`CITATION.cff`](CITATION.cff).
+
+**Inspiration.** The idea for this project came from a water simulation by [@tuzuminami](https://x.com/tuzuminami), shared in [this post](https://x.com/tuzuminami/status/2136673791803543788). Thank you!

@@ -325,27 +325,37 @@ try {
   );
 
   // -------------------------------------------------------------------------------------------------------------------
-  // The sea must neither run dry nor flood: its level over 8 simulated seconds.
+  // 8 simulated seconds. The sea must neither run dry nor flood, and bubbles must not pile up in one place: stuck
+  // against the rock, thousands of them once showed as glowing squares in the water.
 
   const level = await page.evaluate(async () => {
     const { gpu, sim } = app;
-    const levels = [];
-    for (let i = 0; i < 32; i++) {
-      app.advance(0.25);
+    const readBuffer = async (buffer) => {
       const encoder = gpu.device.createCommandEncoder();
       const readback = gpu.device.createBuffer({
-        size: 16,
+        size: buffer.size,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       });
-      encoder.copyBufferToBuffer(sim.resources.waterLevel, 0, readback, 0, 16);
+      encoder.copyBufferToBuffer(buffer, 0, readback, 0, buffer.size);
       gpu.device.queue.submit([encoder.finish()]);
       await readback.mapAsync(GPUMapMode.READ);
-      levels.push(new Float32Array(readback.getMappedRange())[1]); // the second number is the measured level
+      return readback.getMappedRange();
+    };
+    const mapCells = sim.foamMapSize[0] * sim.foamMapSize[1];
+    const levels = [];
+    let crowd = 0;
+    for (let i = 0; i < 32; i++) {
+      app.advance(0.25);
+      levels.push(new Float32Array(await readBuffer(sim.resources.waterLevel))[1]); // the second number is the level
+      // Bubbles per cell of the coarse volume come after the counts of the foam map.
+      const bubbles = new Uint32Array(await readBuffer(sim.resources.whitewaterCounts)).subarray(mapCells);
+      crowd = bubbles.reduce((most, count) => Math.max(most, count), crowd);
     }
     return {
       mean: levels.reduce((sum, value) => sum + value, 0) / levels.length,
       low: Math.min(...levels),
       high: Math.max(...levels),
+      crowd,
     };
   });
   report(
@@ -353,6 +363,8 @@ try {
     'Water level',
     `mean ${level.mean.toFixed(3)} m, range ${level.low.toFixed(3)} to ${level.high.toFixed(3)}`,
   );
+
+  report(level.crowd < 6000, 'Bubble crowding', `at most ${level.crowd} bubbles in one cell (6000 allowed)`);
 
   // -------------------------------------------------------------------------------------------------------------------
   // Every view must draw, and none may be a copy of another. Infinite and negative colours count as bad.

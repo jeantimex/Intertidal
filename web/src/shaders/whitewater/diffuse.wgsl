@@ -3,7 +3,7 @@
  * other.
  *
  * When:   every step, after the foam map and its potential are ready (scatter, raft, cohere).
- * Input:  the grid's velocity and fill, the rock, the foam map and the visible bubbles.
+ * Input:  the grid's velocity and fill, the rock, the foam map, the visible bubbles and the density of bubbles.
  * Output: whitewater, updated in place.
  *
  * The kind is decided anew each time from how much water is around the particle:
@@ -37,6 +37,19 @@ struct Whitewater {
 @group(0) @binding(6) var<storage, read> foamPotential: array<f32>;
 /// One visible bubble per map cell: position, and radius in w (scatter.wgsl).
 @group(0) @binding(7) var<storage, read> bubbleSpots: array<vec4f>;
+/// Foam per map cell, then bubbles per volume cell (scatter.wgsl).
+@group(0) @binding(8) var<storage, read> whitewaterCounts: array<u32>;
+
+/// Bubbles per cubic centimetre around a point, on the scale of volume.wgsl: the same at every quality level.
+fn bubble_crowd(position: vec3f) -> f32 {
+  let cell = min(vec3u(max(position, vec3f(0)) * params.invDx * 0.5), params.volumeSize - 1u);
+  let foamCells = params.foamMapSize.x * params.foamMapSize.y;
+  let count = whitewaterCounts[foamCells + (cell.y * params.volumeSize.x + cell.x) * params.volumeSize.z + cell.z];
+
+  // Edge of a volume cell in centimetres: 2 dx.
+  let edge = params.dx * 200.0;
+  return f32(count) / (edge * edge * edge) * 1.6e6 / f32(params.maxWhitewater);
+}
 
 /// Fill level at any point, interpolated between the eight nearest cell centres.
 fn sample_fill(position: vec3f) -> f32 {
@@ -281,7 +294,23 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         0,
         (0.06 + 0.32 * pow(hash1(id), 2.0)) * params.bubbleRise,
       );
+
+    // Next to rock, slide along it. The grid's velocity can point into the wall there, and the push out of the rock
+    // below would then hold bubbles in place: thousands of them used to pile up in single points, which showed as
+    // glowing squares in the water.
+    if (sample_solid(particle.position) < params.dx) {
+      let away = solid_normal(particle.position);
+      particle.velocity -= away * min(dot(particle.velocity, away), 0.0);
+    }
     particle.position += particle.velocity * dt;
+
+    // Bubbles need room. In a dense cloud they knock each other about, which spreads the cloud: a random walk that
+    // gets stronger with the crowd, up to a diffusion of 20 cm² per second.
+    let crowd = bubble_crowd(particle.position);
+    let random = hash3(i32(id), i32(params.stepIndex), 5);
+    let jitter = vec3f(hash1(random), hash1(random + 1u), hash1(random + 2u)) * 2.0 - 1.0;
+    particle.position += jitter * 1.7 * sqrt(2.0 * 0.002 * smooth_ramp(3.0, 40.0, crowd) * longDt);
+
     particle.life -= longDt * 0.12 / params.bubbleLife;
   }
 

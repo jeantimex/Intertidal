@@ -4,6 +4,8 @@
  *   npm run check              compare with the stored rock picture
  *   npm run check -- --update  store the current rock picture after an intended change
  *
+ *   npm run check -- --sph     the same with the SPH solver
+ *
  * It looks at numbers, not at screenshots: is any rock floating, can rays pass through walls, does the sea keep its
  * level, does every view draw something of its own. It needs a computer with a graphics card and Chrome, and uses the
  * lowest level of detail. The app exposes itself as `window.app` in this build (see the end of src/main.ts).
@@ -29,6 +31,7 @@ if (!chromePath) {
 
 const projectFolder = new URL('..', import.meta.url);
 const storedPicture = new URL('rock.json', import.meta.url);
+const sph = process.argv.includes('--sph');
 const outDir = mkdtempSync(join(tmpdir(), 'intertidal-check-'));
 
 let server;
@@ -70,7 +73,7 @@ try {
   });
   page.on('pageerror', (error) => errors.push(String(error)));
 
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?detail=low`);
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?detail=low${sph ? '&solver=sph' : ''}`);
   await page
     .waitForFunction(() => window.app?.ready, { timeout: 60000 })
     .catch(() => {
@@ -358,8 +361,10 @@ try {
       crowd,
     };
   });
+  // The grid solver settles a little below the 0.34 m it aims for, and SPH a little above.
+  const [lowest, highest] = sph ? [0.325, 0.365] : [0.305, 0.34];
   report(
-    level.mean > 0.305 && level.mean < 0.34 && level.low > 0.25 && level.high < 0.42,
+    level.mean > lowest && level.mean < highest && level.low > 0.25 && level.high < 0.42,
     'Water level',
     `mean ${level.mean.toFixed(3)} m, range ${level.low.toFixed(3)} to ${level.high.toFixed(3)}`,
   );

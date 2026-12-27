@@ -39,11 +39,12 @@ Everything below runs in compute and fragment shaders; TypeScript only schedules
 | `src/ui/`, `src/settings.ts` | Control panel; every tunable value and its default |
 | `src/render/` | Frame passes, rock volume, camera |
 | `src/shaders/rock/` | Rock shape, baking, rock pass |
-| `src/shaders/solver/`, `whitewater/`, `surface/` | Liquid, foam and spray, the drawn water surface |
+| `src/shaders/solver/`, `sph/` | The two liquid solvers: PIC/APIC and SPH |
+| `src/shaders/whitewater/`, `surface/` | Foam and spray, the drawn water surface |
 | `src/shaders/views/` | One file per view; `shade.wgsl` only picks between them |
 | `src/shaders/shared/`, `post/` | Camera, light and noise; bloom and tone mapping |
 | `vite.config.mjs` | Leaves shader comments out of the published build |
-| `test/` | `npm run check`: floating rock, rock distances, water level, every view, shader errors |
+| `test/` | `npm run check` (with `-- --sph` for the SPH solver): floating rock, rock distances, water level, every view, shader errors |
 
 After an intended change to the rock, store its new reference picture with `npm run check -- --update`.
 

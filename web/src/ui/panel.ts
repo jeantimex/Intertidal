@@ -18,6 +18,9 @@ export interface Hooks {
   /** Level of detail and resolution to start with. */
   detail: string;
   resolution: number;
+  /** How the liquid is moved: 'apic' or 'sph'. */
+  solver: string;
+  setSolver(name: string): void;
   setView(index: number): void;
   setDetail(name: string): void;
   /** 1 draws every pixel of the screen, 0.5 half as many in each direction. */
@@ -225,7 +228,19 @@ export function createPanel(hooks: Hooks): Panel {
   // Controls. `appValues` holds the ones that are not part of `settings`, because lil-gui needs an object to write to.
 
   const simulation = addFolder('Simulation', gui);
-  const appValues = { speed: 1, detail: hooks.detail, resolution: hooks.resolution };
+  const appValues = { speed: 1, detail: hooks.detail, resolution: hooks.resolution, solver: hooks.solver };
+  addChoice(
+    simulation,
+    appValues,
+    'solver',
+    'Solver',
+    'What pushes the water: a grid of cells, or the particles themselves.',
+    { 'PIC / APIC': 'apic', SPH: 'sph' },
+    (name: string) => {
+      showSolverControls(name);
+      hooks.setSolver(name);
+    },
+  );
   addChoice(
     simulation,
     appValues,
@@ -250,7 +265,7 @@ export function createPanel(hooks: Hooks): Panel {
     'Playback speed of the water.',
   );
   addSlider(simulation, 'motion', 'waves', 'Wave size', 2, 'Height of the waves. 0 is a calm sea.');
-  addSlider(
+  const apicControl = addSlider(
     simulation,
     'motion',
     'apic',
@@ -258,6 +273,24 @@ export function createPanel(hooks: Hooks): Panel {
     1,
     'High keeps swirls alive, low makes water thick and smooth.',
   );
+  const sphControls = [
+    addSlider(
+      simulation,
+      'motion',
+      'stiffness',
+      'Stiffness',
+      8,
+      'How firmly water resists being squeezed. High is slower.',
+      3,
+    ),
+    addSlider(simulation, 'motion', 'viscosity', 'Viscosity', 100, 'High makes water thick, low lets it splash apart.'),
+  ];
+  /** Each solver has sliders of its own. */
+  const showSolverControls = (name: string) => {
+    apicControl.show(name === 'apic');
+    sphControls.forEach((control) => control.show(name === 'sph'));
+  };
+  showSolverControls(hooks.solver);
 
   const water = addFolder('Water', gui);
   describe(water.addColor(settings.water, 'color'), 'Base color', 'Color of deep water.');
@@ -332,10 +365,10 @@ export function createPanel(hooks: Hooks): Panel {
     add('dt', '', row).textContent = action;
     add('kbd', '', add('dd', '', row)).textContent = key;
   }
-  // lil-gui makes a button out of a function. Detail and resolution stay: they are a choice about speed, not about looks.
+  // lil-gui makes a button out of a function. The solver, detail and resolution stay: changing them starts over or changes the speed.
   const actions = {
     reset() {
-      const kept = ['detail', 'resolution', 'reset'];
+      const kept = ['solver', 'detail', 'resolution', 'reset'];
       for (const control of gui.controllersRecursive()) {
         if (!kept.includes(control.property)) {
           control.reset();

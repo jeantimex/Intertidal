@@ -82,6 +82,14 @@ struct Params {
   calm: f32,
   /// Size of the single bubbles that are drawn as domes.
   bubbleSize: f32,
+  // Only for the SPH solver.
+
+  /// Speed of sound in the water, m/s. Real water has 1500; the lower, the easier it is squeezed.
+  stiffness: f32,
+  /// How quickly neighbours take on each other's velocity, 1/s.
+  viscosity: f32,
+  /// Length of a substep in seconds.
+  substep: f32,
 }
 
 /// Size of the simulated box in metres. Keep in step with DOMAIN in sim.ts.

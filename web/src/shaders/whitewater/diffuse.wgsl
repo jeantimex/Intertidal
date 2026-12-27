@@ -40,6 +40,21 @@ struct Whitewater {
 /// Foam per map cell, then bubbles per volume cell (scatter.wgsl).
 @group(0) @binding(8) var<storage, read> whitewaterCounts: array<u32>;
 
+/// How fast thick foam ages compared to normal ageing.
+override RAFT_AGEING: f32 = 0.65;
+
+/// The same for visible bubbles: on their own, and inside thick foam.
+override LONE_BUBBLE_AGEING: f32 = 9.0;
+override RAFT_BUBBLE_AGEING: f32 = 0.65;
+
+/// Factor on how fast bubbles rise under water. Slower ones stay longer, as a milky cloud.
+override RISE: f32 = 1.0;
+
+/// Foam keeps up to this many cells away from steep rock, each speck its own distance. With 0 all specks that drift into
+/// a wall end up exactly on it, at the same height, and draw a thin white line along the water's edge. That only shows
+/// where the water is calm, as with SPH; with the grid solver eddies wash it away.
+override WALL_ROOM: f32 = 0.0;
+
 /// Bubbles per cubic centimetre around a point, on the scale of volume.wgsl: the same at every quality level.
 fn bubble_crowd(position: vec3f) -> f32 {
   let cell = min(vec3u(max(position, vec3f(0)) * params.invDx * 0.5), params.volumeSize - 1u);
@@ -283,7 +298,9 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
     // Foam only dies at the surface: thick foam drains slowly, a thin film tears, loose visible bubbles pop first.
     // The numbers are how much life is used up per second.
-    particle.life -= longDt / params.foamLife * mix(select(1.5, 9.0, dome_radius(id, 1.0) > 0.0), 0.65, held);
+    let visible = dome_radius(id, 1.0) > 0.0;
+    let ageing = mix(select(1.5, LONE_BUBBLE_AGEING, visible), select(RAFT_AGEING, RAFT_BUBBLE_AGEING, visible), held);
+    particle.life -= longDt / params.foamLife * ageing;
   } else {
     // --- Bubble: carried along and rising ---
 
@@ -292,7 +309,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
       sample_velocity(particle.position, particle.velocity) + vec3f(
         0,
         0,
-        (0.06 + 0.32 * pow(hash1(id), 2.0)) * params.bubbleRise,
+        (0.06 + 0.32 * pow(hash1(id), 2.0)) * params.bubbleRise * RISE,
       );
 
     // Next to rock, slide along it. The grid's velocity can point into the wall there, and the push out of the rock
@@ -324,6 +341,13 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     } else {
       particle.position += solid_normal(particle.position) * min(-rockDistance, params.dx);
     }
+  }
+
+  // Spread foam out next to steep rock. Flat rock is left out, or foam on a thin sheet of water would be lifted off it.
+  if (kind == 1u && WALL_ROOM > 0.0 && rockDistance < WALL_ROOM * params.dx) {
+    let away = solid_normal(particle.position);
+    let room = WALL_ROOM * params.dx * hash1(id ^ 0x93a7u) * (1.0 - smooth_ramp(0.4, 0.8, away.z));
+    particle.position += vec3f(away.xy, 0.0) * clamp(room - max(rockDistance, 0.0), 0.0, 0.25 * params.dx);
   }
 
   // Whatever leaves the solver box dies.

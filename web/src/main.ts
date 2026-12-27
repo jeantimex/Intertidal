@@ -15,7 +15,7 @@ import { Camera } from './render/camera';
 import { Census, type Counts } from './sim/census';
 import { Gpu } from './core/gpu';
 import { MODES, Renderer } from './render/renderer';
-import { QUALITY, Sim, type QualityName } from './sim/sim';
+import { QUALITY, Sim, SOLVERS, type QualityName, type Solver } from './sim/sim';
 import { Timer } from './core/timer';
 import { dayOf, settings, sunAt } from './settings';
 import { createPanel } from './ui/panel';
@@ -97,6 +97,8 @@ async function main(): Promise<void> {
   const requestedDetail = (query.get('detail') ?? query.get('quality') ?? '').toLowerCase(); // `quality` is the old name
   let quality: QualityName = Object.hasOwn(QUALITY, requestedDetail) ? (requestedDetail as QualityName) : 'medium';
 
+  let solver: Solver = SOLVERS.find((name) => name === query.get('solver')?.toLowerCase()) ?? 'apic';
+
   const rememberInAddress = (key: string, value: string, defaultValue: string) => {
     const url = new URL(location.href);
     if (key === 'detail') {
@@ -119,6 +121,8 @@ async function main(): Promise<void> {
   // Both queue their shaders here and are waited for only where they are needed.
   const renderer = new Renderer(gpu, format);
   const compilingSim = Sim.compile(gpu);
+  /** Shaders of the SPH solver, from the moment it is first chosen. */
+  let compilingSph = solver === 'sph' ? Sim.compileSph(gpu) : undefined;
 
   // The ring follows the shaders until all are ready. When that takes a while, a line of text explains the wait.
   const { compileProgress } = gpu;
@@ -130,7 +134,7 @@ async function main(): Promise<void> {
   gpu.onCompiled = showCompiling;
   showCompiling();
   const explainWait = setTimeout(() => statusScreen.classList.add('slow'), 2500);
-  void Promise.allSettled([renderer.compiled, compilingSim]).then(() => {
+  void Promise.allSettled([renderer.compiled, compilingSim, compilingSph]).then(() => {
     gpu.onCompiled = undefined;
     clearTimeout(explainWait);
     statusScreen.classList.remove('slow');
@@ -189,7 +193,11 @@ async function main(): Promise<void> {
     quality = name;
     await gpu.device.queue.onSubmittedWorkDone();
     await renderer.rock.bake(QUALITY[name].rockVoxel, showBaking);
-    const kernels = await compilingSim;
+    let kernels = await compilingSim;
+    if (solver === 'sph') {
+      compilingSph ??= Sim.compileSph(gpu);
+      kernels = { ...kernels, ...(await compilingSph) };
+    }
     await renderer.compiled;
     if (id !== loadId) {
       return;
@@ -197,7 +205,7 @@ async function main(): Promise<void> {
 
     // Free the old simulation first: there may not be room for two.
     sim?.destroy();
-    sim = Sim.create(gpu, kernels, QUALITY[name], renderer.rock.view, renderer.linearSampler);
+    sim = Sim.create(gpu, kernels, QUALITY[name], renderer.rock.view, renderer.linearSampler, solver);
     await fillInlet(id, compiling ? COMPILE_SHARE : 0.5);
   };
 
@@ -218,6 +226,12 @@ async function main(): Promise<void> {
     views: MODES,
     detail: quality,
     resolution,
+    solver,
+    setSolver: (name) => {
+      solver = name as Solver;
+      rememberInAddress('solver', name, 'apic');
+      load(quality).catch(showError);
+    },
     setView: (index) => setMode(index),
     togglePause: () => setPaused(!paused),
     restart,

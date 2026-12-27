@@ -52,12 +52,16 @@ struct FreeSlots {
 /// True for the pipeline that fills the inlet at the start.
 override INIT: bool = false;
 
+/// How irregularly new particles are placed, 0 to 1. SPH pushes apart particles that are too close, so it starts from a
+/// more even spread.
+override JITTER: f32 = 1.0;
+
 /// Put `count` particles into a cell, moving with `waveShare` times the velocity of the incoming waves.
 fn spawn(cell: vec3u, cellIndex: u32, count: u32, waveShare: f32) {
   for (var n = 0u; n < count; n++) {
     // Three random numbers from one hash, 10 bits each.
     let hash = hash3(i32(cellIndex), i32(n), i32(params.stepIndex));
-    let random = vec3f(vec3u(hash & 1023u, (hash >> 10u) & 1023u, hash >> 22u)) / 1024.0;
+    let random = mix(vec3f(0.5), vec3f(vec3u(hash & 1023u, (hash >> 10u) & 1023u, hash >> 22u)) / 1024.0, JITTER);
 
     // Jittered sampling: one particle at a random place in each eighth of the cell. That spreads them far more evenly
     // than eight random points would, yet leaves no pattern.

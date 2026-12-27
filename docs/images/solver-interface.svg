@@ -3,17 +3,17 @@
 <rect width="960" height="470" rx="14" fill="#10181d"/>
 <rect x="30.0" y="30.0" width="430.0" height="176.0" rx="12" fill="none" stroke="#338ced" stroke-width="2" />
 <text x="50.0" y="62.0" font-size="18" fill="#e8eff2" text-anchor="start" font-weight="600" >PIC / APIC</text>
-<text x="440.0" y="62.0" font-size="14" fill="#9fb0b8" text-anchor="end" font-weight="400" >today</text>
+<text x="440.0" y="62.0" font-size="14" fill="#9fb0b8" text-anchor="end" font-weight="400" >default</text>
 <text x="50.0" y="92.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >particles carry velocity and its gradient</text>
 <text x="50.0" y="116.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >pressure is solved on a grid</text>
 <text x="50.0" y="140.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >gradient: comes free with the transfer</text>
 <text x="50.0" y="164.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >fill and grid velocity: already there</text>
-<rect x="500.0" y="30.0" width="430.0" height="176.0" rx="12" fill="none" stroke="#9fb0b8" stroke-width="2" stroke-dasharray="8 6"/>
+<rect x="500.0" y="30.0" width="430.0" height="176.0" rx="12" fill="none" stroke="#e8eff2" stroke-width="2"/>
 <text x="520.0" y="62.0" font-size="18" fill="#e8eff2" text-anchor="start" font-weight="600" >SPH</text>
-<text x="910.0" y="62.0" font-size="14" fill="#9fb0b8" text-anchor="end" font-weight="400" >planned, not built yet</text>
+<text x="910.0" y="62.0" font-size="14" fill="#9fb0b8" text-anchor="end" font-weight="400" >?solver=sph</text>
 <text x="520.0" y="92.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >particles carry velocity and density</text>
 <text x="520.0" y="116.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >pressure is solved between neighbours</text>
-<text x="520.0" y="140.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >gradient: a sum over neighbours</text>
+<text x="520.0" y="140.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >gradient: read from the grid</text>
 <text x="520.0" y="164.0" font-size="14.5" fill="#e8eff2" text-anchor="start" font-weight="400" >fill and grid velocity: one extra splat</text>
 <line x1="245.0" y1="207.0" x2="245.0" y2="238.0" stroke="#e8eff2" stroke-width="2" />
 <path d="M245.0,248.0L240.0,238.0L250.0,238.0Z" fill="#e8eff2"/>

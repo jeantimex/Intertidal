@@ -26,7 +26,7 @@ This document explains how it works, as a tutorial. It starts from the equations
 6. [Whitewater: spray, foam and bubbles](#6-whitewater-spray-foam-and-bubbles)
 7. [From particles to a surface](#7-from-particles-to-a-surface)
 8. [Drawing the whitewater](#8-drawing-the-whitewater)
-9. [Room for another solver: SPH](#9-room-for-another-solver-sph)
+9. [A second solver: SPH](#9-a-second-solver-sph)
 10. [Numbers](#10-numbers)
 11. [What is simplified](#11-what-is-simplified)
 12. [Where to find it in the code](#12-where-to-find-it-in-the-code)
@@ -54,7 +54,7 @@ Then the picture: the liquid particles are turned into a smooth surface, and the
 
 ![One time step, and one frame](docs/images/pipeline.svg)
 
-The box in the middle matters. Whitewater and rendering never look inside the liquid solver. They only read that shared state, so [another solver can take its place](#9-room-for-another-solver-sph).
+The box in the middle matters. Whitewater and rendering never look inside the liquid solver. They only read that shared state, so [a second solver, SPH, can take its place](#9-a-second-solver-sph).
 
 ## 2. What each view shows
 
@@ -125,7 +125,7 @@ Particles are good at the first, grids are good at the third. That is the whole 
 
 ## 4. Liquid solver: PIC and APIC
 
-> **Solver module 1 of 1.** Everything in this section is specific to PIC/APIC. Sections 5 to 8 apply to any particle solver.
+> **Solver 1 of 2, and the default.** Everything in this section is specific to PIC/APIC. Sections 5 to 8 apply to both. The other solver is SPH, in [section 9](#9-a-second-solver-sph).
 
 ### 4.1 The grid
 
@@ -621,42 +621,95 @@ And as a check that whitewater really comes from the motion and is not painted o
 
 ---
 
-## 9. Room for another solver: SPH
+## 9. A second solver: SPH
 
-> **Status: planned, not built.** This section describes the interface that exists today and how a *smoothed particle hydrodynamics* solver is meant to fit in. The choices for SPH are a proposal.
+*[`shaders/sph/`](web/src/shaders/sph/), chosen with* Solver *in the panel or with `?solver=sph`*
 
-![Room for another solver](docs/images/solver-interface.svg)
+![One interface, two solvers](docs/images/solver-interface.svg)
 
-PIC/APIC and SPH both carry the liquid on particles. They differ in where pressure is solved: on a grid, or directly between neighbouring particles. Everything after the solver needs only these buffers:
+PIC/APIC and *smoothed particle hydrodynamics* both carry the liquid on particles. They differ in where pressure is worked out: on a grid, or directly between neighbouring particles. Waves, whitewater, surface and views are the same for both.
 
-| Buffer | Meaning | PIC / APIC today | How SPH could provide it |
-|---|---|---|---|
-| `particles` | position, identity | moved in G2P | moved by the SPH integrator |
-| `motions` | velocity $`\mathbf{v}`$ and gradient $`\mathbf{C}`$ | from the grid, in G2P | $`\mathbf{v}`$ directly; the gradient as a sum over neighbours, below |
-| `cellCounts` | particles per cell | counted in P2G | the same count |
-| `fillLevels` | fill fraction $`\varphi`$ | smoothed count | the same shader, unchanged |
-| `gridVelocity` | face velocities with validity marks | after projection | one particle-to-grid splat, without a pressure solve |
-| `solidDistance`, `openFractions` | rock distance and openings | made once at start | unchanged |
+### 9.1 Density and pressure
 
-The one real addition is the gradient. The usual SPH estimate is
+Particles sit half a cell apart, as with the grid solver, and feel each other within $`R = 0.8575\,h`$, which is 1.715 times their spacing. With $`q = |\mathbf{x}_i - \mathbf{x}_j| / R`$ and the volume $`V_0 = (h/2)^3`$ of a particle at rest, each has two densities, both relative to water at rest:
 
 ```math
-\mathbf{C}_i = \nabla\mathbf{v}_i \approx \sum_j \frac{m_j}{\rho_j}\,(\mathbf{v}_j - \mathbf{v}_i)\otimes\nabla_i W_{ij}
+\rho_i = \frac{V_0}{1.06}\sum_j \frac{15}{2\pi R^3}(1-q)^2, \qquad \rho^\text{near}_i = V_0\sum_j \frac{15}{\pi R^3}(1-q)^3
 ```
 
-With it, the emission rule of [section 6.2](#62-birth-where-is-air-trapped) works as it is, although its thresholds would need another look: SPH and grid gradients are smoothed over different distances.
+(1.06 corrects for summing over a few points instead of integrating.) This is the *double density* of Clavet et al. (2005). The first measures crowding. The second is steeper and counts mostly particles that almost touch, which keeps them from clustering in pairs. Each gives a pressure, here divided by the density of water:
 
-**What stays the same:** waves, whitewater, surface, all views and all controls except *PIC to APIC*.
+```math
+p_i = c^2 (\rho_i - 1), \qquad p^\text{near}_i = 0.0075\,c^2 \rho^\text{near}_i
+```
 
-**What to decide:**
+$`c`$ is the speed of sound, the *Stiffness* slider, 5 m/s by default. Where $`\rho_i < 1`$ the pressure is negative and pulls. Only 5 % of that is kept: enough for a little cohesion, not enough to tear a splash into clumps. Neighbours push each other by the mean of their pressures:
 
-* **Spacing.** At $`h/2`$ there are 8 particles per cell, as now. Fill fraction and surface density then need no new constants.
-* **Pressure.** Candidates are implicit incompressible SPH (Ihmsen et al. 2014), divergence-free SPH (Bender and Koschier 2015) and position-based fluids (Macklin and Müller 2013).
-* **Neighbours.** The counting sort by 4³ blocks already exists. A neighbour search needs finer bins.
-* **Rock.** The signed distance field is available at any point, which suits boundary handling with density maps (Koschier and Bender 2017) and needs no boundary particles.
-* **Inflow.** The analytic wave velocity can be imposed on particles inside the band.
+```math
+\mathbf{a}_i = \frac{1}{\rho_i}\sum_j V_0 \left[ \frac{p_i + p_j}{2\rho_j}\,\bigl|\nabla W_{ij}\bigr| + \frac{p^\text{near}_i + p^\text{near}_j}{2\rho^\text{near}_j}\,\bigl|\nabla W^\text{near}_{ij}\bigr| \right] \frac{\mathbf{x}_i - \mathbf{x}_j}{|\mathbf{x}_i - \mathbf{x}_j|}
+```
 
-**Where it goes:** a solver is the set of kernels in [`shaders/solver/`](web/src/shaders/solver/) and their order in `Sim.step()`. SPH would get a folder of its own next to it, and `Sim` would choose between the two. In this document it becomes *solver module 2*, a section beside section 4.
+Densities are not taken where the particles are but where they will be 1.5 substeps later. That damps vibration. *Viscosity* lets neighbours take on a share of each other's velocity.
+
+### 9.2 Rock
+
+Rock holds no particles, so next to it the sums come out too low. The missing part is known: it is the integral of the weight over everything behind a flat wall at distance $`d = qR`$, which the signed distance field supplies.
+
+```math
+\rho_\text{wall}(q) = 15\left(\tfrac{1}{30} - \tfrac{q}{12} + \tfrac{q^3}{6} - \tfrac{q^4}{6} + \tfrac{q^5}{20}\right)
+```
+
+It is $`\tfrac12`$ at the wall and 0 at $`q = 1`$. The near density has a similar one. Their slopes give the push away from the wall, as if water of the same pressure stood behind it. No boundary particles are needed.
+
+### 9.3 One step
+
+Sound must not cross more than 0.6 cells in a substep, or the water explodes. That makes 6 substeps per step at Medium:
+
+```text
+repeat ⌈ c · Δt / (0.6 h) ⌉ times:
+    forces      gravity, wave band and pointer change v;  look ahead:  x* = x + 1.5 δt · v
+    sort        counting sort by the cell of x*
+    density     ρ and ρ_near from the neighbours, plus the wall
+    pressure    v ← v + δt · (a + viscosity);  x ← x + δt · v;  keep out of rock
+to the grid     mass, momentum and count per cell;  fill level;  velocity = momentum / mass
+gradient        each particle reads ∇v from the grid
+again           both once more, now with the gradient, as in APIC
+```
+
+Sorting puts the particles of a cell next to each other, and cells of one column follow each other. Neighbours are therefore up to nine short stretches of memory, and bins out of reach are skipped.
+
+### 9.4 What the rest needs
+
+Everything after the solver reads only these buffers:
+
+| Buffer | Meaning | PIC / APIC | SPH |
+|---|---|---|---|
+| `particles` | position, identity | moved in G2P | moved in `sphpressure.wgsl` |
+| `motions` | velocity $`\mathbf{v}`$ and gradient $`\mathbf{C}`$ | from the grid | $`\mathbf{v}`$ directly, the gradient from the grid |
+| `cellCounts` | particles per cell | counted in P2G | the same shader |
+| `fillLevels` | fill fraction $`\varphi`$ | smoothed count | the same shader |
+| `gridVelocity` | face velocities with validity marks | after projection | momentum / mass, no pressure solve |
+
+The gradient could be summed over neighbours. It is read from the grid so that it has the same smoothing as with PIC/APIC. The rules of [section 6.2](#62-birth-where-is-air-trapped) then work unchanged, thresholds included. The first transfer has no gradient to work with and blurs the flow, so it is repeated with the one it found. Without that, crests trap too little air.
+
+Foam needs a few adjustments. Water moved by SPH comes to rest between waves, and nothing tears the foam apart, so with the rules for PIC/APIC it piles up into white sheets:
+
+- the lifetime of fine foam is halved (`FOAM_LIFE` in `sim.ts`), while visible bubbles last as long as before (`LONE_BUBBLE_AGEING`, `RAFT_BUBBLE_AGEING` in `diffuse.wgsl`),
+- bubbles rise at 0.6 times the speed, so that they stay under water for longer (`RISE`),
+- thick foam ages as fast as thin foam, instead of at less than half that rate (`RAFT_AGEING` in `diffuse.wgsl`),
+- next to steep rock every speck keeps its own distance of up to 1.5 cells, or they would line up along the water's edge (`WALL_ROOM`).
+
+### 9.5 Compared
+
+| Medium, RTX 5090 | PIC / APIC | SPH |
+|---|---|---|
+| GPU time per step, whitewater included | about 2 ms | about 9 ms |
+| Compression | none by design | density 12 % above rest on average |
+| Particles per cell well below the surface | 8 to 13, scatter ± 5 and more | 8 to 9, scatter ± 1.4 |
+| Mean sea level over 8 s, 0.34 m wanted (Low) | 0.323 m | 0.358 m |
+| Mean speed at the first surge (3 s) / in the lull (8 s) | 0.42 / 0.29 m/s | 0.41 / 0.16 m/s |
+
+SPH spreads its particles more evenly. It costs over four times as much, and its water calms down sooner between waves, with fewer bubbles under it. On that card, Medium runs at full speed and High at about 70 % of it. To make the first surge match, SPH is given 28 % higher waves.
 
 ---
 
@@ -707,6 +760,7 @@ This is a simulation made to look right in real time, not an engineering tool. K
 | Particles to grid | [`solver/p2g.wgsl`](web/src/shaders/solver/p2g.wgsl) |
 | Pressure system, solve, projection | [`solver/matrix.wgsl`](web/src/shaders/solver/matrix.wgsl), [`solver/sor.wgsl`](web/src/shaders/solver/sor.wgsl), [`solver/project.wgsl`](web/src/shaders/solver/project.wgsl) |
 | Grid to particles | [`solver/g2p.wgsl`](web/src/shaders/solver/g2p.wgsl), [`solver/gather.wgsl`](web/src/shaders/solver/gather.wgsl) |
+| SPH solver | [`sph/`](web/src/shaders/sph/) |
 | Rock openings | [`solver/solidface.wgsl`](web/src/shaders/solver/solidface.wgsl) |
 | Waves | [`shared/waves.wgsl`](web/src/shaders/shared/waves.wgsl), [`sim/waves.ts`](web/src/sim/waves.ts) |
 | Whitewater: birth | [`whitewater/emit.wgsl`](web/src/shaders/whitewater/emit.wgsl) |
@@ -734,7 +788,8 @@ This is a simulation made to look right in real time, not an engineering tool. K
 * R. Bridson, J. Houriham, M. Nordenstam (2007). [Curl-Noise for Procedural Fluid Flow](https://doi.org/10.1145/1276377.1276435). *ACM Transactions on Graphics*.
 * K. Perlin (2002). [Improving Noise](https://doi.org/10.1145/566654.566636). *ACM Transactions on Graphics*.
 
-**SPH, for the planned solver**
+**SPH**
+* S. Clavet, P. Beaudoin, P. Poulin (2005). [Particle-based Viscoelastic Fluid Simulation](https://doi.org/10.1145/1073368.1073400). *Symposium on Computer Animation*. The method used here.
 * M. Ihmsen, J. Cornelis, B. Solenthaler, C. Horvath, M. Teschner (2014). [Implicit Incompressible SPH](https://doi.org/10.1109/TVCG.2013.105). *IEEE Transactions on Visualization and Computer Graphics*.
 * J. Bender, D. Koschier (2015). [Divergence-Free Smoothed Particle Hydrodynamics](https://doi.org/10.1145/2786784.2786796). *Symposium on Computer Animation*.
 * M. Macklin, M. Müller (2013). [Position Based Fluids](https://doi.org/10.1145/2461912.2461984). *ACM Transactions on Graphics*.
@@ -746,5 +801,7 @@ This is a simulation made to look right in real time, not an engineering tool. K
 Intertidal is made by **Yong Su** ([jeantimex](https://github.com/jeantimex)) and released under the [MIT license](LICENSE). You may use, change and share it, also commercially, as long as the copyright notice stays with it.
 
 If it helps your own work, a link back or a citation is very welcome. GitHub shows a ready-made one under *Cite this repository*, from [`CITATION.cff`](CITATION.cff).
+
+**SPH.** The solver follows the method of [Fluid-Sim](https://github.com/SebLague/Fluid-Sim) by Sebastian Lague (MIT license): two densities, looking ahead, and sorting by cell. The walls, the coupling to the grid and the waves were added here.
 
 **Inspiration.** The idea for this project came from a water simulation by [@tuzuminami](https://x.com/tuzuminami), shared in [this post](https://x.com/tuzuminami/status/2136673791803543788). Thank you!

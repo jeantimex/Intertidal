@@ -11,7 +11,7 @@
 export const DEFAULTS = {
   water: { color: '#1a8d9a', clarity: 1, ripples: 1, reflections: 1 },
   light: { direction: -25.8, height: 51.3, sun: 1, sky: 1 },
-  motion: { waves: 1, apic: 1 },
+  motion: { waves: 1, apic: 1, stiffness: 5, viscosity: 3 },
   emission: { amount: 1, openSea: 1, shear: 1, speed: 1 },
   foam: { color: '#e2e9ee', coverage: 1, size: 1, bubbles: 1, cohesion: 1, lifetime: 1, spread: 1 },
   bubbles: { brightness: 1, rise: 1, lifetime: 1 },
@@ -184,8 +184,8 @@ export function motionBlock({ motion, emission, foam, bubbles, spray }: Settings
     foam.cohesion,
     calm,
     foam.bubbles,
-    0,
-    0,
-    0,
+    motion.stiffness,
+    motion.viscosity,
+    0, // length of a substep, which `Sim` fills in
   ];
 }

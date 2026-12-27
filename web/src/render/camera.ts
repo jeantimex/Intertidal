@@ -1,29 +1,125 @@
-export type V3 = [number, number, number];
-const add = (a: V3, b: V3, s = 1): V3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const clamp = (x: number, a: number, b: number) => Math.min(Math.max(x, a), b);
+/*
+ * The camera: it circles around a point in the inlet and eases towards where the user wants it.
+ *
+ * Mouse and touch change the goal, and `update` moves the camera a part of the way there in every frame. The renderer
+ * reads the position and the three axes. World space has x to the right, y into the inlet and z up, in metres.
+ */
 
-/** Orbit camera around the inlet; the default framing is the film's. */
+export type Vec3 = [number, number, number];
+
+/** a + b * scale */
+const add = (a: Vec3, b: Vec3, scale = 1): Vec3 => [a[0] + b[0] * scale, a[1] + b[1] * scale, a[2] + b[2] * scale];
+const cross = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
+const DEGREE = Math.PI / 180;
+
+/** Radians per pixel of dragging. */
+const ORBIT_SPEED = 0.004;
+/** How quickly the camera follows, per second. At 12 it covers 63 % of the way in 1/12 s. */
+const FOLLOW_RATE = 12;
+
+/** Limits that keep the camera above the water and in front of the rocks: the scene has no back side. */
+const YAW_LIMIT = 0.75;
+const PITCH_LIMITS = [0.24, 1.35] as const;
+const DISTANCE_LIMITS = [0.55, 1.75] as const;
+
+/** Orbit camera around the inlet; the default framing is the film's. Angles are in radians, lengths in metres. */
 export class Camera {
-  private static readonly HOME = { yaw: 0, pitch: 28 * Math.PI / 180, dist: 1.36, target: [0.95, 0.851, 0.3615] as V3 };
-  goal = structuredClone(Camera.HOME); private cur = structuredClone(Camera.HOME); fov = 25 * Math.PI / 180;
-  eye!: V3; fwd!: V3; right!: V3; up!: V3;
-  constructor() { this.basis(); }
-  home(): void { this.goal = structuredClone(Camera.HOME); }
-  orbit(dx: number, dy: number): void { this.goal.yaw = clamp(this.goal.yaw - dx * 0.004, -0.75, 0.75); this.goal.pitch = clamp(this.goal.pitch + dy * 0.004, 0.24, 1.35); }
-  zoom(f: number): void { this.goal.dist = clamp(this.goal.dist * f, 0.55, 1.75); }
-  /** Ease toward the goal; true while still moving. */
+  private static readonly HOME = {
+    /** Turn around the vertical axis; 0 looks straight into the inlet. */
+    yaw: 0,
+    /** Angle looking down. */
+    pitch: 28 * DEGREE,
+    /** From the eye to the target. */
+    distance: 1.36,
+    /** The point the camera looks at. */
+    target: [0.95, 0.851, 0.3615] as Vec3,
+  };
+
+  /** Where the camera is going. Change this to move it. */
+  goal = structuredClone(Camera.HOME);
+  /** Where it is now. */
+  private current = structuredClone(Camera.HOME);
+
+  /** Vertical field of view. */
+  fov = 25 * DEGREE;
+
+  // Position and axes in world space, worked out from `current`.
+  eye!: Vec3;
+  forward!: Vec3;
+  right!: Vec3;
+  up!: Vec3;
+
+  constructor() {
+    this.updateAxes();
+  }
+
+  /** Go back to the default framing. */
+  home(): void {
+    this.goal = structuredClone(Camera.HOME);
+  }
+
+  /** Turn by a drag of so many pixels. */
+  orbit(dx: number, dy: number): void {
+    this.goal.yaw = clamp(this.goal.yaw - dx * ORBIT_SPEED, -YAW_LIMIT, YAW_LIMIT);
+    this.goal.pitch = clamp(this.goal.pitch + dy * ORBIT_SPEED, ...PITCH_LIMITS);
+  }
+
+  /** Multiply the distance; below 1 moves closer. */
+  zoom(factor: number): void {
+    this.goal.distance = clamp(this.goal.distance * factor, ...DISTANCE_LIMITS);
+  }
+
+  /** Ease toward the goal. Returns true while still moving, because the renderer can keep the rock picture otherwise. */
   update(dt: number): boolean {
-    const { goal: g, cur: c } = this; const k = 1 - Math.exp(-dt * 12); const d = Math.abs(g.yaw - c.yaw) + Math.abs(g.pitch - c.pitch) + Math.abs(g.dist - c.dist);
-    if (d === 0) return false; const s = d < 2e-4 ? 1 : k;
-    c.yaw += (g.yaw - c.yaw) * s; c.pitch += (g.pitch - c.pitch) * s; c.dist += (g.dist - c.dist) * s; if (s === 1) this.cur = structuredClone(g); this.basis(); return true;
+    const { goal, current } = this;
+    const remaining =
+      Math.abs(goal.yaw - current.yaw) +
+      Math.abs(goal.pitch - current.pitch) +
+      Math.abs(goal.distance - current.distance);
+    if (remaining === 0) {
+      return false;
+    }
+
+    // An exponential approach looks the same at any frame rate, but never quite arrives. Jump over the last bit.
+    const arrives = remaining < 2e-4;
+    const share = arrives ? 1 : 1 - Math.exp(-dt * FOLLOW_RATE);
+    current.yaw += (goal.yaw - current.yaw) * share;
+    current.pitch += (goal.pitch - current.pitch) * share;
+    current.distance += (goal.distance - current.distance) * share;
+    if (arrives) {
+      this.current = structuredClone(goal);
+    }
+    this.updateAxes();
+    return true;
   }
-  private basis(): void {
-    const { yaw, pitch, dist, target } = this.cur; const cp = Math.cos(pitch);
-    this.fwd = [-Math.sin(yaw) * cp, Math.cos(yaw) * cp, -Math.sin(pitch)]; this.right = [Math.cos(yaw), Math.sin(yaw), 0]; this.up = cross(this.right, this.fwd); this.eye = add(target, this.fwd, -dist);
+
+  private updateAxes(): void {
+    const { yaw, pitch, distance, target } = this.current;
+    const level = Math.cos(pitch); // length of the forward axis seen from above
+    this.forward = [-Math.sin(yaw) * level, Math.cos(yaw) * level, -Math.sin(pitch)];
+    this.right = [Math.cos(yaw), Math.sin(yaw), 0];
+    this.up = cross(this.right, this.forward);
+    this.eye = add(target, this.forward, -distance);
   }
-  /** Where the pointer's ray (NDC) meets the horizontal plane z. */
-  hit(x: number, y: number, aspect: number, z: number): V3 | null {
-    const t = Math.tan(this.fov / 2); const d = add(add(this.fwd, this.right, x * t * aspect), this.up, y * t); if (d[2] > -0.02) return null; return add(this.eye, d, (z - this.eye[2]) / d[2]);
+
+  /**
+   * Where the ray through a point of the screen meets the horizontal plane at height `z`.
+   * @param x      across the screen, -1 at the left edge and 1 at the right
+   * @param y      up the screen, -1 at the bottom and 1 at the top
+   * @param aspect width of the screen divided by its height
+   * @returns null for a ray that points at the sky or runs almost level
+   */
+  hit(x: number, y: number, aspect: number, z: number): Vec3 | null {
+    const halfHeight = Math.tan(this.fov / 2);
+    const ray = add(add(this.forward, this.right, x * halfHeight * aspect), this.up, y * halfHeight);
+    if (ray[2] > -0.02) {
+      return null;
+    }
+    return add(this.eye, ray, (z - this.eye[2]) / ray[2]);
   }
 }

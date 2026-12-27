@@ -1,31 +1,104 @@
-// Incoming sea state (needs `P: Params`). Also used by the renderer to continue the sea beyond the solver box.
-const DIR = vec2f(-0.42, 0.907);
-const H0 = 0.28;
-fn band(p: vec2f) -> f32 { return max(step2(0.24, 0.05, p.y), step2(DOMAIN.x - 0.20, DOMAIN.x - 0.05, p.x)); }
-/// Long-wave elevation and its time derivative.
+/*
+ * The incoming sea as a formula: water height and velocity at any point and time. Needs `params`.
+ *
+ * The solver uses it in a band along two open sides of its box, where it drives the simulated water. The renderer
+ * uses it to continue the sea beyond the box. waves.ts prepares the values that depend only on time.
+ *
+ * The sea is a sum of three kinds of waves:
+ *   - two slow sine swells;
+ *   - surges, single pulses that arrive one after another on a schedule and do the breaking;
+ *   - twelve short sine waves, the chop.
+ */
+
+/// Unit vector the waves travel along, seen from above.
+const WAVE_DIRECTION = vec2f(-0.42, 0.907);
+
+/// Water depth in metres that the long waves are computed for.
+const WAVE_DEPTH = 0.28;
+
+/// How strongly the formula rules the simulated water at p: 0 inside the inlet, 1 at the open edges of the box. Those
+/// are the front (small y) and the right side (large x).
+fn wave_band(p: vec2f) -> f32 {
+  return max(smooth_ramp(0.24, 0.05, p.y), smooth_ramp(DOMAIN.x - 0.20, DOMAIN.x - 0.05, p.x));
+}
+
+/// Swells and surges at p. x: height above sea level in metres; y: how fast that height changes, in m/s.
 fn long_wave(p: vec2f) -> vec2f {
-  let c = sqrt(9.81 * H0); let lag = dot(p - vec2f(1.5, 0.15), DIR) / c;
-  let a = P.swell.x - lag * 5.1; let b = P.swell.y - lag * 8.3;
-  var e = vec2f(0.016 * sin(a) + 0.009 * sin(b), 0.016 * 5.1 * cos(a) + 0.009 * 8.3 * cos(b)) * P.swell.z;
+  // Long waves in shallow water all travel at the same speed, sqrt(g * depth). A wave therefore keeps its shape, and
+  // a point further along just sees it later. (1.5, 0.15) is the reference point the schedule in waves.ts refers to.
+  let waveSpeed = sqrt(9.81 * WAVE_DEPTH);
+  let delay = dot(p - vec2f(1.5, 0.15), WAVE_DIRECTION) / waveSpeed;
+
+  // Two swells with angular frequencies of 5.1 and 8.3 rad/s and amplitudes of 16 and 9 mm. The second component is
+  // the derivative of the first with respect to time.
+  let phaseA = params.swell.x - delay * 5.1;
+  let phaseB = params.swell.y - delay * 8.3;
+  var result =
+    vec2f(
+      0.016 * sin(phaseA) + 0.009 * sin(phaseB),
+      0.016 * 5.1 * cos(phaseA) + 0.009 * 8.3 * cos(phaseB),
+    ) * params.swell.z;
+
   for (var i = 0; i < 8; i++) {
-    let s = P.surge[i]; if (s.y == 0.0) { continue; } let t = s.x - lag;
-    let g = vec3f(t / s.z, (t + 2.6 * s.z) / (1.5 * s.z), (t - 3.0 * s.z) / (1.6 * s.z));
-    let q = 1.0 / cosh(clamp(g, vec3f(-20), vec3f(20))); let w = vec3f(1.0, -0.30, -0.15) * s.y;
-    e += vec2f(dot(w, q * q), dot(w * vec3f(1.0, 1.0 / 1.5, 1.0 / 1.6) / s.z, -2.0 * q * q * tanh(clamp(g, vec3f(-20), vec3f(20)))));
+    let surge = params.surge[i];
+    if (surge.y == 0.0) {
+      continue;
+    }
+
+    // Time since the surge passed this point, and its duration surge.z.
+    let since = surge.x - delay;
+
+    // A surge is a high sech^2 pulse, the shape of a solitary wave, with a shallow trough before it and another
+    // behind. The three components are the pulse, the trough in front and the trough behind, each in its own scaled
+    // time.
+    let scaled =
+      vec3f(since / surge.z, (since + 2.6 * surge.z) / (1.5 * surge.z), (since - 3.0 * surge.z) / (1.6 * surge.z));
+    // The clamp keeps cosh from overflowing; the pulse is zero that far out anyway.
+    let sech = 1.0 / cosh(clamp(scaled, vec3f(-20), vec3f(20)));
+    let heights = vec3f(1.0, -0.30, -0.15) * surge.y;
+
+    // Height, and its time derivative from d/dx sech^2(x) = -2 sech^2(x) tanh(x) and the chain rule.
+    result +=
+      vec2f(
+        dot(heights, sech * sech),
+        dot(
+          heights * vec3f(1.0, 1.0 / 1.5, 1.0 / 1.6) / surge.z,
+          -2.0 * sech * sech * tanh(clamp(scaled, vec3f(-20), vec3f(20))),
+        ),
+      );
   }
-  return e;
+  return result;
 }
-fn wave_eta(p: vec2f) -> f32 {
-  var e = SEA + long_wave(p).x;
-  for (var i = 0; i < 12; i++) { e += P.chopA[i].x * cos(dot(P.chopK[i].xy, p) + P.chopA[i].y); }
-  return e;
-}
-fn wave_vel(p: vec3f) -> vec3f {
-  let l = long_wave(p.xy); let u = sqrt(9.81 * H0) * l.x / (H0 + l.x); let rel = clamp((p.z - (SEA - H0)) / (H0 + l.x), 0.0, 1.1);
-  var v = vec3f(DIR * u, l.y * rel); let dz = min(p.z - SEA - l.x, 0.0);
+
+/// Height of the water surface at p in metres above the bottom of the box: sea level, long waves and chop.
+fn wave_height(p: vec2f) -> f32 {
+  var height = SEA_LEVEL + long_wave(p).x;
   for (var i = 0; i < 12; i++) {
-    let k = P.chopK[i]; let ph = dot(k.xy, p.xy) + P.chopA[i].y; let a = P.chopA[i].x * k.w * exp(k.z * dz);
-    v += vec3f(k.xy / k.z * a * cos(ph), a * sin(ph));
+    height += params.chopState[i].x * cos(dot(params.chopWaves[i].xy, p) + params.chopState[i].y);
   }
-  return v;
+  return height;
+}
+
+/// Velocity of the water at p in m/s, consistent with the height above.
+fn wave_velocity(p: vec3f) -> vec3f {
+  let wave = long_wave(p.xy);
+
+  // Horizontal speed under a long wave is the same from the bottom to the surface. Volume conservation gives
+  // speed = c * height / (depth + height) for a wave of fixed shape that travels at speed c.
+  let speed = sqrt(9.81 * WAVE_DEPTH) * wave.x / (WAVE_DEPTH + wave.x);
+
+  // Vertical speed is that of the surface at the top and falls to zero in proportion to the height above the bottom.
+  let relativeHeight = clamp((p.z - (SEA_LEVEL - WAVE_DEPTH)) / (WAVE_DEPTH + wave.x), 0.0, 1.1);
+  var result = vec3f(WAVE_DIRECTION * speed, wave.y * relativeHeight);
+
+  // Short waves: water moves in circles that shrink with depth as exp(k * z) (deep-water theory). Above the surface
+  // the value at the surface is used, or the exponential would grow without limit.
+  let depth = min(p.z - SEA_LEVEL - wave.x, 0.0);
+  for (var i = 0; i < 12; i++) {
+    let chop = params.chopWaves[i];
+    let phase = dot(chop.xy, p.xy) + params.chopState[i].y;
+    let orbitSpeed = params.chopState[i].x * chop.w * exp(chop.z * depth);
+    result += vec3f(chop.xy / chop.z * orbitSpeed * cos(phase), orbitSpeed * sin(phase));
+  }
+  return result;
 }

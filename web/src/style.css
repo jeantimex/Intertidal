@@ -1,127 +1,1014 @@
+/*
+ * Everything on the page that is not drawn by the GPU: particle counts, control panel, divider, credit, and the loading
+ * screen. The panel is made by lil-gui; the rules under "Controls" replace most of its look.
+ *
+ * The body carries the state as classes: .loading, .idle and .bare. main.ts sets them.
+ */
+
+/* --------------------------------------------------------------------------------------------------------------------
+   Colours and basics
+   ----------------------------------------------------------------------------------------------------------------- */
+
+/* Named values used below. --water, --foam and --spray are also the colours of the dots next to the particle counts. */
 :root {
-  color-scheme: dark; font: 14px/1.4 'Segoe UI Variable Text', system-ui, sans-serif;
-  --ink: #f1f6f6; --dim: #b4c3c6; --glass: rgb(9 19 23 / 66%); --edge: rgb(214 240 242 / 16%); --hover: rgb(214 240 242 / 12%);
-  --water: #4fa9dc; --foam: #bdf3ea; --spray: #ffa25c; --accent: #bdf3ea; --on-accent: #0a2226; --ease: 0.18s ease-out;
+  color-scheme: dark;
+  font:
+    14px/1.4 'Segoe UI Variable Text',
+    system-ui,
+    sans-serif;
+  --ink: #f1f6f6;
+  --dim: #b4c3c6;
+  --glass: rgb(9 19 23 / 66%);
+  --edge: rgb(214 240 242 / 16%);
+  --hover: rgb(214 240 242 / 12%);
+  --water: #4fa9dc;
+  --foam: #bdf3ea;
+  --spray: #ffa25c;
+  --accent: #bdf3ea;
+  --on-accent: #0a2226;
+  --ease: 0.18s ease-out;
 }
-* { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: #071014; color: var(--ink); overflow: hidden; }
-[hidden] { display: none !important; }
-p, ul, dl, dd { margin: 0; padding: 0; }
-svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
-#view:active { cursor: grabbing; }
-.glass { background: var(--glass); border: 1px solid var(--edge); backdrop-filter: blur(18px) saturate(1.3); box-shadow: 0 10px 36px rgb(0 0 0 / 38%); }
 
-/* Live count */
-#census { position: fixed; top: 22px; right: 26px; text-align: right; pointer-events: none; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgb(0 0 0 / 80%), 0 0 18px rgb(0 0 0 / 70%); }
-.total { font-size: 15px; color: var(--ink); }
-#total { font: 300 40px/1 'Segoe UI Variable Display', system-ui, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; margin-right: 4px; }
-#census ul { list-style: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 18px; margin-top: 8px; font-size: 13px; }
-#census li::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--dot); vertical-align: 1px; }
-.water { --dot: var(--water); } .foam { --dot: var(--foam); } .spray { --dot: var(--spray); }
+* {
+  box-sizing: border-box;
+}
 
-/* Controls (lil-gui) */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #071014;
+  color: var(--ink);
+  overflow: hidden;
+}
+
+/* Some hidden elements have a display value of their own, which would win over the attribute. */
+[hidden] {
+  display: none !important;
+}
+
+p,
+ul,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+/* Icons are drawn with lines in the colour of the text. */
+svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  display: block;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The canvas fills the window. Touch gestures belong to the camera, not to the page. */
+#view {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  display: block;
+}
+
+#view:active {
+  cursor: grabbing;
+}
+
+.glass {
+  background: var(--glass);
+  border: 1px solid var(--edge);
+  backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 10px 36px rgb(0 0 0 / 38%);
+}
+
+/* --------------------------------------------------------------------------------------------------------------------
+   Live count, top right
+   ----------------------------------------------------------------------------------------------------------------- */
+
+#census {
+  position: fixed;
+  top: 22px;
+  right: 26px;
+  text-align: right;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  text-shadow:
+    0 1px 2px rgb(0 0 0 / 80%),
+    0 0 18px rgb(0 0 0 / 70%);
+}
+
+.total {
+  font-size: 15px;
+  color: var(--ink);
+}
+
+/* The large number */
+#total {
+  font:
+    300 40px/1 'Segoe UI Variable Display',
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  margin-right: 4px;
+}
+
+#census ul {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 18px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+/* A dot in the colour the particles have in the Particles view */
+#census li::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--dot);
+  vertical-align: 1px;
+}
+
+.water {
+  --dot: var(--water);
+}
+
+.foam {
+  --dot: var(--foam);
+}
+
+.spray {
+  --dot: var(--spray);
+}
+
+/* --------------------------------------------------------------------------------------------------------------------
+   Controls (lil-gui)
+   ----------------------------------------------------------------------------------------------------------------- */
+
 #panel.lil-gui {
-  position: fixed; top: 18px; left: 18px; width: 300px; max-height: calc(100dvh - 84px); overflow: hidden; border-radius: 20px; background: rgb(13 21 25 / 62%); backdrop-filter: blur(30px) saturate(1.6);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%), 0 18px 50px rgb(0 0 0 / 42%); transition: opacity 0.5s, width 0.3s cubic-bezier(0.2, 0.6, 0.35, 1);
+  position: fixed;
+  top: 18px;
+  left: 18px;
+  width: 300px;
+  max-height: calc(100dvh - 84px);
+  overflow: hidden;
+  border-radius: 20px;
+  background: rgb(13 21 25 / 62%);
+  backdrop-filter: blur(30px) saturate(1.6);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 9%),
+    0 18px 50px rgb(0 0 0 / 42%);
+  transition:
+    opacity 0.5s,
+    width 0.3s cubic-bezier(0.2, 0.6, 0.35, 1);
 }
-#panel.lil-closed { width: 46px; } #panel.lil-closed:hover { background: rgb(38 54 60 / 72%); }
-#panel, #panel .lil-gui {
-  --background-color: transparent; --title-background-color: transparent; --text-color: var(--ink); --title-text-color: var(--ink); --widget-color: rgb(255 255 255 / 7%); --hover-color: rgb(255 255 255 / 11%); --focus-color: rgb(255 255 255 / 15%);
-  --number-color: var(--ink); --string-color: var(--ink); --font-family: inherit; --font-family-mono: inherit; --font-size: 13px; --input-font-size: 13px; --padding: 12px; --spacing: 4px; --widget-height: 32px; --title-height: 40px;
-  --folder-indent: 0px; --widget-padding: 0; --widget-border-radius: 10px; --scrollbar-width: 0px;
+
+/* Closed, the panel shrinks to its title bar, which then looks like a round gear button. */
+#panel.lil-closed {
+  width: 46px;
 }
-#panel > .lil-children { width: 300px; scrollbar-width: none; padding: 6px 0 16px; mask-image: linear-gradient(transparent, #000 10px calc(100% - 18px), transparent); }
-#panel.lil-closed > .lil-children { padding-block: 0; }
+
+#panel.lil-closed:hover {
+  background: rgb(38 54 60 / 72%);
+}
+
+/* lil-gui reads its look from these variables. */
+#panel,
+#panel .lil-gui {
+  --background-color: transparent;
+  --title-background-color: transparent;
+  --text-color: var(--ink);
+  --title-text-color: var(--ink);
+  --widget-color: rgb(255 255 255 / 7%);
+  --hover-color: rgb(255 255 255 / 11%);
+  --focus-color: rgb(255 255 255 / 15%);
+  --number-color: var(--ink);
+  --string-color: var(--ink);
+  --font-family: inherit;
+  --font-family-mono: inherit;
+  --font-size: 13px;
+  --input-font-size: 13px;
+  --padding: 12px;
+  --spacing: 4px;
+  --widget-height: 32px;
+  --title-height: 40px;
+  --folder-indent: 0px;
+  --widget-padding: 0;
+  --widget-border-radius: 10px;
+  --scrollbar-width: 0px;
+}
+
+/* The content keeps its width while the panel opens and closes, so that text does not wrap. It fades out at both ends. */
+#panel > .lil-children {
+  width: 300px;
+  scrollbar-width: none;
+  padding: 6px 0 16px;
+  mask-image: linear-gradient(transparent, #000 10px calc(100% - 18px), transparent);
+}
+
+#panel.lil-closed > .lil-children {
+  padding-block: 0;
+}
+
 /* Headings: the name on the left, a chevron that turns on the right */
-#panel .lil-title { display: flex; align-items: center; gap: 8px; border: 0; padding: 0 20px 0 16px; font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: none; cursor: pointer; }
-#panel .lil-title::before { content: ''; order: 9; width: 7px; height: 7px; padding: 0; border: solid var(--dim); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform 0.25s, border-color var(--ease); }
-#panel .lil-closed > .lil-title::before { transform: translateX(-2px) rotate(-45deg); } #panel > .lil-title::before { display: none; }
-#panel .lil-title:hover { background: none; opacity: 1; } #panel .lil-title:hover::before { border-color: var(--ink); }
-#panel > .lil-title { flex: none; width: 300px; height: 46px; padding: 0 14px 0 13px; gap: 10px; font-size: 15px; } #panel.lil-closed > .lil-title { width: 46px; }
-.gear svg { width: 20px; height: 20px; stroke-width: 1.6; transition: transform 0.5s cubic-bezier(0.2, 0.6, 0.35, 1); } #panel:not(.lil-closed) .gear svg, #panel.lil-closed:hover .gear svg { transform: rotate(60deg); }
-#panel > .lil-title > :not(.gear) { transition: opacity 0.25s; } #panel.lil-closed > .lil-title > :not(.gear) { opacity: 0; }
-.close svg { width: 18px; height: 18px; color: var(--dim); } #panel > .lil-title:hover .close svg { color: var(--ink); }
-#panel .tip { padding: 5px 12px 0; font-size: 12px; line-height: 1.35; color: var(--dim); } #panel .lil-children > .tip { padding: 0 16px 8px; } #panel > .lil-children > .tip:last-child { padding: 8px 16px 0; text-align: center; } #panel .lil-children .lil-title { justify-content: space-between; }
-.rate { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--accent); font-variant-numeric: tabular-nums; }
-#panel > .lil-children > .lil-gui { margin-top: 6px; }
-#panel .lil-gui .lil-gui > .lil-title { --title-height: 34px; font-size: 13px; font-weight: 500; color: var(--dim); }
-#panel .lil-gui > .lil-children { border: 0; margin: 0; padding: 0; } #panel .lil-gui .lil-gui > .lil-children { padding-bottom: 6px; }
+#panel .lil-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  padding: 0 20px 0 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+#panel .lil-title::before {
+  content: '';
+  order: 9;
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: solid var(--dim);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+  transition:
+    transform 0.25s,
+    border-color var(--ease);
+}
+
+#panel .lil-closed > .lil-title::before {
+  transform: translateX(-2px) rotate(-45deg);
+}
+
+/* The title bar of the whole panel has a gear and a cross instead of the chevron. */
+#panel > .lil-title::before {
+  display: none;
+}
+
+#panel .lil-title:hover {
+  background: none;
+  opacity: 1;
+}
+
+#panel .lil-title:hover::before {
+  border-color: var(--ink);
+}
+
+#panel > .lil-title {
+  flex: none;
+  width: 300px;
+  height: 46px;
+  padding: 0 14px 0 13px;
+  gap: 10px;
+  font-size: 15px;
+}
+
+#panel.lil-closed > .lil-title {
+  width: 46px;
+}
+
+.gear svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.6;
+  transition: transform 0.5s cubic-bezier(0.2, 0.6, 0.35, 1);
+}
+
+#panel:not(.lil-closed) .gear svg,
+#panel.lil-closed:hover .gear svg {
+  transform: rotate(60deg);
+}
+
+#panel > .lil-title > :not(.gear) {
+  transition: opacity 0.25s;
+}
+
+#panel.lil-closed > .lil-title > :not(.gear) {
+  opacity: 0;
+}
+
+.close svg {
+  width: 18px;
+  height: 18px;
+  color: var(--dim);
+}
+
+#panel > .lil-title:hover .close svg {
+  color: var(--ink);
+}
+
+/* Descriptions under controls */
+#panel .tip {
+  padding: 5px 12px 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--dim);
+}
+
+#panel .lil-children > .tip {
+  padding: 0 16px 8px;
+}
+
+#panel > .lil-children > .tip:last-child {
+  padding: 8px 16px 0;
+  text-align: center;
+}
+
+#panel .lil-children .lil-title {
+  justify-content: space-between;
+}
+
+/* Frame rate in the title bar */
+.rate {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+#panel > .lil-children > .lil-gui {
+  margin-top: 6px;
+}
+
+/* Folders inside folders are quieter. */
+#panel .lil-gui .lil-gui > .lil-title {
+  --title-height: 34px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dim);
+}
+
+#panel .lil-gui > .lil-children {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+#panel .lil-gui .lil-gui > .lil-children {
+  padding-bottom: 6px;
+}
+
 /* Each row is one control: the label and value sit inside the slider */
-#panel .lil-controller { position: relative; flex-wrap: wrap; margin: 0 0 12px; }
-#panel .lil-controller:is(.lil-number, .lil-color) > .lil-name { position: absolute; z-index: 1; top: 0; left: 24px; min-width: 0; pointer-events: none; }
-#panel .lil-slider { flex: 1; width: auto; padding: 0; border-radius: 10px; transition: background var(--ease); }
-#panel .lil-slider .lil-fill { border: 0; background: rgb(189 243 234 / 20%); transition: background var(--ease), box-shadow var(--ease); }
-#panel .lil-slider:is(:hover, .lil-active) .lil-fill { background: rgb(189 243 234 / 26%); box-shadow: inset -2px 0 0 var(--accent); }
-#panel .lil-controller.lil-number input { position: absolute; right: 0; width: 52px; min-width: 0; margin: 0; padding-right: 12px; text-align: right; background: none; color: var(--dim); font-variant-numeric: tabular-nums; }
-#panel .lil-controller.lil-number input:is(:hover, :focus), #panel .changed.lil-number input { color: var(--ink); } #panel .changed.lil-number input { color: var(--accent); }
-#panel .lil-color .lil-widget { background: var(--widget-color); border-radius: 10px; justify-content: flex-end; } #panel .lil-color .lil-widget:hover { background: var(--hover-color); }
-#panel .lil-color .lil-display { order: 2; flex: none; width: 34px; height: 18px; margin-right: 10px; border-radius: 9px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 25%); } #panel .lil-color .lil-display::before { display: none; }
-#panel .lil-color input[type='text'] { flex: none; width: 70px; min-width: 0; margin: 0 10px 0 0; text-align: right; background: none; color: var(--dim); }
+#panel .lil-controller {
+  position: relative;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+
+#panel .lil-controller:is(.lil-number, .lil-color) > .lil-name {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 24px;
+  min-width: 0;
+  pointer-events: none;
+}
+
+#panel .lil-slider {
+  flex: 1;
+  width: auto;
+  padding: 0;
+  border-radius: 10px;
+  transition: background var(--ease);
+}
+
+#panel .lil-slider .lil-fill {
+  border: 0;
+  background: rgb(189 243 234 / 20%);
+  transition:
+    background var(--ease),
+    box-shadow var(--ease);
+}
+
+#panel .lil-slider:is(:hover, .lil-active) .lil-fill {
+  background: rgb(189 243 234 / 26%);
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+
+#panel .lil-controller.lil-number input {
+  position: absolute;
+  right: 0;
+  width: 52px;
+  min-width: 0;
+  margin: 0;
+  padding-right: 12px;
+  text-align: right;
+  background: none;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+#panel .lil-controller.lil-number input:is(:hover, :focus),
+#panel .changed.lil-number input {
+  color: var(--ink);
+}
+
+/* Not at its default */
+#panel .changed.lil-number input {
+  color: var(--accent);
+}
+
+/* Colour pickers: the code of the colour, then a small sample */
+#panel .lil-color .lil-widget {
+  background: var(--widget-color);
+  border-radius: 10px;
+  justify-content: flex-end;
+}
+
+#panel .lil-color .lil-widget:hover {
+  background: var(--hover-color);
+}
+
+#panel .lil-color .lil-display {
+  order: 2;
+  flex: none;
+  width: 34px;
+  height: 18px;
+  margin-right: 10px;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 25%);
+}
+
+#panel .lil-color .lil-display::before {
+  display: none;
+}
+
+#panel .lil-color input[type='text'] {
+  flex: none;
+  width: 70px;
+  min-width: 0;
+  margin: 0 10px 0 0;
+  text-align: right;
+  background: none;
+  color: var(--dim);
+}
+
 /* Buttons in a tray: the chosen one is raised */
-#panel button { font: inherit; line-height: 1; color: var(--ink); border: 0; cursor: pointer; }
-#panel .choice { flex-direction: column; align-items: stretch; flex-wrap: nowrap; } #panel .choice > .lil-name { line-height: 24px; padding-left: 4px; color: var(--dim); font-size: 12px; }
-#panel .choice .lil-widget, .transport { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 3px; border-radius: 12px; background: rgb(255 255 255 / 7%); }
-#panel :is(.choice, .transport) button { height: 30px; border-radius: 9px; background: none; color: var(--dim); transition: background var(--ease), color var(--ease); }
-#panel :is(.choice, .transport) button:hover { background: var(--hover-color); color: var(--ink); }
-#panel .choice button[aria-pressed='true'] { background: rgb(255 255 255 / 19%); color: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 28%); }
-.transport { margin: 0 var(--padding) 10px !important; } #panel .transport { padding: 3px; } #panel .transport button { display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; color: var(--ink); } .transport svg { width: 15px; height: 15px; }
+#panel button {
+  font: inherit;
+  line-height: 1;
+  color: var(--ink);
+  border: 0;
+  cursor: pointer;
+}
+
+#panel .choice {
+  flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
+}
+
+#panel .choice > .lil-name {
+  line-height: 24px;
+  padding-left: 4px;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+#panel .choice .lil-widget,
+.transport {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 7%);
+}
+
+#panel :is(.choice, .transport) button {
+  height: 30px;
+  border-radius: 9px;
+  background: none;
+  color: var(--dim);
+  transition:
+    background var(--ease),
+    color var(--ease);
+}
+
+#panel :is(.choice, .transport) button:hover {
+  background: var(--hover-color);
+  color: var(--ink);
+}
+
+#panel .choice button[aria-pressed='true'] {
+  background: rgb(255 255 255 / 19%);
+  color: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 28%);
+}
+
+.transport {
+  margin: 0 var(--padding) 10px !important;
+}
+
+#panel .transport {
+  padding: 3px;
+}
+
+#panel .transport button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  color: var(--ink);
+}
+
+.transport svg {
+  width: 15px;
+  height: 15px;
+}
+
 /* Views, each shown by a small picture of itself */
-.views { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; } #panel .views { padding: 0 var(--padding) 8px; }
-#panel .views button { display: grid; gap: 7px; justify-items: center; padding: 0 0 2px; border-radius: 10px; background: none; font-size: 12px; color: var(--dim); transition: color var(--ease); }
-.swatch { width: 100%; aspect-ratio: 28 / 19; border-radius: 9px; background: url('./ui/views.webp') calc(var(--i) * 25%) 0 / 500% 100%; opacity: 0.72; transition: opacity var(--ease), box-shadow var(--ease); }
-#panel .views button:hover { color: var(--ink); } .views button:hover .swatch { opacity: 1; }
-#panel .views button[aria-pressed='true'] { color: #fff; } .views button[aria-pressed='true'] .swatch { opacity: 1; box-shadow: 0 0 0 2px rgb(13 21 25), 0 0 0 3.5px var(--accent); }
-#panel .stats { padding: 2px 16px 4px; font-size: 12px; line-height: 1.5; min-height: 24px; color: var(--dim); font-variant-numeric: tabular-nums; }
-#panel dl { padding: 0 16px 6px; color: var(--dim); } #panel dl div { display: flex; justify-content: space-between; align-items: center; height: 30px; }
-#panel kbd { font: 12px/20px system-ui, sans-serif; display: inline-block; min-width: 24px; padding: 0 7px; text-align: center; color: var(--ink); border-radius: 6px; background: rgb(255 255 255 / 10%); }
-#panel .lil-controller.lil-function { margin: 10px 0 0; border: 0; padding: 0 var(--padding); } #panel .lil-function button { width: 100%; height: 36px; border-radius: 12px; background: var(--widget-color); } #panel .lil-function button:hover { background: var(--hover-color); }
-#panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-@media (pointer: coarse) { #panel, #panel .lil-gui { --widget-height: 40px; --title-height: 46px; --input-font-size: 16px; } #panel :is(.choice, .transport) button { height: 40px; } }
-/* Credit */
-#source { position: fixed; z-index: 1; left: 24px; bottom: 24px; display: flex; align-items: center; gap: 7px; font-size: 13px; color: #fff; opacity: 0.75; text-decoration: none; text-shadow: 0 1px 3px rgb(0 0 0 / 90%), 0 0 14px rgb(0 0 0 / 70%); }
-#source svg { width: 18px; height: 18px; fill: currentColor; stroke: none; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 70%)); }
-#source:is(:hover, :focus-visible) { opacity: 1; text-decoration: underline; text-underline-offset: 3px; }
-#hint { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); white-space: nowrap; pointer-events: none; text-shadow: 0 1px 4px #000, 0 0 16px #000; transition: opacity 0.6s; }
-#hint.gone { opacity: 0; }
+.views {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
 
-/* Comparison divider */
-#split { --lean: 0rad; position: fixed; top: -10vh; bottom: -10vh; transform: rotate(var(--lean)); left: 50%; width: 44px; margin-left: -22px; cursor: ew-resize; touch-action: none; user-select: none; outline: none; }
-#split::before { content: ''; position: absolute; top: 0; bottom: 0; left: 21px; width: 2px; background: #fff; box-shadow: 0 0 8px rgb(0 0 0 / 60%); }
-.knob, .side { rotate: calc(-1 * var(--lean)); }
-.knob { position: absolute; top: 50%; left: 0; width: 44px; height: 44px; margin-top: -22px; display: grid; place-items: center; border-radius: 50%; color: var(--on-accent); background: #fff; box-shadow: 0 2px 12px rgb(0 0 0 / 50%); transition: scale var(--ease); }
-#split:hover .knob, #split.dragging .knob { scale: 1.1; }
-#split:focus-visible .knob { outline: 3px solid var(--accent); outline-offset: 2px; }
-.side { position: absolute; top: calc(10vh + 112px); padding: 4px 11px; border-radius: 9px; background: var(--glass); font-size: 13px; white-space: nowrap; pointer-events: none; }
-.side.left { right: 32px; } .side.right { left: 32px; }
+#panel .views {
+  padding: 0 var(--padding) 8px;
+}
 
-/* Fades */
-#census, #source, .knob, .side { transition: opacity 0.5s, scale var(--ease); }
-.idle #view { cursor: none; }
-.bare :is(#census, #panel, #hint, #source) { display: none; } .bare :is(.knob, .side) { opacity: 0; }
+#panel .views button {
+  display: grid;
+  gap: 7px;
+  justify-items: center;
+  padding: 0 0 2px;
+  border-radius: 10px;
+  background: none;
+  font-size: 12px;
+  color: var(--dim);
+  transition: color var(--ease);
+}
 
-/* Loading and errors */
-@font-face { font-family: Italiana; src: url('./ui/loading/italiana.woff2') format('woff2'); font-display: block; }
-@font-face { font-family: Jost; font-weight: 300; src: url('./ui/loading/jost.woff2') format('woff2'); font-display: block; }
-#status { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; padding: 24px; text-align: center; overflow: hidden; font: 300 19px/1.5 Jost, system-ui, sans-serif; background: #071014; opacity: 0; visibility: hidden; transition: opacity 0.9s ease-out, visibility 0s 0.9s; }
-.loading #status { opacity: 1; visibility: visible; transition: opacity 0.25s; }
-.loading :is(#census, #panel, #hint, #split) { opacity: 0; visibility: hidden; }
-.backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(9px) brightness(0.62); transform: scale(1.04); z-index: -1; }
-#status { isolation: isolate; text-shadow: 0 1px 24px rgb(3 12 16 / 55%); }
-h1 { margin: 0; font: 400 clamp(60px, 11vw, 132px)/1.05 Italiana, Georgia, serif; }
-.subtitle { margin-top: 10px; font-size: clamp(18px, 2vw, 24px); }
-.author { opacity: 0.8; }
-.ring { width: 48px; height: 48px; margin-top: 44px; overflow: visible; stroke-width: 1.25; stroke: rgb(255 255 255 / 24%); animation: turn 2.4s linear infinite; }
-#bar { stroke: #fff; stroke-dasharray: 1; stroke-dashoffset: 0.94; transition: stroke-dashoffset 0.3s ease-out; }
-@keyframes turn { to { transform: rotate(1turn); } }
-#message { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.error .ring { display: none; } .error #message { position: static; width: auto; height: auto; clip-path: none; margin-top: 36px; max-width: 46ch; }
+.swatch {
+  width: 100%;
+  aspect-ratio: 28 / 19;
+  border-radius: 9px;
+  background: url('./ui/views.webp') calc(var(--i) * 25%) 0 / 500% 100%;
+  opacity: 0.72;
+  transition:
+    opacity var(--ease),
+    box-shadow var(--ease);
+}
+
+#panel .views button:hover {
+  color: var(--ink);
+}
+
+.views button:hover .swatch {
+  opacity: 1;
+}
+
+#panel .views button[aria-pressed='true'] {
+  color: #fff;
+}
+
+.views button[aria-pressed='true'] .swatch {
+  opacity: 1;
+  box-shadow:
+    0 0 0 2px rgb(13 21 25),
+    0 0 0 3.5px var(--accent);
+}
+
+/* Picture size and GPU time */
+#panel .stats {
+  padding: 2px 16px 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  min-height: 24px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* List of shortcuts */
+#panel dl {
+  padding: 0 16px 6px;
+  color: var(--dim);
+}
+
+#panel dl div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 30px;
+}
+
+#panel kbd {
+  font:
+    12px/20px system-ui,
+    sans-serif;
+  display: inline-block;
+  min-width: 24px;
+  padding: 0 7px;
+  text-align: center;
+  color: var(--ink);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 10%);
+}
+
+/* "Reset all" */
+#panel .lil-controller.lil-function {
+  margin: 10px 0 0;
+  border: 0;
+  padding: 0 var(--padding);
+}
+
+#panel .lil-function button {
+  width: 100%;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--widget-color);
+}
+
+#panel .lil-function button:hover {
+  background: var(--hover-color);
+}
+
+#panel :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* Larger targets for fingers. Below 16px, iOS zooms in on a field that is tapped. */
+@media (pointer: coarse) {
+  #panel,
+  #panel .lil-gui {
+    --widget-height: 40px;
+    --title-height: 46px;
+    --input-font-size: 16px;
+  }
+
+  #panel :is(.choice, .transport) button {
+    height: 40px;
+  }
+}
+
+/* --------------------------------------------------------------------------------------------------------------------
+   Credit and hint, at the bottom
+   ----------------------------------------------------------------------------------------------------------------- */
+
+#source {
+  position: fixed;
+  z-index: 1;
+  left: 24px;
+  bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: #fff;
+  opacity: 0.75;
+  text-decoration: none;
+  text-shadow:
+    0 1px 3px rgb(0 0 0 / 90%),
+    0 0 14px rgb(0 0 0 / 70%);
+}
+
+#source svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+  stroke: none;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 70%));
+}
+
+#source:is(:hover, :focus-visible) {
+  opacity: 1;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* One line of help, until the first drag */
+#hint {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow:
+    0 1px 4px #000,
+    0 0 16px #000;
+  transition: opacity 0.6s;
+}
+
+#hint.gone {
+  opacity: 0;
+}
+
+/* --------------------------------------------------------------------------------------------------------------------
+   Comparison divider
+   ----------------------------------------------------------------------------------------------------------------- */
+
+/* A wide invisible strip that is easy to grab. It leans with the line, and reaches past the window so no end shows. */
+#split {
+  --lean: 0rad;
+  position: fixed;
+  top: -10vh;
+  bottom: -10vh;
+  transform: rotate(var(--lean));
+  left: 50%;
+  width: 44px;
+  margin-left: -22px;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+/* The line itself */
+#split::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 21px;
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 8px rgb(0 0 0 / 60%);
+}
+
+/* Knob and labels stay upright. */
+.knob,
+.side {
+  rotate: calc(-1 * var(--lean));
+}
+
+.knob {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--on-accent);
+  background: #fff;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 50%);
+  transition: scale var(--ease);
+}
+
+#split:hover .knob,
+#split.dragging .knob {
+  scale: 1.1;
+}
+
+#split:focus-visible .knob {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.side {
+  position: absolute;
+  top: calc(10vh + 112px);
+  padding: 4px 11px;
+  border-radius: 9px;
+  background: var(--glass);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.side.left {
+  right: 32px;
+}
+
+.side.right {
+  left: 32px;
+}
+
+/* --------------------------------------------------------------------------------------------------------------------
+   Fades
+   ----------------------------------------------------------------------------------------------------------------- */
+
+#census,
+#source,
+.knob,
+.side {
+  transition:
+    opacity 0.5s,
+    scale var(--ease);
+}
+
+/* main.ts sets .idle when nobody has touched anything for a while, and .bare when H hides everything. */
+.idle #view {
+  cursor: none;
+}
+
+.bare :is(#census, #panel, #hint, #source) {
+  display: none;
+}
+
+.bare :is(.knob, .side) {
+  opacity: 0;
+}
+
+/* --------------------------------------------------------------------------------------------------------------------
+   Loading and errors
+   ----------------------------------------------------------------------------------------------------------------- */
+
+@font-face {
+  font-family: Italiana;
+  src: url('./ui/loading/italiana.woff2') format('woff2');
+  font-display: block;
+}
+
+@font-face {
+  font-family: Jost;
+  font-weight: 300;
+  src: url('./ui/loading/jost.woff2') format('woff2');
+  font-display: block;
+}
+
+/* The loading screen fades out over the first picture. Visibility changes last, so that clicks get through after that. */
+#status {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 24px;
+  text-align: center;
+  overflow: hidden;
+  font:
+    300 19px/1.5 Jost,
+    system-ui,
+    sans-serif;
+  background: #071014;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.9s ease-out,
+    visibility 0s 0.9s;
+}
+
+.loading #status {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.25s;
+}
+
+.loading :is(#census, #panel, #hint, #split) {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* A blurred still of the simulation. It is slightly enlarged because the blur would show the background at the edges. */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(9px) brightness(0.62);
+  transform: scale(1.04);
+  z-index: -1;
+}
+
+#status {
+  isolation: isolate;
+  text-shadow: 0 1px 24px rgb(3 12 16 / 55%);
+}
+
+h1 {
+  margin: 0;
+  font:
+    400 clamp(60px, 11vw, 132px)/1.05 Italiana,
+    Georgia,
+    serif;
+}
+
+.subtitle {
+  margin-top: 10px;
+  font-size: clamp(18px, 2vw, 24px);
+}
+
+.author {
+  opacity: 0.8;
+}
+
+/* Progress: a thin circle that fills up (#bar) and turns slowly, to show that something is happening. */
+.ring {
+  width: 48px;
+  height: 48px;
+  margin-top: 44px;
+  overflow: visible;
+  stroke-width: 1.25;
+  stroke: rgb(255 255 255 / 24%);
+  animation: turn 2.4s linear infinite;
+}
+
+#bar {
+  stroke: #fff;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0.94;
+  transition: stroke-dashoffset 0.3s ease-out;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* While loading, the text is only for screen readers. After an error everybody sees it. */
+#message {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.error .ring {
+  display: none;
+}
+
+.error #message {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  margin-top: 36px;
+  max-width: 46ch;
+}
+
+/* --------------------------------------------------------------------------------------------------------------------
+   Small screens, and people who prefer less motion
+   ----------------------------------------------------------------------------------------------------------------- */
 
 @media (max-width: 760px) {
-  #census { top: 16px; right: 16px; } #total { font-size: 30px; }
-  #census ul { max-width: calc(100vw - 100px); } #panel.lil-gui { top: 12px; left: 12px; width: calc(100vw - 24px); max-height: 62dvh; } #panel.lil-gui.lil-closed { width: 46px; } #panel > .lil-children, #panel:not(.lil-closed) > .lil-title { width: calc(100vw - 24px); }
-  #source { left: 16px; bottom: 18px; } #hint { bottom: 58px; }
-  #hint { white-space: normal; width: calc(100vw - 48px); text-align: center; }
+  #census {
+    top: 16px;
+    right: 16px;
+  }
+
+  #total {
+    font-size: 30px;
+  }
+
+  #census ul {
+    max-width: calc(100vw - 100px);
+  }
+
+  #panel.lil-gui {
+    top: 12px;
+    left: 12px;
+    width: calc(100vw - 24px);
+    max-height: 62dvh;
+  }
+
+  #panel.lil-gui.lil-closed {
+    width: 46px;
+  }
+
+  #panel > .lil-children,
+  #panel:not(.lil-closed) > .lil-title {
+    width: calc(100vw - 24px);
+  }
+
+  #source {
+    left: 16px;
+    bottom: 18px;
+  }
+
+  #hint {
+    bottom: 58px;
+    white-space: normal;
+    width: calc(100vw - 48px);
+    text-align: center;
+  }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

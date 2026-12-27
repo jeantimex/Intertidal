@@ -1,24 +1,111 @@
-// Mesh: nothing here is stored as triangles, so this works out the ones the surface would have on the solver's grid. Each cell
-// splits into six tetrahedra; inside one the field is linear, which gives a flat face, and faces meet where planes cross.
-fn mesh_field(p: vec3f, water: bool) -> f32 {
-  if (!water) { return rock_sd(p); } if (inside_box(p.xy)) { return water_f(p); } return p.z - wave_eta(p.xy);
+/*
+ * Mesh view: water and rock as triangles at the resolution of the solver's grid.
+ *
+ * Nothing here is stored as triangles, so this works out, for each pixel, the ones the surface would have. Every cell
+ * of the grid is split into six tetrahedra. Inside a tetrahedron the field between its four corners is linear, so the
+ * surface through it is a flat face, and faces meet where the dividing planes cross. This is the mesh that the
+ * marching tetrahedra algorithm would build. Colours and line widths were tuned by eye.
+ */
+
+/// The field whose zero marks the surface: rock distance, density of the simulated water, or height above the open
+/// sea.
+fn mesh_field(p: vec3f, isWater: bool) -> f32 {
+  if (!isWater) {
+    return rock_distance(p);
+  }
+  if (inside_box(p.xy)) {
+    return water_field(p);
+  }
+  return p.z - wave_height(p.xy);
 }
+
+/// Colour of a pixel in the Mesh view: flat shaded faces with lines along their edges.
 fn view_mesh(s: Surf) -> vec3f {
-  if (s.solid == 0.0 && !s.water) { return vec3f(0.012, 0.016, 0.022); }
-  let h = P.dx; var q = s.pos / h; let c = floor(q); let f = q - c;
-  // Walk the cell corner to corner, along the largest fraction first: these four corners span the tetrahedron around q.
-  var a = vec3f(1, 0, 0); if (f.y > f.x && f.y >= f.z) { a = vec3f(0, 1, 0); } else if (f.z > f.x && f.z > f.y) { a = vec3f(0, 0, 1); }
-  var z = vec3f(0, 0, 1); if (f.x < f.y && f.x < f.z) { z = vec3f(1, 0, 0); } else if (f.y <= f.x && f.y < f.z) { z = vec3f(0, 1, 0); } if (all(a == z)) { z = a.yzx; }
-  let b = vec3f(1) - a - z; let v0 = mesh_field(c * h, s.water); let v1 = mesh_field((c + a) * h, s.water); let v2 = mesh_field((c + a + b) * h, s.water); let v3 = mesh_field((c + 1.0) * h, s.water);
-  let g = a * (v1 - v0) + b * (v2 - v1) + z * (v3 - v2); var n = s.n; if (dot(g, g) > 1e-12) { n = normalize(g); } if (dot(n, s.d) > 0.0) { n = normalize(n - s.d * (dot(n, s.d) + 0.02)); }
-  // The drawn surface is smoother or rougher than the face; slide onto the face so edges come out straight.
-  let off = (v0 + dot(g, f)) / max(dot(g, g), 1e-12); q -= clamp(off * length(g), -0.6, 0.6) * g / max(length(g), 1e-6);
-  // Distance along the face to the nearest dividing plane, in pixels.
-  let px = V.px * s.t / max(-dot(n, s.d), 0.3) / h; var near = 1e3; let e = vec3f(1, -1, 0);
+  // Neither rock nor water: a dark background.
+  if (s.hasRock == 0.0 && !s.isWater) {
+    return vec3f(0.012, 0.016, 0.022);
+  }
+
+  // Position in units of solver cells, the cell it lies in, and the fractions within that cell.
+  let cellSize = params.dx;
+  var gridPosition = s.position / cellSize;
+  let cell = floor(gridPosition);
+  let f = gridPosition - cell;
+
+  // ---- The tetrahedron around the point ----
+
+  // Walk from the lower to the upper corner of the cell, one axis at a time, along the largest fraction first and the
+  // smallest last. The four corners passed on the way span the tetrahedron that contains the point.
+  var firstAxis = vec3f(1, 0, 0);
+  if (f.y > f.x && f.y >= f.z) {
+    firstAxis = vec3f(0, 1, 0);
+  } else if (f.z > f.x && f.z > f.y) {
+    firstAxis = vec3f(0, 0, 1);
+  }
+  var lastAxis = vec3f(0, 0, 1);
+  if (f.x < f.y && f.x < f.z) {
+    lastAxis = vec3f(1, 0, 0);
+  } else if (f.y <= f.x && f.y < f.z) {
+    lastAxis = vec3f(0, 1, 0);
+  }
+
+  // With equal fractions both tests can pick the same axis. Any other one will do as the last.
+  if (all(firstAxis == lastAxis)) {
+    lastAxis = firstAxis.yzx;
+  }
+  let middleAxis = vec3f(1) - firstAxis - lastAxis;
+
+  // ---- The flat face inside it ----
+
+  // The field at the four corners. Its change along each axis is the gradient of the linear field.
+  let value0 = mesh_field(cell * cellSize, s.isWater);
+  let value1 = mesh_field((cell + firstAxis) * cellSize, s.isWater);
+  let value2 = mesh_field((cell + firstAxis + middleAxis) * cellSize, s.isWater);
+  let value3 = mesh_field((cell + 1.0) * cellSize, s.isWater);
+  let gradient = firstAxis * (value1 - value0) + middleAxis * (value2 - value1) + lastAxis * (value3 - value2);
+  var faceNormal = s.normal;
+  if (dot(gradient, gradient) > 1e-12) {
+    faceNormal = normalize(gradient);
+  }
+
+  // A face can point slightly away from the eye although its pixel is visible. Tilt it back, so that it can be
+  // shaded.
+  if (dot(faceNormal, s.rayDirection) > 0.0) {
+    faceNormal = normalize(faceNormal - s.rayDirection * (dot(faceNormal, s.rayDirection) + 0.02));
+  }
+
+  // The drawn surface is smoother or rougher than the face. Slide the point onto the face, by at most 0.6 cells, so
+  // that the edges come out straight.
+  let planeOffset = (value0 + dot(gradient, f)) / max(dot(gradient, gradient), 1e-12);
+  gridPosition -= clamp(planeOffset * length(gradient), -0.6, 0.6) * gradient / max(length(gradient), 1e-6);
+
+  // ---- The lines ----
+
+  // Size of a pixel on the face, in cells. Faces seen at a flat angle are foreshortened, with a limit.
+  let pixelInCells = view.pixelSize * s.distance / max(-dot(faceNormal, s.rayDirection), 0.3) / cellSize;
+
+  // An edge is where the face meets one of the planes that divide space: x, y or z at a whole number (borders of
+  // cells), or x - y, y - z or x - z at a whole number (borders of tetrahedra). Find the nearest, measured along the
+  // face.
+  var edgeDistance = 1e3;
+  let e = vec3f(1, -1, 0);
   let planes = array<vec3f, 6>(e.xzz, e.zxz, e.zzx, e.xyz, e.zxy, e.xzy);
-  for (var i = 0; i < 6; i++) { let k = planes[i]; let u = dot(q, k); let slope = length(k - n * dot(k, n)); near = min(near, abs(u - round(u)) / max(slope, 0.08)); }
-  let line = (1.0 - step2(0.0, 0.62, near / px)) * step2(0.34, 0.08, px); // too dense to read far away
-  let lit = 0.35 + 0.25 * n.z + 0.55 * max(dot(n, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0);
-  let face = select(vec3f(0.150, 0.140, 0.130), vec3f(0.030, 0.200, 0.250), s.water); let wire = select(vec3f(0.62, 0.50, 0.36), vec3f(0.45, 0.92, 0.95), s.water);
-  return mix(face * lit, wire * (0.35 + 0.65 * lit), line * 0.7);
+  for (var i = 0; i < 6; i++) {
+    let plane = planes[i];
+    let coordinate = dot(gridPosition, plane);
+    let slope = length(plane - faceNormal * dot(plane, faceNormal));
+    edgeDistance = min(edgeDistance, abs(coordinate - round(coordinate)) / max(slope, 0.08));
+  }
+
+  // Lines a little over a pixel wide with soft edges. They fade out where cells shrink to a few pixels, because they
+  // would merge into a solid colour there.
+  let line = (1.0 - smooth_ramp(0.0, 0.62, edgeDistance / pixelInCells)) * smooth_ramp(0.34, 0.08, pixelInCells);
+
+  // ---- Colour ----
+
+  // Light from above plus a lamp at the upper left, as in the Clay view. Brown for rock, teal for water.
+  let light = 0.35 + 0.25 * faceNormal.z + 0.55 * max(dot(faceNormal, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0);
+  let faceColor = select(vec3f(0.150, 0.140, 0.130), vec3f(0.030, 0.200, 0.250), s.isWater);
+  let lineColor = select(vec3f(0.62, 0.50, 0.36), vec3f(0.45, 0.92, 0.95), s.isWater);
+  return mix(faceColor * light, lineColor * (0.35 + 0.65 * light), line * 0.7);
 }

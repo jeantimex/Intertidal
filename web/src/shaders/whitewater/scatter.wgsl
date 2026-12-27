@@ -1,11 +1,65 @@
-// Foam per area (raft pressure) and bubbles per volume (milky water).
-struct Dif { x: vec3f, life: f32, v: vec3f, bits: u32 }
-@group(0) @binding(0) var<uniform> P: Params;
-@group(0) @binding(1) var<storage, read> dif: array<Dif>;
-@group(0) @binding(2) var<storage, read_write> acc: array<atomic<u32>>; // raft cells, then volume cells
-@group(0) @binding(3) var<storage, read_write> spot: array<vec4f>; // one visible bubble per raft cell: position, radius
-@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) g: vec3u) {
-  let i = g.x + g.y * 65536u; if (i >= P.maxD) { return; } let q = dif[i]; if (q.life <= 0.0) { return; } let k = q.bits & 3u;
-  if (k == 1u) { let c = vec2u(q.x.xy / P.foamCell); atomicAdd(&acc[c.y * P.fn_.x + c.x], 1u); let r = dome_radius(q.bits >> 2u, q.life); if (r > 0.0) { spot[c.y * P.fn_.x + c.x] = vec4f(q.x, r); } }
-  if (k == 2u) { let c = vec3u(q.x * P.invDx * 0.5); atomicAdd(&acc[P.fn_.x * P.fn_.y + (c.y * P.wn.x + c.x) * P.wn.z + c.z], 1u); }
+/*
+ * Counts whitewater on two grids: foam per area and bubbles per volume.
+ *
+ * When:   every step, after emit.wgsl. The CPU clears both outputs first.
+ * Input:  whitewater.
+ * Output: whitewaterCounts. Foam per map cell feeds the foam map (raft.wgsl), which decides how foam spreads and
+ *         holds together. Bubbles per volume cell become the milky colour of the water (volume.wgsl). bubbleSpots,
+ *         with which visible bubbles keep each other at a distance (diffuse.wgsl).
+ */
+
+/// A particle of whitewater: spray, foam or a bubble.
+struct Whitewater {
+  position: vec3f, // metres
+  life: f32, // what is left of its life; 0 or less marks a free slot
+  velocity: vec3f, // m/s
+  bits: u32, // lowest two bits: kind (0 spray, 1 foam, 2 bubble); above them a random id
+}
+
+/// Simulation parameters (common.wgsl).
+@group(0) @binding(0) var<uniform> params: Params;
+/// All whitewater particles.
+@group(0) @binding(1) var<storage, read> whitewater: array<Whitewater>;
+/// Counters: first all cells of the flat foam map, then all cells of the coarse volume grid.
+@group(0) @binding(2) var<storage, read_write> whitewaterCounts: array<atomic<u32>>;
+/// One visible bubble per foam map cell: position, and radius in w (0 = none).
+@group(0) @binding(3) var<storage, read_write> bubbleSpots: array<vec4f>;
+
+/// Add one particle to the grid of its kind. Spray is in the air and counts nowhere.
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) invocation: vec3u) {
+  // The long list is dispatched in rows of 65536 (see `linear` in gpu.ts).
+  let index = invocation.x + invocation.y * 65536u;
+  if (index >= params.maxWhitewater) {
+    return;
+  }
+
+  let particle = whitewater[index];
+  if (particle.life <= 0.0) {
+    return;
+  }
+
+  let kind = particle.bits & 3u;
+
+  if (kind == 1u) {
+    let cell = vec2u(particle.position.xy / params.foamMapCell);
+    atomicAdd(&whitewaterCounts[cell.y * params.foamMapSize.x + cell.x], 1u);
+
+    // If several visible bubbles share a cell, the last one written stays. Neighbours do not need to know them all.
+    let radius = dome_radius(particle.bits >> 2u, particle.life);
+    if (radius > 0.0) {
+      bubbleSpots[cell.y * params.foamMapSize.x + cell.x] = vec4f(particle.position, radius);
+    }
+  }
+
+  if (kind == 2u) {
+    // Cells of the volume grid are twice as wide as solver cells, hence the factor 0.5.
+    let cell = vec3u(particle.position * params.invDx * 0.5);
+    atomicAdd(
+      &whitewaterCounts[params.foamMapSize.x * params.foamMapSize.y
+        + (cell.y * params.volumeSize.x + cell.x) * params.volumeSize.z
+        + cell.z],
+      1u,
+    );
+  }
 }

@@ -1,31 +1,133 @@
-// Particles -> fine density grid (x-fastest so it can be copied into a texture). Like p2g, each workgroup adds up a window of
-// the grid locally before writing it.
-struct Pos { x: vec3f, id: u32 }
-@group(0) @binding(0) var<uniform> P: Params;
-@group(0) @binding(1) var<storage, read> pos: array<Pos>;
-@group(0) @binding(2) var<storage, read> fill: array<f32>;
-@group(0) @binding(3) var<storage, read_write> dens: array<atomic<u32>>;
-const SIZE = 16; // one sorting block is 8 voxels wide; the kernel and drift reach 4 further
-var<workgroup> near: array<atomic<u32>, 3840>; // 16 x 16 x 15: leaves room for the other shared variables in 16 KiB
-var<workgroup> start: vec3i;
-var<workgroup> used: atomic<u32>;
-@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) g: vec3u, @builtin(local_invocation_index) li: u32) {
-  let i = g.x + g.y * 65536u; var q = vec3f(-1); if (i < P.maxP) { q = pos[i].x; }
-  if (li == 128u) { start = vec3i(vec3u(max(q, vec3f(0)) * P.invDx * 0.25) * 8u) - 4; } let from_ = workgroupUniformLoad(&start);
-  var go = q.x > 0.0; if (go) { let c = vec3u(q * P.invDx); go = fill[(c.y * P.n.x + c.x) * P.n.z + c.z] <= 0.985; } // buried ones: filled in by resolve
-  if (go) {
-    let p = q / P.vox - 0.5; let lo = vec3i(ceil(p - 2.5)); let ih = 1.0 / 6.25; let r = lo - from_; let local = all(r >= vec3i(0)) && all(r < vec3i(SIZE - 4, SIZE - 4, SIZE - 5)); if (local) { atomicStore(&used, 1u); }
-    for (var z = 0; z < 5; z++) { let dz = f32(lo.z + z) - p.z; for (var y = 0; y < 5; y++) {
-      let dy = f32(lo.y + y) - p.y; if (1.0 - (dy * dy + dz * dz) * ih <= 0.0) { continue; } let yz = lo.yz + vec2i(y, z); if (any(yz < vec2i(0)) || any(yz >= vec2i(P.rn.yz))) { continue; }
-      let row = (u32(yz.y) * P.rn.y + u32(yz.x)) * P.rn.x; let own = ((r.z + z) * SIZE + r.y + y) * SIZE + r.x;
-      for (var x = 0; x < 5; x++) {
-        let vx = lo.x + x; let d = vec3f(f32(vx) - p.x, dy, dz); let t = 1.0 - dot(d, d) * ih; if (t <= 0.0 || vx < 0 || vx >= i32(P.rn.x)) { continue; }
-        let v = u32(t * t * t * 4096.0); if (local) { atomicAdd(&near[own + x], v); } else { atomicAdd(&dens[row + u32(vx)], v); }
-      }
-    } }
+/*
+ * First step from particles to a visible surface: every particle adds a soft blob to a fine density grid.
+ *
+ * When:   once per drawn frame, first of the surface passes. The CPU clears densitySums before.
+ * Input:  particles, fillLevels. Output: densitySums, with x fastest so that it can be copied into a texture later.
+ *
+ * Particles are sorted by place (sort.wgsl), so the 256 of one workgroup lie close together. As in p2g.wgsl, each
+ * workgroup first adds up its own window of the grid in fast local memory, and then writes that once. That saves most
+ * of the slow atomic additions to the shared buffer. Sums are integers, so the result does not depend on the order.
+ */
+
+/// A particle of the liquid.
+struct Particle {
+  position: vec3f, // metres; x <= 0 marks a free slot
+  id: u32, // random number that stays with the particle, not used here
+}
+
+/// Simulation parameters (common.wgsl).
+@group(0) @binding(0) var<uniform> params: Params;
+/// All liquid particles.
+@group(0) @binding(1) var<storage, read> particles: array<Particle>;
+/// Smoothed share of each solver cell that is filled with water.
+@group(0) @binding(2) var<storage, read> fillLevels: array<f32>;
+/// The result: one integer per voxel, 4096 = the peak of one blob.
+@group(0) @binding(3) var<storage, read_write> densitySums: array<atomic<u32>>;
+
+/// Edge of the window in voxels. One sorting block is 8 voxels wide; the blob and some drift reach 4 further on each
+/// side.
+const SIZE = 16;
+
+/// The window. 16 x 16 x 15 leaves room for the other shared variables within the 16 KiB that WebGPU guarantees.
+var<workgroup> windowSums: array<atomic<u32>, 3840>;
+/// Voxel at the window's lowest corner.
+var<workgroup> windowStart: vec3i;
+/// 1 as soon as any particle has written to the window.
+var<workgroup> windowUsed: atomic<u32>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) invocation: vec3u, @builtin(local_invocation_index) localIndex: u32) {
+  // --- Load ---
+
+  // The long list is dispatched in rows of 65536 (see `linear` in gpu.ts).
+  let index = invocation.x + invocation.y * 65536u;
+  var position = vec3f(-1);
+  if (index < params.maxParticles) {
+    position = particles[index].position;
   }
-  workgroupBarrier(); if (atomicLoad(&used) == 0u) { return; }
-  for (var k = i32(li); k < SIZE * SIZE * (SIZE - 1); k += 256) {
-    let v = atomicLoad(&near[k]); if (v == 0u) { continue; } let s = vec3u(vec3i(k % SIZE, (k / SIZE) % SIZE, k / (SIZE * SIZE)) + from_); atomicAdd(&dens[(s.z * P.rn.y + s.y) * P.rn.x + s.x], v);
+
+  // The particle in the middle of the workgroup decides where the window lies: around its sorting block of 4³ cells.
+  if (localIndex == 128u) {
+    windowStart = vec3i(vec3u(max(position, vec3f(0)) * params.invDx * 0.25) * 8u) - 4;
+  }
+  let windowOrigin = workgroupUniformLoad(&windowStart);
+
+  // Skip free slots, and particles deep in the water: resolve.wgsl fills those places in from the fill level.
+  var needed = position.x > 0.0;
+  if (needed) {
+    let cell = vec3u(position * params.invDx);
+    needed = fillLevels[(cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z] <= 0.985;
+  }
+
+  // --- Add the blob ---
+
+  if (needed) {
+    // Position in voxels, relative to voxel centres. The blob has a radius of 2.5 voxels and so touches 5 along each
+    // axis.
+    let voxelPosition = position / params.voxel - 0.5;
+    let firstVoxel = vec3i(ceil(voxelPosition - 2.5));
+    let invRadiusSquared = 1.0 / 6.25;
+
+    // Particles drift between two sorts. One whose blob does not fit into the window writes to the grid directly.
+    let inWindow = firstVoxel - windowOrigin;
+    let fits = all(inWindow >= vec3i(0)) && all(inWindow < vec3i(SIZE - 4, SIZE - 4, SIZE - 5));
+    if (fits) {
+      atomicStore(&windowUsed, 1u);
+    }
+
+    for (var z = 0; z < 5; z++) {
+      let dz = f32(firstVoxel.z + z) - voxelPosition.z;
+      for (var y = 0; y < 5; y++) {
+        let dy = f32(firstVoxel.y + y) - voxelPosition.y;
+
+        // The whole row along x is out of reach.
+        if (1.0 - (dy * dy + dz * dz) * invRadiusSquared <= 0.0) {
+          continue;
+        }
+        let rowYZ = firstVoxel.yz + vec2i(y, z);
+        if (any(rowYZ < vec2i(0)) || any(rowYZ >= vec2i(params.surfaceSize.yz))) {
+          continue;
+        }
+
+        // Start of this row in the grid and in the window.
+        let gridRow = (u32(rowYZ.y) * params.surfaceSize.y + u32(rowYZ.x)) * params.surfaceSize.x;
+        let windowRow = ((inWindow.z + z) * SIZE + inWindow.y + y) * SIZE + inWindow.x;
+
+        for (var x = 0; x < 5; x++) {
+          let voxelX = firstVoxel.x + x;
+          let offset = vec3f(f32(voxelX) - voxelPosition.x, dy, dz);
+          let falloff = 1.0 - dot(offset, offset) * invRadiusSquared;
+          if (falloff <= 0.0 || voxelX < 0 || voxelX >= i32(params.surfaceSize.x)) {
+            continue;
+          }
+
+          // Blob shape (1 - r²/R²)³, as a fixed-point number: smooth in the middle and at the rim, and needs no root.
+          let amount = u32(falloff * falloff * falloff * 4096.0);
+          if (fits) {
+            atomicAdd(&windowSums[windowRow + x], amount);
+          } else {
+            atomicAdd(&densitySums[gridRow + u32(voxelX)], amount);
+          }
+        }
+      }
+    }
+  }
+
+  // --- Write the window to the grid ---
+
+  // Wait until everyone in the workgroup has added its part.
+  workgroupBarrier();
+  if (atomicLoad(&windowUsed) == 0u) {
+    return;
+  }
+
+  // The 256 invocations share the window among them, each taking every 256th entry.
+  for (var entry = i32(localIndex); entry < SIZE * SIZE * (SIZE - 1); entry += 256) {
+    let amount = atomicLoad(&windowSums[entry]);
+    if (amount == 0u) {
+      continue;
+    }
+    let voxel = vec3u(vec3i(entry % SIZE, (entry / SIZE) % SIZE, entry / (SIZE * SIZE)) + windowOrigin);
+    atomicAdd(&densitySums[(voxel.z * params.surfaceSize.y + voxel.y) * params.surfaceSize.x + voxel.x], amount);
   }
 }

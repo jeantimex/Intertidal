@@ -1,30 +1,118 @@
-// The rock formula is only accurate close to the surface. Beside a cliff it reports the drop to the sea bed instead of the
-// wall next to it, and rays step straight through. This measures real clearance on a grid of half the resolution.
-struct Slab { origin: vec3f, vox: f32, size: vec3u, z0: u32 }
-@group(0) @binding(0) var<uniform> S: Slab;
-@group(0) @binding(1) var rockTex: texture_3d<f32>;
+/*
+ * Turns the baked rock values into distances that are safe to step along.
+ *
+ * The problem: rays move through the rock volume by sphere tracing. At each point they read the distance to the
+ * nearest rock and jump that far, which is safe only if the value is never larger than the real distance. The rock
+ * formula is accurate only close to the surface. Beside a cliff it reports the drop to the sea bed instead of the
+ * wall next to it, and rays would step straight through that wall.
+ *
+ * The cure: measure the real clearance on a grid of half the resolution, and cap the baked values with it.
+ *   1. `seed`   reads how close each coarse cell comes to rock.
+ *   2. `spread` passes distances on to neighbours, with strides of 16, 8, 4, 2, 1 and 1 cells (as in jump flooding).
+ *   3. `limit`  takes the smaller of baked value and measured clearance.
+ *
+ * The three run twice when the rock is baked: once for the open side and once for the inside (see SIDE). `npm run
+ * check` verifies that no value ends up more than 4 voxels too large.
+ */
+
+/// Which part of the volume `limit` is working on. The same layout as in bake.wgsl.
+struct Slab {
+  /// World position of the volume's lower corner, in metres. Not needed here.
+  origin: vec3f,
+  /// Edge length of a voxel, in metres.
+  voxel: f32,
+  /// Number of voxels of the whole volume along x, y and z.
+  size: vec3u,
+  /// Index of the slab's lowest slice within the whole volume.
+  firstSlice: u32,
+}
+
+/// Which part of the volume `limit` is working on.
+@group(0) @binding(0) var<uniform> slab: Slab;
+
+/// The baked volume so far: signed distance in metres, negative inside rock.
+@group(0) @binding(1) var rockTexture: texture_3d<f32>;
+
+/// Clearance of every coarse cell from the previous pass, in metres. The two buffers swap roles after each pass.
 @group(0) @binding(2) var<storage, read_write> src: array<f32>;
+
+/// Clearance of every coarse cell as written by this pass.
 @group(0) @binding(3) var<storage, read_write> dst: array<f32>;
+
+/// The capped slab as 16-bit floats, two voxels to a word, ready for the copy into the texture.
 @group(0) @binding(4) var<storage, read_write> packed: array<u32>;
+
+/// How many cells away `spread` looks for its neighbours.
 override STRIDE: i32 = 1;
-override SIDE: f32 = 1.0; // 1 measures the open side, -1 the inside; the solver averages across the surface, so both must be right
-fn at(c: vec3i, n: vec3i) -> u32 { return u32((c.z * n.y + c.y) * n.x + c.x); }
-@compute @workgroup_size(4, 4, 4) fn seed(@builtin(global_invocation_id) g: vec3u) {
-  let c = vec3i(g); let n = vec3i(S.size / 2u); if (any(c >= n)) { return; }
-  var d = 1e3; for (var i = 0; i < 8; i++) { d = min(d, SIDE * textureLoad(rockTex, c * 2 + vec3i(i & 1, (i >> 1u) & 1, i >> 2u), 0).r); }
-  dst[at(c, n)] = max(d, 0.0);
+
+/// 1 measures the open side, -1 the inside of the rock. Both have to be right, because the solver averages distances
+/// across the surface when it works out how much of a cell is open.
+override SIDE: f32 = 1.0;
+
+/// Position of a coarse cell in the clearance buffers: x fastest, then y, then z.
+fn cell_index(cell: vec3i, gridSize: vec3i) -> u32 {
+  return u32((cell.z * gridSize.y + cell.y) * gridSize.x + cell.x);
 }
-@compute @workgroup_size(4, 4, 4) fn spread(@builtin(global_invocation_id) g: vec3u) {
-  let c = vec3i(g); let n = vec3i(S.size / 2u); if (any(c >= n)) { return; }
-  var d = src[at(c, n)];
-  for (var i = 0; i < 27; i++) {
-    let o = (vec3i(i % 3, (i / 3) % 3, i / 9) - 1) * STRIDE; let q = c + o; if (any(q < vec3i(0)) || any(q >= n)) { continue; }
-    d = min(d, src[at(q, n)] + length(vec3f(o)) * 2.0 * S.vox);
+
+/// Start value: how close the 2 x 2 x 2 voxels of a coarse cell come to the surface, seen from the chosen side.
+@compute @workgroup_size(4, 4, 4)
+fn seed(@builtin(global_invocation_id) id: vec3u) {
+  let cell = vec3i(id);
+  let gridSize = vec3i(slab.size / 2u);
+  if (any(cell >= gridSize)) {
+    return;
   }
-  dst[at(c, n)] = d;
+
+  var closest = 1e3;
+  for (var i = 0; i < 8; i++) {
+    // The bits of i pick one of the eight voxels.
+    closest = min(closest, SIDE * textureLoad(rockTexture, cell * 2 + vec3i(i & 1, (i >> 1u) & 1, i >> 2u), 0).r);
+  }
+
+  // A cell that contains rock (or, on the inside, open space) has no clearance at all.
+  dst[cell_index(cell, gridSize)] = max(closest, 0.0);
 }
-fn capped(p: vec3i, n: vec3i) -> f32 { let d = SIDE * textureLoad(rockTex, p, 0).r; return SIDE * min(d, src[at(p / 2, n)] + 3.5 * S.vox); } // cells count from their nearest corner
-@compute @workgroup_size(8, 8, 1) fn limit(@builtin(global_invocation_id) g: vec3u) {
-  let p = vec3i(i32(g.x) * 2, i32(g.y), i32(g.z + S.z0)); let n = vec3i(S.size / 2u);
-  packed[(g.z * S.size.y + g.y) * (S.size.x / 2u) + g.x] = pack2x16float(vec2f(capped(p, n), capped(p + vec3i(1, 0, 0), n)));
+
+/// One round of passing distances on. If a neighbour is known to be d away from rock, this cell is at most d plus the
+/// way to that neighbour away. Long strides first and short ones last carry this across the whole grid in a few
+/// rounds.
+@compute @workgroup_size(4, 4, 4)
+fn spread(@builtin(global_invocation_id) id: vec3u) {
+  let cell = vec3i(id);
+  let gridSize = vec3i(slab.size / 2u);
+  if (any(cell >= gridSize)) {
+    return;
+  }
+
+  var closest = src[cell_index(cell, gridSize)];
+  for (var i = 0; i < 27; i++) {
+    // The 27 combinations of -1, 0 and 1 along the three axes, STRIDE cells apart.
+    let offset = (vec3i(i % 3, (i / 3) % 3, i / 9) - 1) * STRIDE;
+    let neighbour = cell + offset;
+    if (any(neighbour < vec3i(0)) || any(neighbour >= gridSize)) {
+      continue;
+    }
+
+    // A coarse cell is two voxels wide, hence the factor 2.
+    closest = min(closest, src[cell_index(neighbour, gridSize)] + length(vec3f(offset)) * 2.0 * slab.voxel);
+  }
+  dst[cell_index(cell, gridSize)] = closest;
+}
+
+/// The baked value of a voxel, but no larger than the measured clearance. The sign of the chosen side is kept.
+///
+/// The allowance of 3.5 voxels is there because clearance is only known per coarse cell, and a cell counts from its
+/// nearest corner. Without it, correct values would be cut as well.
+fn capped(voxelIndex: vec3i, gridSize: vec3i) -> f32 {
+  let baked = SIDE * textureLoad(rockTexture, voxelIndex, 0).r;
+  return SIDE * min(baked, src[cell_index(voxelIndex / 2, gridSize)] + 3.5 * slab.voxel);
+}
+
+/// Last pass: write the capped values of one slab. Each invocation handles two voxels, which share a word.
+@compute @workgroup_size(8, 8, 1)
+fn limit(@builtin(global_invocation_id) id: vec3u) {
+  let voxelIndex = vec3i(i32(id.x) * 2, i32(id.y), i32(id.z + slab.firstSlice));
+  let gridSize = vec3i(slab.size / 2u);
+  packed[(id.z * slab.size.y + id.y) * (slab.size.x / 2u) + id.x] =
+    pack2x16float(vec2f(capped(voxelIndex, gridSize), capped(voxelIndex + vec3i(1, 0, 0), gridSize)));
 }

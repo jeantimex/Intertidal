@@ -1,19 +1,161 @@
-// Picks the view for each pixel. Every view lives in its own file and only sees a Surf.
-@fragment fn main(@builtin(position) fc: vec4f) -> @location(0) vec4f {
-  let ip = vec2i(fc.xy); let d = ray(fc.xy); let nn = textureLoad(tN, ip, 0); let water = nn.w > 0.5; let tr = textureLoad(tRock, ip, 0).r; let misc = textureLoad(tMisc, ip, 0);
-  var t = tr; if (water) { t = textureLoad(tT, ip, 0).r; } let pos = V.eye + d * t; let n = nn.xyz; let near = t < 30.0;
-  let raw = textureLoad(tFoam, ip, 0); let foam = raw.r; let wide = textureSampleLevel(tWide, lin, fc.xy / V.res, 0.0).r; var a = 0.0; var nf = n;
-  if (near && foam > 0.02) { let e = 1.0 + 0.22 * noise(pos * 210.0) + 0.12 * noise(pos * 520.0); // One sheet where foam is dense. As it thins, holes open where the specks have drifted apart, and the last of it is a faint film.
-    let body = step2(0.45, 1.30, wide); let fine = step2(0.28, 0.72, foam * e); a = mix(fine, 1.0, body) * select(0.6, 1.0, water); }
-  if (water && !inside_box(pos.xy)) { let p = vec3f(pos.xy - DIR * 0.45 * V.time, V.time * 0.05) * 5.0; let q = p + noise(p * 1.3) * 0.7; a = max(a, step2(0.55, 1.0, (1.0 - abs(noise(q * 1.7) * 2.2)) * 0.65 + (1.0 - abs(noise(q * 4.3 + 3.0) * 2.2)) * 0.45) * step2(-0.05, 0.35, fbm(p * 0.6 + 20.0, 3)) * step2(-0.3, 0.3, noise(pos * 180.0)) * 0.9); }
-  if (a > 0.0) {
-    let s = V.px * t * 2.0; let g = vec2f(hgt(ip + vec2i(1, 0)) - hgt(ip - vec2i(1, 0)), hgt(ip - vec2i(0, 1)) - hgt(ip + vec2i(0, 1))) / s; let b0 = noise(pos * 330.0) + 0.6 * noise(pos * 800.0); let ex = pos + V.right * 5e-4; let ey = pos + V.up * 5e-4;
-    let bx = vec2f(noise(ex * 330.0) + 0.6 * noise(ex * 800.0) - b0, noise(ey * 330.0) + 0.6 * noise(ey * 800.0) - b0) * 0.6; let k = clamp(g + bx, vec2f(-1.6), vec2f(1.6)); nf = normalize(select(vec3f(0, 0, 1), n, water) - V.right * k.x - V.up * k.y);
+/*
+ * Final shading of a frame, once per pixel: collects what is known about the visible surface and hands it to a view.
+ *
+ * Every view lives in its own file and only sees a `Surf`, so changing one view cannot break another. With the
+ * comparison split, pixels left of the line show Beauty and pixels right of it the chosen view.
+ *
+ * Input: the textures of the earlier passes (see surf.wgsl). Output: linear colour for post.wgsl, with the amount of
+ * foam in alpha. Single droplets are drawn on top afterwards. Numbers without an explanation were tuned by eye.
+ */
+
+/// Builds the `Surf` for one pixel and lets the view in charge turn it into a colour.
+@fragment
+fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
+  // ---- The visible surface: water if there is any, else rock or background ----
+
+  let pixel = vec2i(fragCoord.xy);
+  let rayDirection = pixel_ray(fragCoord.xy);
+  let waterNormal = textureLoad(normalTexture, pixel, 0);
+  let isWater = waterNormal.w > 0.5;
+  let rockDistance = textureLoad(rockDepthTexture, pixel, 0).r;
+  let misc = textureLoad(miscTexture, pixel, 0);
+  var surfaceDistance = rockDistance;
+  if (isWater) {
+    surfaceDistance = textureLoad(depthTexture, pixel, 0).r;
   }
-  let sheet = a; let ns = nf; let cap = textureLoad(tDome, ip, 0); let dome = step2(0.6, 4.0, (floor(cap.w) - 1.0) * 0.5); if (cap.w > 0.0) { let rim = 1.0 - max(dot(cap.xyz, -d), 0.0); a = max(a * 0.92, 0.10 + 0.75 * rim * rim + 0.35 * step2(0.05, 0.5, wide)); a = min(a, 1.0); nf = normalize(mix(nf, cap.xyz, 0.35 + 0.65 * dome)); }
-  let s = Surf(pos, t, d, a, n, wide, nf, misc.g, ip, water, near, misc.r, misc.b, fc.xy, dome, sheet, ns, foam, fract(cap.w) / 0.9, raw.a); var c: vec3f;
-  switch (i32(mode_at(fc.xy))) {
-    case 1: { c = view_clay(s); } case 2: { c = view_particles(s); } case 3: { c = view_wetness(s); } case 4: { c = view_mesh(s); } default: { c = view_beauty(s); }
+  let position = view.eye + rayDirection * surfaceDistance;
+  let normal = waterNormal.xyz;
+  let isNear = surfaceDistance < 30.0;
+
+  // ---- Fine foam ----
+
+  let foam = textureLoad(foamTexture, pixel, 0);
+  let foamDensity = foam.r;
+  let foamWide = textureSampleLevel(foamWideTexture, linearSampler, fragCoord.xy / view.resolution, 0.0).r;
+  var opacity = 0.0;
+  var foamNormal = normal;
+  if (isNear && foamDensity > 0.02) {
+    // One sheet where foam is dense. As it thins, holes open where the specks have drifted apart, and the last of it
+    // is a faint film. The noise makes the edges of the holes irregular.
+    let edgeNoise = 1.0 + 0.22 * noise(position * 210.0) + 0.12 * noise(position * 520.0);
+    let sheet = smooth_ramp(0.45, 1.30, foamWide);
+    let specks = smooth_ramp(0.28, 0.72, foamDensity * edgeNoise);
+
+    // Foam left behind on rock is thinner than foam on water.
+    opacity = mix(specks, 1.0, sheet) * select(0.6, 1.0, isWater);
   }
-  return vec4f(min(c, vec3f(14)), min(s.foam, 1.0)); // alpha: how much foam, for sharpening
+
+  // Outside the simulated box there are no foam particles. Paint a drifting net of foam streaks instead. It matches
+  // the foam that the simulation lets in from the open sea (`lace` in emit.wgsl), so the border does not show.
+  if (isWater && !inside_box(position.xy)) {
+    // Drifts with the waves at 0.45 m/s and changes slowly over time.
+    let p = vec3f(position.xy - WAVE_DIRECTION * 0.45 * view.time, view.time * 0.05) * 5.0;
+    let warped = p + noise(p * 1.3) * 0.7;
+
+    // 1 - |noise| peaks where the noise passes through zero, which draws thin lines. Two sizes of them make the net.
+    // The next noise limits it to patches, and the last one breaks it up into specks.
+    opacity =
+      max(
+        opacity,
+        smooth_ramp(
+          0.55,
+          1.0,
+          (1.0 - abs(noise(warped * 1.7) * 2.2)) * 0.65 + (1.0 - abs(noise(warped * 4.3 + 3.0) * 2.2)) * 0.45,
+        )
+          * smooth_ramp(-0.05, 0.35, fbm(p * 0.6 + 20.0, 3))
+          * smooth_ramp(-0.3, 0.3, noise(position * 180.0))
+          * 0.9,
+      );
+  }
+
+  // Normal of the foam: the slope of its height across the picture, plus a fine bumpiness.
+  if (opacity > 0.0) {
+    // Distance in space between the pixels to the left and right, in metres. Height difference over it is the slope.
+    let spacing = view.pixelSize * surfaceDistance * 2.0;
+    let heightSlope =
+      vec2f(
+        foam_height(pixel + vec2i(1, 0)) - foam_height(pixel - vec2i(1, 0)),
+        foam_height(pixel - vec2i(0, 1)) - foam_height(pixel + vec2i(0, 1)),
+      ) / spacing;
+
+    // The bumps come from noise fixed in space, compared half a millimetre to the right and up.
+    let bumpHere = noise(position * 330.0) + 0.6 * noise(position * 800.0);
+    let toRight = position + view.right * 5e-4;
+    let above = position + view.up * 5e-4;
+    let bumpSlope =
+      vec2f(
+        noise(toRight * 330.0) + 0.6 * noise(toRight * 800.0) - bumpHere,
+        noise(above * 330.0) + 0.6 * noise(above * 800.0) - bumpHere,
+      ) * 0.6;
+
+    // Tilt the normal of the water, or straight up for foam on rock. The limit avoids normals that lie flat.
+    let tilt = clamp(heightSlope + bumpSlope, vec2f(-1.6), vec2f(1.6));
+    foamNormal = normalize(select(vec3f(0, 0, 1), normal, isWater) - view.right * tilt.x - view.up * tilt.y);
+  }
+
+  // Remember the fine foam by itself before visible bubbles are added.
+  let sheetOpacity = opacity;
+  let sheetNormal = foamNormal;
+
+  // ---- Visible bubbles ----
+
+  // domes.wgsl packs w as 1 + twice the radius in whole pixels, plus 0.9 times the milkiness as the fraction. Bubbles
+  // fade in between a radius of 0.6 and 4 pixels.
+  let bubble = textureLoad(domeTexture, pixel, 0);
+  let dome = smooth_ramp(0.6, 4.0, (floor(bubble.w) - 1.0) * 0.5);
+  if (bubble.w > 0.0) {
+    // A bubble is a thin shell. Towards its rim the ray passes through more of it, so it looks denser there.
+    let rim = 1.0 - max(dot(bubble.xyz, -rayDirection), 0.0);
+    opacity = max(opacity * 0.92, 0.10 + 0.75 * rim * rim + 0.35 * smooth_ramp(0.05, 0.5, foamWide));
+    opacity = min(opacity, 1.0);
+    foamNormal = normalize(mix(foamNormal, bubble.xyz, 0.35 + 0.65 * dome));
+  }
+
+  // ---- Hand over to the view ----
+
+  let surf =
+    Surf(
+      position,
+      surfaceDistance,
+      rayDirection,
+      opacity,
+      normal,
+      foamWide,
+      foamNormal,
+      misc.g,
+      pixel,
+      isWater,
+      isNear,
+      misc.r,
+      misc.b,
+      fragCoord.xy,
+      dome,
+      sheetOpacity,
+      sheetNormal,
+      foamDensity,
+      fract(bubble.w) / 0.9,
+      foam.a,
+    );
+  var color: vec3f;
+  switch (i32(view_mode_at(fragCoord.xy))) {
+    case 1: {
+      color = view_clay(surf);
+    }
+    case 2: {
+      color = view_particles(surf);
+    }
+    case 3: {
+      color = view_wetness(surf);
+    }
+    case 4: {
+      color = view_mesh(surf);
+    }
+    default: {
+      color = view_beauty(surf);
+    }
+  }
+
+  // The cap keeps extreme highlights from flooding the bloom. Alpha tells post.wgsl how much foam there is to
+  // sharpen.
+  return vec4f(min(color, vec3f(14)), min(surf.foamOpacity, 1.0));
 }

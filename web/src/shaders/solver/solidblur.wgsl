@@ -1,10 +1,35 @@
-// Drop rock features the solver cannot resolve, then derive open face fractions.
-@group(0) @binding(0) var<uniform> P: Params;
-@group(0) @binding(1) var<storage, read> A: array<f32>;
-@group(0) @binding(2) var<storage, read_write> B: array<f32>;
-fn at(q: vec3i) -> f32 { let c = vec3u(clamp(q, vec3i(0), vec3i(P.n) - 1)); return A[(c.y * P.n.x + c.x) * P.n.z + c.z]; }
-@compute @workgroup_size(4, 4, 8) fn blur(@builtin(global_invocation_id) g: vec3u) {
-  if (any(g >= P.n)) { return; } var s = 0.0;
-  for (var c = 0; c < 27; c++) { let o = vec3i(c % 3, c / 3 % 3, c / 9) - 1; let w = 2 - abs(o); s += at(vec3i(g) + o) * f32(w.x * w.y * w.z); }
-  B[(g.y * P.n.x + g.x) * P.n.z + g.z] = s / 64.0;
+/*
+ * Step 2 of 3 of preparing the rock for the solver. Runs twice, when a simulation is created.
+ *
+ * The drawn rock has bumps and cracks smaller than a cell. The solver cannot resolve those; they would only trap
+ * particles and give jagged faces. Two passes of a small blur remove them.
+ */
+
+@group(0) @binding(0) var<uniform> params: Params;
+/// Signed distance to the rock, metres.
+@group(0) @binding(1) var<storage, read> solidIn: array<f32>;
+/// The same, smoothed.
+@group(0) @binding(2) var<storage, read_write> solidOut: array<f32>;
+
+/// Distance at a grid point. Points outside the grid take the value at its edge.
+fn distance_at(point: vec3i) -> f32 {
+  let inside = vec3u(clamp(point, vec3i(0), vec3i(params.gridSize) - 1));
+  return solidIn[(inside.y * params.gridSize.x + inside.x) * params.gridSize.z + inside.z];
+}
+
+/// Average over the 3 x 3 x 3 neighbours with weights 1-2-1 along each axis. They add up to 4^3 = 64.
+@compute @workgroup_size(4, 4, 8)
+fn blur(@builtin(global_invocation_id) cell: vec3u) {
+  if (any(cell >= params.gridSize)) {
+    return;
+  }
+
+  var sum = 0.0;
+  for (var i = 0; i < 27; i++) {
+    // Count through the offsets -1..1 on all three axes.
+    let offset = vec3i(i % 3, i / 3 % 3, i / 9) - 1;
+    let weight = 2 - abs(offset);
+    sum += distance_at(vec3i(cell) + offset) * f32(weight.x * weight.y * weight.z);
+  }
+  solidOut[(cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z] = sum / 64.0;
 }

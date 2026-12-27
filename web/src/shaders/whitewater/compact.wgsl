@@ -1,31 +1,178 @@
-// Lists of airborne droplets and of foam/bubbles, with indirect draw arguments.
-struct Pos { x: vec3f, id: u32 }
-struct Motion { v: vec3f, ax: f32, a: vec2f, b: vec2f, bz: f32, cx: f32, c: vec2f } // velocity and its gradient, row by row
-struct Dif { x: vec3f, life: f32, v: vec3f, bits: u32 }
-struct Drop { x: vec3f, r: f32, v: vec3f, id: u32 }
-struct Draw { verts: u32, inst: atomic<u32>, a: u32, b: u32 }
-@group(0) @binding(0) var<uniform> P: Params;
-@group(0) @binding(1) var<storage, read> pos: array<Pos>;
-@group(0) @binding(2) var<storage, read> dif: array<Dif>;
-@group(0) @binding(3) var<storage, read> surf: array<f32>;
-@group(0) @binding(4) var<storage, read_write> drops: array<Drop>;
-@group(0) @binding(5) var<storage, read_write> foam: array<u32>;
-@group(0) @binding(6) var<storage, read_write> draw: array<Draw, 4>; // droplets, foam, a plain count of spray, visible bubbles
-@group(0) @binding(7) var<storage, read> mom: array<Motion>;
-@group(0) @binding(8) var<storage, read_write> domes: array<u32>;
-fn dens(x: vec3f) -> f32 { let c = min(vec3u(x / P.vox), P.rn - 1u); return surf[(c.z * P.rn.y + c.y) * P.rn.x + c.x]; }
-fn add(d: Drop) { let i = atomicAdd(&draw[0].inst, 1u); if (i < arrayLength(&drops)) { drops[i] = d; } else { atomicSub(&draw[0].inst, 1u); } }
-@compute @workgroup_size(256) fn liquid(@builtin(global_invocation_id) g: vec3u) {
-  let i = g.x + g.y * 65536u; if (i >= P.maxP) { return; } let q = pos[i]; if (q.x.x <= 0.0 || band(q.x.xy) > 0.5) { return; }
-  // Only what is clear of the water counts, and it fades in: particles in the surface hover around any single limit and would blink.
-  let o = 2.5 * P.vox; var near = max(dens(q.x), dens(q.x - vec3f(0, 0, o))); if (near > 0.2) { return; }
-  near = max(near, max(max(dens(q.x + vec3f(o, 0, 0)), dens(q.x - vec3f(o, 0, 0))), max(dens(q.x + vec3f(0, o, 0)), dens(q.x - vec3f(0, o, 0)))));
-  let clear = 1.0 - step2(0.05, 0.20, near); if (clear <= 0.02) { return; } let h = hash1(q.id); add(Drop(q.x, (0.5 + 2.2 * h * h * h) * 1e-3 * clear, mom[i].v, q.id));
+/*
+ * Collects what has to be drawn into compact lists, and counts it for the indirect draw calls.
+ *
+ * Particle buffers are mostly full of things that need no sprite: buried water, free slots, dead foam. The vertex
+ * shaders should not have to visit those. So these two kernels go over all particles once and append the interesting
+ * ones to lists:
+ *   liquid: water particles that have come clear of the surface, drawn as droplets
+ *   white:  spray (as droplets), foam and bubbles (as specks), and bubbles large enough to see (as domes)
+ *
+ * When:   once per drawn frame, at the end of Sim.surface(), after the surface density has been built.
+ * Input:  particles, motions, whitewater, surfaceDensity. Output: dropList, foamList, domeList and drawArgs.
+ * Before this runs, the CPU sets every instance count in drawArgs to zero.
+ */
+
+/// A particle of the liquid.
+struct Particle {
+  position: vec3f, // metres; x <= 0 marks a free slot
+  id: u32, // random number that stays with the particle
 }
-@compute @workgroup_size(256) fn white(@builtin(global_invocation_id) g: vec3u) {
-  let i = g.x + g.y * 65536u; if (i >= P.maxD) { return; } let q = dif[i]; if (q.life <= 0.0) { return; }
-  if ((q.bits & 3u) == 0u) { atomicAdd(&draw[2].inst, 1u); let h = hash1(q.bits >> 2u); add(Drop(q.x, (0.4 + 1.2 * h * h * h) * 1e-3, q.v, q.bits >> 2u)); } else {
-    foam[atomicAdd(&draw[1].inst, 1u)] = i;
-    if (dome_radius(q.bits >> 2u, q.life) > 0.0) { let k = atomicAdd(&draw[3].inst, 1u); if (k < arrayLength(&domes)) { domes[k] = i; } else { atomicSub(&draw[3].inst, 1u); } }
+
+/// Velocity of a liquid particle and its gradient, row by row. The odd grouping avoids padding: 48 bytes in total.
+struct Motion {
+  velocity: vec3f, // m/s
+  vxDx: f32, // change of x velocity along x, 1/s
+  vxDyz: vec2f, // change of x velocity along y and z
+  vyDxy: vec2f, // change of y velocity along x and y
+  vyDz: f32, // change of y velocity along z
+  vzDx: f32, // change of z velocity along x
+  vzDyz: vec2f, // change of z velocity along y and z
+}
+
+/// A particle of whitewater: spray, foam or a bubble.
+struct Whitewater {
+  position: vec3f, // metres
+  life: f32, // what is left of its life; 0 or less marks a free slot
+  velocity: vec3f, // m/s
+  bits: u32, // lowest two bits: kind (0 spray, 1 foam, 2 bubble); above them a random id
+}
+
+/// One droplet to draw (see drops.wgsl).
+struct Drop {
+  position: vec3f, // metres
+  radius: f32, // metres
+  velocity: vec3f, // m/s, for motion blur
+  id: u32, // random number for variation in size and brightness
+}
+
+/// Arguments of one indirect draw call, in the layout WebGPU prescribes.
+struct Draw {
+  vertexCount: u32, // 4 corners of a square, as a triangle strip; 0 for the plain count
+  instanceCount: atomic<u32>, // counted here
+  firstVertex: u32,
+  firstInstance: u32,
+}
+
+/// Simulation parameters (common.wgsl).
+@group(0) @binding(0) var<uniform> params: Params;
+/// All liquid particles.
+@group(0) @binding(1) var<storage, read> particles: array<Particle>;
+/// All whitewater particles.
+@group(0) @binding(2) var<storage, read> whitewater: array<Whitewater>;
+/// Smoothed density of the drawn surface, one value per voxel. 0 is air, 1 is inside water.
+@group(0) @binding(3) var<storage, read> surfaceDensity: array<f32>;
+/// Droplets to draw.
+@group(0) @binding(4) var<storage, read_write> dropList: array<Drop>;
+/// Indices into `whitewater` of all foam and bubbles.
+@group(0) @binding(5) var<storage, read_write> foamList: array<u32>;
+/// Four entries: droplets, foam, a plain count of spray (shown in the panel, never drawn), visible bubbles.
+@group(0) @binding(6) var<storage, read_write> drawArgs: array<Draw, 4>;
+/// Velocities of the liquid particles.
+@group(0) @binding(7) var<storage, read> motions: array<Motion>;
+/// Indices into `whitewater` of bubbles large enough to be drawn as spheres.
+@group(0) @binding(8) var<storage, read_write> domeList: array<u32>;
+
+/// Surface density of the voxel that contains `position`, without interpolation.
+fn density_at(position: vec3f) -> f32 {
+  let voxel = min(vec3u(position / params.voxel), params.surfaceSize - 1u);
+  return surfaceDensity[(voxel.z * params.surfaceSize.y + voxel.y) * params.surfaceSize.x + voxel.x];
+}
+
+/// Append a droplet to the list. When the list is full, the count is taken back, so the draw call never reads past
+/// the end.
+fn add_drop(drop: Drop) {
+  let slot = atomicAdd(&drawArgs[0].instanceCount, 1u);
+  if (slot < arrayLength(&dropList)) {
+    dropList[slot] = drop;
+  } else {
+    atomicSub(&drawArgs[0].instanceCount, 1u);
+  }
+}
+
+/// Liquid particles that fly free of the surface. The surface density is too coarse to show single drops, so without
+/// this a splash would vanish as soon as it broke up.
+@compute @workgroup_size(256)
+fn liquid(@builtin(global_invocation_id) invocation: vec3u) {
+  // The long list is dispatched in rows of 65536 (see `linear` in gpu.ts).
+  let index = invocation.x + invocation.y * 65536u;
+  if (index >= params.maxParticles) {
+    return;
+  }
+
+  // Skip free slots, and the band at the edge where waves are fed in: particles come and go there.
+  let particle = particles[index];
+  if (particle.position.x <= 0.0 || wave_band(particle.position.xy) > 0.5) {
+    return;
+  }
+
+  // Only what is clear of the water counts, and it fades in: particles in the surface hover around any single limit
+  // and would blink. Look at the particle's own voxel and below it first, which rejects nearly everything.
+  let offset = 2.5 * params.voxel;
+  var nearby = max(density_at(particle.position), density_at(particle.position - vec3f(0, 0, offset)));
+  if (nearby > 0.2) {
+    return;
+  }
+
+  // Then to the four sides.
+  nearby =
+    max(
+      nearby,
+      max(
+        max(density_at(particle.position + vec3f(offset, 0, 0)), density_at(particle.position - vec3f(offset, 0, 0))),
+        max(density_at(particle.position + vec3f(0, offset, 0)), density_at(particle.position - vec3f(0, offset, 0))),
+      ),
+    );
+
+  // 1 when nothing is around, falling to 0 at a density of 0.2.
+  let clearance = 1.0 - smooth_ramp(0.05, 0.20, nearby);
+  if (clearance <= 0.02) {
+    return;
+  }
+
+  // Radius from 0.5 to 2.7 mm. The cube of a random number makes small drops common and large ones rare.
+  let random = hash1(particle.id);
+  add_drop(
+    Drop(
+      particle.position,
+      (0.5 + 2.2 * random * random * random) * 1e-3 * clearance,
+      motions[index].velocity,
+      particle.id,
+    ),
+  );
+}
+
+/// Sort living whitewater into the lists by kind.
+@compute @workgroup_size(256)
+fn white(@builtin(global_invocation_id) invocation: vec3u) {
+  let index = invocation.x + invocation.y * 65536u;
+  if (index >= params.maxWhitewater) {
+    return;
+  }
+
+  let particle = whitewater[index];
+  if (particle.life <= 0.0) {
+    return;
+  }
+
+  if ((particle.bits & 3u) == 0u) {
+    // Spray: a droplet of 0.4 to 1.6 mm radius, again mostly small.
+    atomicAdd(&drawArgs[2].instanceCount, 1u);
+    let random = hash1(particle.bits >> 2u);
+    add_drop(
+      Drop(particle.position, (0.4 + 1.2 * random * random * random) * 1e-3, particle.velocity, particle.bits >> 2u),
+    );
+  } else {
+    // Foam and bubbles. This list has room for every whitewater particle, so it needs no check.
+    foamList[atomicAdd(&drawArgs[1].instanceCount, 1u)] = index;
+
+    // A few of them are bubbles large enough to see, and are drawn as spheres as well (domes.wgsl).
+    if (dome_radius(particle.bits >> 2u, particle.life) > 0.0) {
+      let slot = atomicAdd(&drawArgs[3].instanceCount, 1u);
+      if (slot < arrayLength(&domeList)) {
+        domeList[slot] = index;
+      } else {
+        atomicSub(&drawArgs[3].instanceCount, 1u);
+      }
+    }
   }
 }

@@ -1,3 +1,15 @@
-// For passes that run on listed blocks only (see blocks.wgsl): two workgroups per 8^3 block.
+/*
+ * Shared by the passes that run only on listed blocks (resolve, surfblur, surfpack); blocks.wgsl makes the list.
+ * Those passes are dispatched indirectly with (number of blocks, 2, 1) workgroups: two workgroups share one block of
+ * 8 x 8 x 8 voxels, each taking a half that is 4 voxels high.
+ */
+
+/// Blocks near water. Each entry packs the block's x, y and z into 10 bits each.
 @group(0) @binding(9) var<storage, read> blockList: array<u32>;
-fn block_org(w: vec3u) -> vec3u { let b = blockList[w.x]; return vec3u(b & 1023u, (b >> 10u) & 1023u, b >> 20u) * 8u + vec3u(0, 0, w.y * 4u); }
+
+/// First voxel that a workgroup is responsible for. `workgroup.x` picks the block, `workgroup.y` its lower or upper
+/// half.
+fn block_origin(workgroup: vec3u) -> vec3u {
+  let packed = blockList[workgroup.x];
+  return vec3u(packed & 1023u, (packed >> 10u) & 1023u, packed >> 20u) * 8u + vec3u(0, 0, workgroup.y * 4u);
+}

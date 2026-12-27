@@ -1,17 +1,81 @@
-@group(0) @binding(0) var<uniform> P: Params;
-@group(0) @binding(1) var<storage, read> dens: array<u32>;
-@group(0) @binding(2) var<storage, read> fill: array<f32>;
-@group(0) @binding(3) var<storage, read> solid: array<f32>;
-@group(0) @binding(4) var<storage, read_write> surf: array<f32>;
-fn tri(k: u32, p: vec3f) -> f32 {
-  let g = clamp(p, vec3f(0), vec3f(P.n) - 1.01); let i = vec3u(g); let f = g - vec3f(i); let b = (i.y * P.n.x + i.x) * P.n.z + i.z; let sx = P.n.z; let sy = P.n.x * P.n.z; var u: array<f32, 8>;
-  for (var q = 0u; q < 8u; q++) { let o = b + (q & 1u) * sx + ((q >> 1u) & 1u) * sy + (q >> 2u); if (k == 0u) { u[q] = fill[o]; } else { u[q] = solid[o]; } }
-  let z = mix(vec4f(u[0], u[1], u[2], u[3]), vec4f(u[4], u[5], u[6], u[7]), f.z); let y = mix(z.xz, z.yw, f.x); return mix(y.x, y.y, f.y);
+/*
+ * Turns the summed particle splats into a clean density between 0 (air) and 1 (water).
+ *
+ * When:   once per drawn frame, on listed blocks, after splat.wgsl and blocks.wgsl.
+ * Input:  densitySums, fillLevels, solidDistance. Output: surfaceDensity, not yet smoothed.
+ * Two repairs happen here: next to rock the density is raised, and deep water is filled in from the solver's grid.
+ */
+
+/// Simulation parameters (common.wgsl).
+@group(0) @binding(0) var<uniform> params: Params;
+/// Sums of the splats as integers, 4096 = the peak of one particle (splat.wgsl).
+@group(0) @binding(1) var<storage, read> densitySums: array<u32>;
+/// Smoothed share of each solver cell that is filled with water.
+@group(0) @binding(2) var<storage, read> fillLevels: array<f32>;
+/// Distance to the rock at the nodes of the solver grid, metres; negative inside it.
+@group(0) @binding(3) var<storage, read> solidDistance: array<f32>;
+/// The result, one value per voxel, x fastest.
+@group(0) @binding(4) var<storage, read_write> surfaceDensity: array<f32>;
+
+/// Interpolate a solver grid between its eight nearest values. `field` 0 is the fill level, 1 the distance to rock.
+/// `position` is in solver cells.
+fn sample_trilinear(field: u32, position: vec3f) -> f32 {
+  let gridPosition = clamp(position, vec3f(0), vec3f(params.gridSize) - 1.01);
+  let corner = vec3u(gridPosition);
+  let fraction = gridPosition - vec3f(corner);
+
+  // Index of the lowest corner, and the distances in memory to the next value along x and y (along z it is 1).
+  let base = (corner.y * params.gridSize.x + corner.x) * params.gridSize.z + corner.z;
+  let strideX = params.gridSize.z;
+  let strideY = params.gridSize.x * params.gridSize.z;
+
+  // The three bits of `i` say which corner it is: along x, y and z.
+  var values: array<f32, 8>;
+  for (var i = 0u; i < 8u; i++) {
+    let index = base + (i & 1u) * strideX + ((i >> 1u) & 1u) * strideY + (i >> 2u);
+    if (field == 0u) {
+      values[i] = fillLevels[index];
+    } else {
+      values[i] = solidDistance[index];
+    }
+  }
+
+  // Interpolate along z, then x, then y.
+  let alongZ =
+    mix(
+      vec4f(values[0], values[1], values[2], values[3]),
+      vec4f(values[4], values[5], values[6], values[7]),
+      fraction.z,
+    );
+  let alongX = mix(alongZ.xz, alongZ.yw, fraction.x);
+  return mix(alongX.x, alongX.y, fraction.y);
 }
-@compute @workgroup_size(8, 8, 4) fn main(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_id) l: vec3u) {
-  let g = block_org(w) + l;
-  if (any(g >= P.rn)) { return; } let c = (g.z * P.rn.y + g.y) * P.rn.x + g.x; let p = (vec3f(g) + 0.5) * 0.5;
-  var v = f32(dens[c]) / 4096.0 / 9.97; let f = tri(0u, p - 0.5);
-  if (v > 0.02) { v /= max(step2(-0.9, 0.9, tri(1u, p) * P.invDx), 0.45); }   // half the kernel is missing next to rock
-  surf[c] = clamp(max(v, step2(0.84, 0.95, f)), 0.0, 1.0);
+
+/// Compute the density of one voxel.
+@compute @workgroup_size(8, 8, 4)
+fn main(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_id) local: vec3u) {
+  let voxel = block_origin(workgroup) + local;
+  if (any(voxel >= params.surfaceSize)) {
+    return;
+  }
+
+  // Centre of the voxel in solver cells, which are two voxels wide.
+  let index = (voxel.z * params.surfaceSize.y + voxel.y) * params.surfaceSize.x + voxel.x;
+  let cellPosition = (vec3f(voxel) + 0.5) * 0.5;
+
+  // Undo the fixed point, then scale so that water at rest gives 1. With 8 particles per cell there is one per voxel,
+  // and the volume under the kernel (1 - r²/R²)³ is 4 pi R³ * 16/315, which is 9.97 for R = 2.5 voxels.
+  var density = f32(densitySums[index]) / 4096.0 / 9.97;
+
+  // Fill levels belong to cell centres, hence minus one half. Rock distances belong to the nodes.
+  let fill = sample_trilinear(0u, cellPosition - 0.5);
+
+  // Next to rock half the kernel is missing, because no particles are inside it. Without this correction the water
+  // would seem to end before it touches the rock. The limit of 0.45 keeps thin spray on rock from swelling.
+  if (density > 0.02) {
+    density /= max(smooth_ramp(-0.9, 0.9, sample_trilinear(1u, cellPosition) * params.invDx), 0.45);
+  }
+
+  // Particles in full cells are not splatted, to save time. There the fill level says that this is water.
+  surfaceDensity[index] = clamp(max(density, smooth_ramp(0.84, 0.95, fill)), 0.0, 1.0);
 }

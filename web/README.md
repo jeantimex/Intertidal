@@ -8,6 +8,8 @@ npm run dev      # development server
 npm run build    # type-check and build to dist/
 npm run preview  # serve the build
 npm run check    # regression check in headless Chrome, about a minute
+npm run format   # lay out all code with Prettier
+npm run lint     # look for mistakes with oxlint; lint:fix repairs what it can
 npm run deploy   # build and publish to GitHub Pages (branch gh-pages)
 ```
 
@@ -39,6 +41,7 @@ Everything below runs in compute and fragment shaders; TypeScript only schedules
 | `src/shaders/solver/`, `whitewater/`, `surface/` | Liquid, foam and spray, the drawn water surface |
 | `src/shaders/views/` | One file per view; `shade.wgsl` only picks between them |
 | `src/shaders/shared/`, `post/` | Camera, light and noise; bloom and tone mapping |
+| `vite.config.mjs` | Leaves shader comments out of the published build |
 | `test/` | `npm run check`: floating rock, rock distances, water level, every view, shader errors |
 
 After an intended change to the rock, store its new reference picture with `npm run check -- --update`.

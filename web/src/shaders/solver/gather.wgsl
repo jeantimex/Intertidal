@@ -1,20 +1,133 @@
-// Velocity sampling: faces without trustworthy values take the mean of valid ones (needs P, vel, solid).
-struct Gather { v: vec3f, ok: bool, c0: vec3f, c1: vec3f, c2: vec3f }
-fn gather1(x: vec3f, a: u32) -> vec4f { // gradient xyz, value; value = 1e9 when nothing is valid
-  var o = vec3f(0.5); o[a] = 0.0; let g = clamp(x * P.invDx - o, vec3f(0), vec3f(P.n) - 1.01); let i = vec3u(g); let f = g - vec3f(i);
-  let b = (i.y * P.n.x + i.x) * P.n.z + i.z; let sx = P.n.z; let sy = P.n.x * P.n.z;
-  var id = array(b, b + sx, b + sy, b + sy + sx); var u: array<f32, 8>; var m: array<u32, 8>; var best = 0u; var all2 = true;
-  for (var q = 0u; q < 8u; q++) { let r = vel[id[q & 3u] + (q >> 2u)]; let bits = u32(r.w); let k = select(select(0u, 1u, (bits & (1u << a)) != 0u), 2u, (bits & (8u << a)) != 0u); u[q] = r[a]; m[q] = k; best = max(best, k); all2 = all2 && k == 2u; }
-  if (best == 0u) { return vec4f(0, 0, 0, 1e9); }
-  if (!all2) { var s = 0.0; var n = 0.0; for (var q = 0u; q < 8u; q++) { if (m[q] == best) { s += u[q]; n += 1.0; } } s /= n; for (var q = 0u; q < 8u; q++) { if (m[q] != best) { u[q] = s; } } }
-  let lo = vec4f(u[0], u[1], u[2], u[3]); let hi = vec4f(u[4], u[5], u[6], u[7]); let z = mix(lo, hi, f.z); let dz = hi - lo;
-  let xy = mix(z.xz, z.yw, f.x);
-  return vec4f(mix(z.y - z.x, z.w - z.z, f.y) * P.invDx, (xy.y - xy.x) * P.invDx, mix(mix(dz.x, dz.y, f.x), mix(dz.z, dz.w, f.x), f.y) * P.invDx, mix(xy.x, xy.y, f.y));
+/*
+ * Reading the grid at any point: water velocity, and distance to the rock. Used by liquid and whitewater particles.
+ * Needs `params`, `gridVelocity` and `solidDistance`.
+ *
+ * Near the surface some faces around a point hold no trustworthy velocity. Those take the mean of the good ones. It
+ * is a cheap stand-in for extrapolating the velocity into the air over several passes.
+ */
+
+/// One velocity component at a position. xyz: its gradient in 1/s; w: its value in m/s, or 1e9 when no face around
+/// the point holds a valid one.
+fn sample_face_velocity(position: vec3f, axis: u32) -> vec4f {
+  // This component is stored on the lower faces along its own axis, and so in the middle of the other two.
+  var shift = vec3f(0.5);
+  shift[axis] = 0.0;
+  let gridPosition = clamp(position * params.invDx - shift, vec3f(0), vec3f(params.gridSize) - 1.01);
+  let base = vec3u(gridPosition);
+  let fraction = gridPosition - vec3f(base);
+
+  // The eight faces around the point. Four columns are listed here; +1 is the next face up in each.
+  let index = (base.y * params.gridSize.x + base.x) * params.gridSize.z + base.z;
+  let strideX = params.gridSize.z;
+  let strideY = params.gridSize.x * params.gridSize.z;
+  var columns = array(index, index + strideX, index + strideY, index + strideY + strideX);
+
+  // Read them and rate each: 2 final after the pressure solve, 1 only touched by particles, 0 nothing there.
+  var values: array<f32, 8>;
+  var ratings: array<u32, 8>;
+  var best = 0u;
+  var allFinal = true;
+  for (var i = 0u; i < 8u; i++) {
+    let face = gridVelocity[columns[i & 3u] + (i >> 2u)];
+    let bits = u32(face.w);
+    let rating = select(select(0u, 1u, (bits & (1u << axis)) != 0u), 2u, (bits & (8u << axis)) != 0u);
+    values[i] = face[axis];
+    ratings[i] = rating;
+    best = max(best, rating);
+    allFinal = allFinal && rating == 2u;
+  }
+
+  if (best == 0u) {
+    return vec4f(0, 0, 0, 1e9);
+  }
+
+  // Keep only the faces with the best rating and give the others their mean.
+  if (!allFinal) {
+    var mean = 0.0;
+    var count = 0.0;
+    for (var i = 0u; i < 8u; i++) {
+      if (ratings[i] == best) {
+        mean += values[i];
+        count += 1.0;
+      }
+    }
+    mean /= count;
+    for (var i = 0u; i < 8u; i++) {
+      if (ratings[i] != best) {
+        values[i] = mean;
+      }
+    }
+  }
+
+  // Trilinear interpolation: first along z for the four columns, then x, then y. The differences along the way are
+  // the derivatives of the interpolated value, so the gradient costs next to nothing.
+  let bottom = vec4f(values[0], values[1], values[2], values[3]);
+  let top = vec4f(values[4], values[5], values[6], values[7]);
+  let alongZ = mix(bottom, top, fraction.z);
+  let differenceZ = top - bottom;
+  let alongX = mix(alongZ.xz, alongZ.yw, fraction.x);
+  return
+    vec4f(
+      mix(alongZ.y - alongZ.x, alongZ.w - alongZ.z, fraction.y) * params.invDx,
+      (alongX.y - alongX.x) * params.invDx,
+      mix(
+        mix(differenceZ.x, differenceZ.y, fraction.x),
+        mix(differenceZ.z, differenceZ.w, fraction.x),
+        fraction.y,
+      ) * params.invDx,
+      mix(alongX.x, alongX.y, fraction.y),
+    );
 }
-fn velocity(x: vec3f, fallback: vec3f) -> vec3f { let a = gather1(x, 0u).w; let b = gather1(x, 1u).w; let c = gather1(x, 2u).w; return select(vec3f(a, b, c), fallback, max(a, max(b, c)) > 1e8); }
-fn tri_solid(p: vec3f) -> f32 {
-  let g = clamp(p * P.invDx, vec3f(0), vec3f(P.n) - 1.01); let i = vec3u(g); let f = g - vec3f(i); let b = (i.y * P.n.x + i.x) * P.n.z + i.z; let sx = P.n.z; let sy = P.n.x * P.n.z;
-  let z = mix(vec4f(solid[b], solid[b + sx], solid[b + sy], solid[b + sy + sx]), vec4f(solid[b + 1u], solid[b + sx + 1u], solid[b + sy + 1u], solid[b + sy + sx + 1u]), f.z);
-  let y = mix(z.xz, z.yw, f.x); return mix(y.x, y.y, f.y);
+
+/// Water velocity at a position in m/s, or `fallback` if any of its components is unknown there.
+fn sample_velocity(position: vec3f, fallback: vec3f) -> vec3f {
+  let vx = sample_face_velocity(position, 0u).w;
+  let vy = sample_face_velocity(position, 1u).w;
+  let vz = sample_face_velocity(position, 2u).w;
+  return select(vec3f(vx, vy, vz), fallback, max(vx, max(vy, vz)) > 1e8);
 }
-fn solid_normal(p: vec3f) -> vec3f { let h = P.dx * 0.7; let e = vec2f(h, 0); return normalize(vec3f(tri_solid(p + e.xyy) - tri_solid(p - e.xyy), tri_solid(p + e.yxy) - tri_solid(p - e.yxy), tri_solid(p + e.yyx) - tri_solid(p - e.yyx)) + vec3f(0, 0, 1e-6)); }
+
+/// Signed distance to the rock in metres, negative inside. Stored at cell corners, so there is no half-cell shift.
+fn sample_solid(position: vec3f) -> f32 {
+  let gridPosition = clamp(position * params.invDx, vec3f(0), vec3f(params.gridSize) - 1.01);
+  let base = vec3u(gridPosition);
+  let fraction = gridPosition - vec3f(base);
+  let index = (base.y * params.gridSize.x + base.x) * params.gridSize.z + base.z;
+  let strideX = params.gridSize.z;
+  let strideY = params.gridSize.x * params.gridSize.z;
+
+  // Trilinear interpolation, along z, x and y in turn.
+  let alongZ =
+    mix(
+      vec4f(
+        solidDistance[index],
+        solidDistance[index + strideX],
+        solidDistance[index + strideY],
+        solidDistance[index + strideY + strideX],
+      ),
+      vec4f(
+        solidDistance[index + 1u],
+        solidDistance[index + strideX + 1u],
+        solidDistance[index + strideY + 1u],
+        solidDistance[index + strideY + strideX + 1u],
+      ),
+      fraction.z,
+    );
+  let alongX = mix(alongZ.xz, alongZ.yw, fraction.x);
+  return mix(alongX.x, alongX.y, fraction.y);
+}
+
+/// Unit vector away from the rock: the direction in which the distance grows fastest, from central differences over
+/// 0.7 cells to either side. The tiny upward part keeps it defined where the distance is flat.
+fn solid_normal(position: vec3f) -> vec3f {
+  let reach = params.dx * 0.7;
+  let e = vec2f(reach, 0);
+  return
+    normalize(
+      vec3f(
+        sample_solid(position + e.xyy) - sample_solid(position - e.xyy),
+        sample_solid(position + e.yxy) - sample_solid(position - e.yxy),
+        sample_solid(position + e.yyx) - sample_solid(position - e.yyx),
+      ) + vec3f(0, 0, 1e-6),
+    );
+}

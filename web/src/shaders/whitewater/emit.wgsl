@@ -1,55 +1,254 @@
-// Whitewater is born where water traps air: near the surface, where streams run into each other or a crest tumbles, the more so the
-// faster it moves (after Ihmsen et al. 2012, "Unified Spray, Foam and Bubbles for Particle-Based Fluids"). Water that only slides
-// along a wall counts for little. The air is carried down as bubbles, and the harder the crash, the longer its foam lasts.
-// More foam drifts in from the open sea.
-struct Pos { x: vec3f, id: u32 }
-struct Motion { v: vec3f, ax: f32, a: vec2f, b: vec2f, bz: f32, cx: f32, c: vec2f } // velocity and its gradient, row by row
-struct Dif { x: vec3f, life: f32, v: vec3f, bits: u32 } // bits: kind (0 spray 1 foam 2 bubble) | random << 2
-@group(0) @binding(0) var<uniform> P: Params;
-@group(0) @binding(1) var<storage, read> pos: array<Pos>;
-@group(0) @binding(2) var<storage, read> fill: array<f32>;
-@group(0) @binding(3) var<storage, read_write> dif: array<Dif>;
-@group(0) @binding(4) var<storage, read_write> head: atomic<u32>;
-@group(0) @binding(6) var<storage, read> mom: array<Motion>;
-/// Slots are handed out in a circle, replacing the oldest. Above the default amount that would thin out foam that is still
-/// visible, so then live slots are passed over for a few tries.
-fn put(x: vec3f, life: f32, v: vec3f, kind: u32, h: u32) {
-  let tries = u32(6.0 * clamp(P.swell.w - 1.0, 0.0, 1.0) + hash1(h));
-  var i = atomicAdd(&head, 1u) % P.maxD; for (var k = 0u; k < tries && dif[i].life > 0.0; k++) { i = atomicAdd(&head, 1u) % P.maxD; }
-  let coarse = noise(vec3f(x.xy * 11.0, P.time * 0.8)) + 0.5 * noise(vec3f(x.xy * 27.0, P.time * 1.5 + 9.0)) > 0.20; // see dome_radius
-  dif[i] = Dif(x, life, v, kind | (((h & 0x1fffffffu) | select(0u, 0x20000000u, coarse)) << 2u));
+/*
+ * Birth of whitewater: decides which water particles trap air, and turns that into spray and foam.
+ *
+ * Whitewater is born where water traps air: near the surface, where streams run into each other or a crest tumbles,
+ * the more so the faster it moves (after Ihmsen et al. 2012, "Unified Spray, Foam and Air Bubbles for Particle-Based
+ * Fluids"). Water that only slides along a wall counts for little. The air is carried down as bubbles, and the harder
+ * the crash, the longer its foam lasts. More foam drifts in from the open sea.
+ *
+ * When:   every step, after the grid has moved the liquid particles (g2p) and new ones were seeded.
+ * Input:  particles, motions, fillLevels. Output: new entries in whitewater, a pool that is used in a circle.
+ */
+
+/// A particle of the liquid.
+struct Particle {
+  position: vec3f, // metres; x <= 0 marks a free slot
+  id: u32, // random number that stays with the particle
 }
-fn lace(x: vec2f, r: f32) -> bool {
-  let p = vec3f(x, P.time * 0.05) * 5.0; let q = p + vec3f(noise(p * 1.3 + 5.0), noise(p * 1.3 + 9.0), 0.0) * 0.7;
-  let a = 1.0 - abs(noise(q * 1.7) * 2.2); let b = 1.0 - abs(noise(q * 4.3 + 3.0) * 2.2);
-  return r < step2(0.55, 1.0, a * 0.65 + b * 0.45) * step2(-0.05, 0.35, fbm(p * 0.6 + 20.0, 3));
+
+/// Velocity of a liquid particle and its gradient, row by row. The odd grouping avoids padding: 48 bytes in total.
+struct Motion {
+  velocity: vec3f, // m/s
+  vxDx: f32, // change of x velocity along x, 1/s
+  vxDyz: vec2f, // change of x velocity along y and z
+  vyDxy: vec2f, // change of y velocity along x and y
+  vyDz: f32, // change of y velocity along z
+  vzDx: f32, // change of z velocity along x
+  vzDyz: vec2f, // change of z velocity along y and z
 }
+
+/// A particle of whitewater: spray, foam or a bubble.
+struct Whitewater {
+  position: vec3f, // metres
+  life: f32, // what is left of its life; 0 or less marks a free slot
+  velocity: vec3f, // m/s
+  bits: u32, // lowest two bits: kind (0 spray, 1 foam, 2 bubble); above them a random id
+}
+
+/// Simulation parameters (common.wgsl).
+@group(0) @binding(0) var<uniform> params: Params;
+/// All liquid particles.
+@group(0) @binding(1) var<storage, read> particles: array<Particle>;
+/// Smoothed share of each cell that is filled with water. 0 is air, about 1 is full.
+@group(0) @binding(2) var<storage, read> fillLevels: array<f32>;
+/// The pool of whitewater particles.
+@group(0) @binding(3) var<storage, read_write> whitewater: array<Whitewater>;
+/// Number of slots handed out so far. Modulo the pool size it is the next slot to use.
+@group(0) @binding(4) var<storage, read_write> whitewaterHead: atomic<u32>;
+/// Velocities of the liquid particles and their gradients.
+@group(0) @binding(6) var<storage, read> motions: array<Motion>;
+
+/// Create one whitewater particle. `random` is any random number; part of it becomes the particle's id.
+///
+/// Slots are handed out in a circle, replacing the oldest. Above the default amount that would thin out foam that is
+/// still visible, so then live slots are passed over for a few tries.
+fn create_whitewater(position: vec3f, life: f32, velocity: vec3f, kind: u32, random: u32) {
+  // Up to 6 tries at twice the default amount; the random part rounds up or down fairly.
+  let tries = u32(6.0 * clamp(params.swell.w - 1.0, 0.0, 1.0) + hash1(random));
+  var slot = atomicAdd(&whitewaterHead, 1u) % params.maxWhitewater;
+  for (var attempt = 0u; attempt < tries && whitewater[slot].life > 0.0; attempt++) {
+    slot = atomicAdd(&whitewaterHead, 1u) % params.maxWhitewater;
+  }
+
+  // Some patches of foam are coarse, with many visible bubbles (see dome_radius). Slowly changing noise decides
+  // where.
+  let coarse =
+    noise(vec3f(position.xy * 11.0, params.time * 0.8)) + 0.5 * noise(
+      vec3f(position.xy * 27.0, params.time * 1.5 + 9.0),
+    ) > 0.20;
+
+  // Pack the bits: kind, 29 random bits, and one bit for a coarse patch.
+  whitewater[slot] =
+    Whitewater(position, life, velocity, kind | (((random & 0x1fffffffu) | select(0u, 0x20000000u, coarse)) << 2u));
+}
+
+/// Lace-like foam on the open sea. True with a probability that follows a net of bright threads. `random` is evenly
+/// spread from 0 to 1. The threads are where noise crosses zero, at two scales, bent by more noise. shade.wgsl paints
+/// the same pattern outside the solver box, so foam continues across its edge.
+fn lace(position: vec2f, random: f32) -> bool {
+  let p = vec3f(position, params.time * 0.05) * 5.0;
+  let bent = p + vec3f(noise(p * 1.3 + 5.0), noise(p * 1.3 + 9.0), 0.0) * 0.7;
+  let wideThreads = 1.0 - abs(noise(bent * 1.7) * 2.2);
+  let fineThreads = 1.0 - abs(noise(bent * 4.3 + 3.0) * 2.2);
+
+  // The last factor leaves larger areas empty.
+  return
+    random < smooth_ramp(0.55, 1.0, wideThreads * 0.65 + fineThreads * 0.45) * smooth_ramp(
+      -0.05,
+      0.35,
+      fbm(p * 0.6 + 20.0, 3),
+    );
+}
+
 /// Leftover foam on calm water: round patches of several sizes with a few threads between them.
-fn patches(x: vec2f, r: f32) -> bool {
-  let p = vec3f(x, P.time * 0.03); let q = p + vec3f(noise(p * 9.0 + 5.0), noise(p * 9.0 + 9.0), 0.0) * 0.035; let field = noise(p * 2.2 + 31.0);
-  let blobs = max(step2(0.30, 0.40, noise(q * 9.0) + 0.35 * field), step2(0.38, 0.48, noise(q * 21.0 + 7.0) + 0.3 * field)); let thread = step2(0.93, 0.98, 1.0 - abs(noise(q * 7.0 + 17.0))) * step2(-0.05, 0.15, field);
-  return r < max(blobs, thread * 0.6);
+/// True with a probability that follows this pattern; `random` is evenly spread from 0 to 1.
+fn patches(position: vec2f, random: f32) -> bool {
+  let p = vec3f(position, params.time * 0.03);
+  let bent = p + vec3f(noise(p * 9.0 + 5.0), noise(p * 9.0 + 9.0), 0.0) * 0.035;
+
+  // Very broad noise: where foam is common at all.
+  let region = noise(p * 2.2 + 31.0);
+
+  // Noise above a limit gives round spots, large ones and small ones.
+  let blobs =
+    max(
+      smooth_ramp(0.30, 0.40, noise(bent * 9.0) + 0.35 * region),
+      smooth_ramp(0.38, 0.48, noise(bent * 21.0 + 7.0) + 0.3 * region),
+    );
+
+  // Noise close to zero gives thin lines.
+  let threads = smooth_ramp(0.93, 0.98, 1.0 - abs(noise(bent * 7.0 + 17.0))) * smooth_ramp(-0.05, 0.15, region);
+  return random < max(blobs, threads * 0.6);
 }
-@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) g: vec3u) {
-  let i = g.x + g.y * 65536u; if (i >= P.maxP) { return; } let q = pos[i]; if (q.x.x <= 0.0) { return; }
-  if (any(q.x < vec3f(4.0 * P.dx)) || any(q.x > DOMAIN - 4.0 * P.dx)) { return; } // water jammed against a wall shears hard, but its foam would leave the domain at once and only use up slots
-  let c = vec3u(q.x * P.invDx); let ci = (c.y * P.n.x + c.x) * P.n.z + c.z; let f = fill[ci]; if (f < 0.06 || f > 0.93) { return; }
-  let sx = P.n.z; let sy = P.n.x * P.n.z; if (min(fill[ci + 2u], min(min(fill[ci + 2u * sx], fill[ci - 2u * sx]), min(fill[ci + 2u * sy], fill[ci - 2u * sy]))) > 0.40) { return; } // no open air nearby
-  let m = mom[i]; let h = hash3(i32(i), i32(P.step), 17); let r = vec4f(hash1(h), hash1(h + 1u), hash1(h + 2u), hash1(h + 3u)); let w = band(q.x.xy);
-  let per = f32(P.maxD) / 1.0e6 * 1.3e6 / f32(P.maxP); // keep areal foam density independent of tier
-  if (w > 0.05) { if (w < 0.7 && r.x < 14.0 * P.dt * per * P.swell.w * P.seaFoam && lace(q.x.xy - DIR * 0.45 * P.time, r.y)) { put(q.x, 0.4 + 2.6 * r.z, m.v, 1u, h); } return; }
-  // Calm water keeps slowly drifting patches of old foam.
-  if (P.calm > 0.0 && f < 0.6 && r.x < 9.0 * P.calm * P.dt * per * P.swell.w * P.seaFoam && patches(q.x.xy - DIR * 0.04 * P.time, r.y)) { put(q.x, 3.0 + 6.0 * r.z, m.v, 1u, h); }
-  // Velocity gradient, rows (ax, a), (b, bz), (cx, c): squeezing counts in full, shear and spin for less.
-  let squeeze = min(vec3f(m.ax, m.b.y, m.c.y), vec3f(0)); let sheer = vec3f(m.a.x + m.b.x, m.a.y + m.cx, m.bz + m.c.x) * 0.5; let spin = vec3f(m.a.x - m.b.x, m.a.y - m.cx, m.bz - m.c.x) * 0.5;
-  let sd = 0.42 * P.dx * sqrt(2.6 * dot(squeeze, squeeze) + 0.8 * dot(sheer, sheer) + 0.5 * dot(spin, spin)) * sqrt(0.012 / P.dx); let sp = length(m.v);
-  let rate = 150.0 * per * P.swell.w * step2(0.06 * P.shear, 0.40 * P.shear, sd) * step2(0.15 * P.fast, 1.2 * P.fast, sp);
-  let force = step2(0.10 * P.shear, 0.60 * P.shear, sd) * step2(0.3, 2.0, sp); // how hard the crash is
-  var k = i32(rate * P.dt + r.x);
-  while (k > 0) {
-    let h2 = hash3(i32(h), k, 3); let e = vec3f(hash1(h2), hash1(h2 + 1u), hash1(h2 + 2u)); let j = e * 2.0 - 1.0; let u = hash1(h2 + 3u);
-    if (f < 0.36 && sp > 0.9 && u < 0.46 * P.spray) { put(q.x + j * 0.35 * P.dx, 3.0, m.v * (1.0 + 0.25 * e.x) + j.yzx * 0.22 * sp, 0u, h2); }
-    else { put(q.x + j * 0.35 * P.dx - vec3f(0, 0, 0.09 * force * e.z * e.z), (1.4 + 5.0 * force) * -log(max(1.0 - 0.95 * e.y, 1e-3)) + 0.25, m.v, 1u, h2); }
-    k--;
+
+/// Let one liquid particle give birth to whitewater, if it traps air.
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) invocation: vec3u) {
+  // The long list is dispatched in rows of 65536 (see `linear` in gpu.ts).
+  let index = invocation.x + invocation.y * 65536u;
+  if (index >= params.maxParticles) {
+    return;
+  }
+
+  let particle = particles[index];
+  if (particle.position.x <= 0.0) {
+    return;
+  }
+
+  // Water jammed against a wall shears hard, but its foam would leave the domain at once and only use up slots.
+  if (any(particle.position < vec3f(4.0 * params.dx)) || any(particle.position > DOMAIN - 4.0 * params.dx)) {
+    return;
+  }
+
+  // --- Only near the surface ---
+
+  // Deep inside there is no air to trap. In a nearly empty cell there is no water to trap it.
+  let cell = vec3u(particle.position * params.invDx);
+  let cellIndex = (cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z;
+  let fill = fillLevels[cellIndex];
+  if (fill < 0.06 || fill > 0.93) {
+    return;
+  }
+
+  // There must be open air two cells above or to one of the four sides.
+  let strideX = params.gridSize.z;
+  let strideY = params.gridSize.x * params.gridSize.z;
+  if
+    (min(
+      fillLevels[cellIndex + 2u],
+      min(
+        min(fillLevels[cellIndex + 2u * strideX], fillLevels[cellIndex - 2u * strideX]),
+        min(fillLevels[cellIndex + 2u * strideY], fillLevels[cellIndex - 2u * strideY]),
+      ),
+    ) > 0.40)
+  {
+    return;
+  }
+
+  // --- Chance ---
+
+  // Random numbers for this particle and step: r.x for chance, r.y for patterns, r.z for life.
+  let motion = motions[index];
+  let random = hash3(i32(index), i32(params.stepIndex), 17);
+  let r = vec4f(hash1(random), hash1(random + 1u), hash1(random + 2u), hash1(random + 3u));
+  let edge = wave_band(particle.position.xy);
+
+  // Rates below are per water particle. This factor keeps the amount of foam per area the same at every quality
+  // level: more slots mean more whitewater in total, more water particles mean less from each.
+  let perParticle = f32(params.maxWhitewater) / 1.0e6 * 1.3e6 / f32(params.maxParticles);
+
+  // --- Foam from the open sea ---
+
+  // In the band where waves are fed in, foam arrives in a lace pattern that drifts with the waves at 0.45 m/s.
+  // Nothing else is born here, because the water is forced and its motion says nothing about trapped air.
+  if (edge > 0.05) {
+    if
+      (edge < 0.7
+        && r.x < 14.0 * params.dt * perParticle * params.swell.w * params.seaFoam
+        && lace(particle.position.xy - WAVE_DIRECTION * 0.45 * params.time, r.y))
+    {
+      create_whitewater(particle.position, 0.4 + 2.6 * r.z, motion.velocity, 1u, random);
+    }
+    return;
+  }
+
+  // Calm water keeps slowly drifting patches of old foam, long-lived and independent of how the water moves.
+  if
+    (params.calm > 0.0
+      && fill < 0.6
+      && r.x < 9.0 * params.calm * params.dt * perParticle * params.swell.w * params.seaFoam
+      && patches(particle.position.xy - WAVE_DIRECTION * 0.04 * params.time, r.y))
+  {
+    create_whitewater(particle.position, 3.0 + 6.0 * r.z, motion.velocity, 1u, random);
+  }
+
+  // --- Trapped air ---
+
+  // Split the velocity gradient (1/s) into parts. Squeezing means that water runs into water, along one axis at a
+  // time. Shear is the symmetric rest, spin the antisymmetric part. Squeezing counts in full, shear and spin for
+  // less.
+  let squeeze = min(vec3f(motion.vxDx, motion.vyDxy.y, motion.vzDyz.y), vec3f(0));
+  let shear = vec3f(motion.vxDyz.x + motion.vyDxy.x, motion.vxDyz.y + motion.vzDx, motion.vyDz + motion.vzDyz.x) * 0.5;
+  let spin = vec3f(motion.vxDyz.x - motion.vyDxy.x, motion.vxDyz.y - motion.vzDx, motion.vyDz - motion.vzDyz.x) * 0.5;
+
+  // Velocity difference across 0.42 of a cell, m/s. A finer grid sees steeper gradients over shorter distances; the
+  // last factor evens that out, relative to the 12 mm cells of the Medium level. Weights were tuned by eye.
+  let trapping =
+    0.42
+      * params.dx
+      * sqrt(2.6 * dot(squeeze, squeeze) + 0.8 * dot(shear, shear) + 0.5 * dot(spin, spin))
+      * sqrt(0.012 / params.dx);
+  let speed = length(motion.velocity);
+
+  // Births per second: it takes both, a clash and speed.
+  let rate =
+    150.0
+      * perParticle
+      * params.swell.w
+      * smooth_ramp(0.06 * params.shearLimit, 0.40 * params.shearLimit, trapping)
+      * smooth_ramp(0.15 * params.speedLimit, 1.2 * params.speedLimit, speed);
+
+  // How hard the crash is, 0 to 1. It decides how deep air is carried and how long its foam lasts.
+  let force = smooth_ramp(0.10 * params.shearLimit, 0.60 * params.shearLimit, trapping) * smooth_ramp(0.3, 2.0, speed);
+
+  // Whole number of births in this step. Adding a random fraction before rounding down keeps the average exact.
+  var remaining = i32(rate * params.dt + r.x);
+  while (remaining > 0) {
+    let birthRandom = hash3(i32(random), remaining, 3);
+    let e = vec3f(hash1(birthRandom), hash1(birthRandom + 1u), hash1(birthRandom + 2u));
+    let jitter = e * 2.0 - 1.0;
+    let choice = hash1(birthRandom + 3u);
+
+    if (fill < 0.36 && speed > 0.9 && choice < 0.46 * params.sprayShare) {
+      // Thin, fast water throws spray: up to a quarter faster than the water, with some scatter to all sides.
+      create_whitewater(
+        particle.position + jitter * 0.35 * params.dx,
+        3.0,
+        motion.velocity * (1.0 + 0.25 * e.x) + jitter.yzx * 0.22 * speed,
+        0u,
+        birthRandom,
+      );
+    } else {
+      // Everything else starts as foam. A hard crash places it up to 9 cm deep, where diffuse.wgsl turns it into
+      // bubbles. Life follows an exponential law: most specks die early, a few last long.
+      create_whitewater(
+        particle.position + jitter * 0.35 * params.dx - vec3f(0, 0, 0.09 * force * e.z * e.z),
+        (1.4 + 5.0 * force) * -log(max(1.0 - 0.95 * e.y, 1e-3)) + 0.25,
+        motion.velocity,
+        1u,
+        birthRandom,
+      );
+    }
+    remaining--;
   }
 }

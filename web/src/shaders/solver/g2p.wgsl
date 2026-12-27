@@ -1,31 +1,173 @@
-struct Pos { x: vec3f, id: u32 }
-struct Motion { v: vec3f, ax: f32, a: vec2f, b: vec2f, bz: f32, cx: f32, c: vec2f } // velocity and its gradient, row by row
-struct Dead { n: atomic<i32>, idx: array<u32> }
-@group(0) @binding(0) var<uniform> P: Params;
-@group(0) @binding(1) var<storage, read_write> pos: array<Pos>;
-@group(0) @binding(2) var<storage, read> vel: array<vec4f>;
-@group(0) @binding(3) var<storage, read> solid: array<f32>;
-@group(0) @binding(4) var<storage, read> F: array<vec4f>;
-@group(0) @binding(5) var<storage, read> count: array<u32>;
-@group(0) @binding(6) var<storage, read_write> dead: Dead;
-@group(0) @binding(7) var<storage, read_write> mom: array<Motion>;
-@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) g: vec3u) {
-  let i = g.x + g.y * 65536u; if (i >= P.maxP) { return; } var q = pos[i]; if (q.x.x <= 0.0) { return; } var qv = mom[i].v; var g0 = vec3f(0); var g1 = vec3f(0); var g2 = vec3f(0);
-  let x = q.x; let a = gather1(x, 0u); let b = gather1(x, 1u); let c = gather1(x, 2u);
-  if (a.w < 1e8) { qv.x = a.w; g0 = a.xyz; }
-  if (b.w < 1e8) { qv.y = b.w; g1 = b.xyz; }
-  if (c.w < 1e8) { qv.z = c.w; g2 = c.xyz; } else { qv.z -= 9.81 * P.dt; }
-  let l = length(qv); if (l > 6.0) { qv *= 6.0 / l; }
-  var m = velocity(x + qv * (0.5 * P.dt), qv); if (length(m - qv) > 1.0 + 0.5 * l) { m = qv; }
-  var n = x + m * P.dt; let d = tri_solid(n) - 0.12 * P.dx;
-  let cx = vec3u(x * P.invDx); let ci = (cx.y * P.n.x + cx.x) * P.n.z + cx.z; let k = f32(count[ci]); let rnd = hash1(q.id ^ (P.step * 7919u));
-  if (d < 0.0) { let s = solid_normal(n); n += s * min(-d, 1.5 * P.dx); let vn = dot(qv, s); if (vn < 0.0) { qv -= s * vn; } }
-  else if (d < 2.0 * P.dx) { let cap = PPC * (0.15 + F[ci].w); if (k > cap * 1.15 && rnd < 0.8 * (k - cap) / k) { n += solid_normal(n) * P.dx * (0.4 + 0.6 * hash1(q.id)); } }
-  n = clamp(n, vec3f(1.05 * P.dx), DOMAIN - 1.6 * P.dx);
-  let w = band(n.xy); var kill = d < -1.6 * P.dx;
-  if (w > 0.55 && n.z > SEA - 0.2) { kill = kill || n.z > wave_eta(n.xy) + 0.4 * P.dx; }
-  let most = 10.0 + 3.0 * P.calm; // sparse top-ups and early culling lose water; a big sea hides that, a calm one shows it
-  if (w > 0.3 && k > most) { kill = kill || rnd < 0.5 * (k - most) / k; }
-  if (kill) { n = vec3f(-1); let s = atomicAdd(&dead.n, 1); dead.idx[s] = i; }
-  q.x = n; pos[i] = q; mom[i] = Motion(qv, g0.x, g0.yz, g1.xy, g1.z, g2.x, g2.yz);
+/*
+ * Grid to particles: every liquid particle picks up its new velocity from the grid and moves. Runs after
+ * project.wgsl.
+ *
+ * It also keeps particles out of the rock, thins out crowded cells along it, and removes particles that have left the
+ * water in the wave band.
+ */
+
+/// Where a liquid particle is. Kept apart from Motion because most kernels need only one of the two.
+struct Particle {
+  /// Metres. x <= 0 marks an unused slot.
+  position: vec3f,
+  /// Random number that stays with the particle for life.
+  id: u32,
+}
+
+/// Velocity of a particle and how it changes around the particle (the APIC matrix). The gradient has one row per
+/// velocity component; vxDyz, for example, holds d(vx)/dy and d(vx)/dz. The odd split fits the 16-byte alignment of
+/// vec3f, so that nothing is wasted on padding.
+struct Motion {
+  /// m/s
+  velocity: vec3f,
+  /// All gradients in 1/s.
+  vxDx: f32,
+  vxDyz: vec2f,
+  vyDxy: vec2f,
+  vyDz: f32,
+  vzDx: f32,
+  vzDyz: vec2f,
+}
+
+/// Stack of unused particle slots.
+struct FreeSlots {
+  /// How many there are.
+  count: atomic<i32>,
+  /// Their indices. The next one to use is slots[count - 1].
+  slots: array<u32>,
+}
+
+@group(0) @binding(0) var<uniform> params: Params;
+/// Input and output.
+@group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
+/// Final velocities on the cell faces, m/s, with validity bits in w. Read through gather.wgsl.
+@group(0) @binding(2) var<storage, read> gridVelocity: array<vec4f>;
+/// Signed distance to the rock, metres.
+@group(0) @binding(3) var<storage, read> solidDistance: array<f32>;
+/// w: open fraction of a cell's volume.
+@group(0) @binding(4) var<storage, read> openFractions: array<vec4f>;
+/// Particles in each cell, as counted at the start of the step.
+@group(0) @binding(5) var<storage, read> cellCounts: array<u32>;
+/// Slots of removed particles go back here.
+@group(0) @binding(6) var<storage, read_write> freeSlots: FreeSlots;
+/// Input and output.
+@group(0) @binding(7) var<storage, read_write> motions: array<Motion>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x + id.y * 65536u;
+  if (i >= params.maxParticles) {
+    return;
+  }
+  var particle = particles[i];
+  if (particle.position.x <= 0.0) {
+    return;
+  }
+
+  // ---- New velocity ----
+
+  // Take the velocity from the grid, not the change in velocity: this is PIC/APIC, not FLIP. The gradient is what
+  // lets APIC keep rotation that a single velocity per particle would lose.
+  var newVelocity = motions[i].velocity;
+  var gradientX = vec3f(0);
+  var gradientY = vec3f(0);
+  var gradientZ = vec3f(0);
+  let position = particle.position;
+  let sampleX = sample_face_velocity(position, 0u);
+  let sampleY = sample_face_velocity(position, 1u);
+  let sampleZ = sample_face_velocity(position, 2u);
+
+  // Where the grid knows nothing the particle keeps its own velocity: it is a drop in free flight.
+  if (sampleX.w < 1e8) {
+    newVelocity.x = sampleX.w;
+    gradientX = sampleX.xyz;
+  }
+  if (sampleY.w < 1e8) {
+    newVelocity.y = sampleY.w;
+    gradientY = sampleY.xyz;
+  }
+  if (sampleZ.w < 1e8) {
+    newVelocity.z = sampleZ.w;
+    gradientZ = sampleZ.xyz;
+  } else {
+    // Gravity is normally applied on the grid, so a free drop needs it here.
+    newVelocity.z -= 9.81 * params.dt;
+  }
+
+  // Speed limit of 6 m/s. Nothing in this scene gets there by itself; it stops a stray value from doing damage.
+  let speed = length(newVelocity);
+  if (speed > 6.0) {
+    newVelocity *= 6.0 / speed;
+  }
+
+  // ---- Move ----
+
+  // Midpoint rule: go half a step ahead, look up the velocity there, and use it for the whole step. Unlike a plain
+  // Euler step this follows curved paths, so eddies do not spiral outwards.
+  var stepVelocity = sample_velocity(position + newVelocity * (0.5 * params.dt), newVelocity);
+  // Over a sharp edge the two can differ wildly. Then the simple step is the safer one.
+  if (length(stepVelocity - newVelocity) > 1.0 + 0.5 * speed) {
+    stepVelocity = newVelocity;
+  }
+  var newPosition = position + stepVelocity * params.dt;
+
+  // ---- Rock ----
+
+  // Distance to the rock with a margin of 0.12 cells.
+  let distance = sample_solid(newPosition) - 0.12 * params.dx;
+  let cell = vec3u(position * params.invDx);
+  let cellIndex = (cell.y * params.gridSize.x + cell.x) * params.gridSize.z + cell.z;
+  let crowd = f32(cellCounts[cellIndex]);
+  // A new random number for this particle in every step.
+  let random = hash1(particle.id ^ (params.stepIndex * 7919u));
+
+  if (distance < 0.0) {
+    // Inside: push it out along the normal and take away the part of the velocity that points into the rock. The part
+    // along the rock stays, so water slides freely.
+    let normal = solid_normal(newPosition);
+    newPosition += normal * min(-distance, 1.5 * params.dx);
+    let normalSpeed = dot(newVelocity, normal);
+    if (normalSpeed < 0.0) {
+      newVelocity -= normal * normalSpeed;
+    }
+  } else if (distance < 2.0 * params.dx) {
+    // Close to rock, particles pile up in cells that are partly closed. If this one holds more than its open volume
+    // should, some of them, chosen at random, are moved a little away from the rock.
+    let capacity = PARTICLES_PER_CELL * (0.15 + openFractions[cellIndex].w);
+    if (crowd > capacity * 1.15 && random < 0.8 * (crowd - capacity) / crowd) {
+      newPosition += solid_normal(newPosition) * params.dx * (0.4 + 0.6 * hash1(particle.id));
+    }
+  }
+  newPosition = clamp(newPosition, vec3f(1.05 * params.dx), DOMAIN - 1.6 * params.dx);
+
+  // ---- Remove ----
+
+  let band = wave_band(newPosition.xy);
+  // Deep inside rock despite everything: lost.
+  var remove = distance < -1.6 * params.dx;
+
+  // In the wave band the sea is given by a formula. Whatever sticks out above it goes; seed.wgsl fills up what is
+  // missing.
+  if (band > 0.55 && newPosition.z > SEA_LEVEL - 0.2) {
+    remove = remove || newPosition.z > wave_height(newPosition.xy) + 0.4 * params.dx;
+  }
+
+  // Thin out crowded cells in the band. Culling early loses some water; a big sea hides that, a calm one shows it, so
+  // the limit is higher when it is calm.
+  let limit = 10.0 + 3.0 * params.calm;
+  if (band > 0.3 && crowd > limit) {
+    remove = remove || random < 0.5 * (crowd - limit) / crowd;
+  }
+
+  if (remove) {
+    newPosition = vec3f(-1);
+    let top = atomicAdd(&freeSlots.count, 1);
+    freeSlots.slots[top] = i;
+  }
+
+  // ---- Store ----
+
+  particle.position = newPosition;
+  particles[i] = particle;
+  motions[i] = Motion(newVelocity, gradientX.x, gradientX.yz, gradientY.xy, gradientY.z, gradientZ.x, gradientZ.yz);
 }

@@ -1,36 +1,170 @@
-import type { Gpu } from '../core/gpu';
+/*
+ * The rock as a volume of distances, computed once on the GPU when the page loads.
+ *
+ * The formula for the rock (shaders/rock/terrain.wgsl) is far too slow to evaluate along every ray of every picture.
+ * It is therefore sampled into a 3D texture. Each voxel holds the distance to the nearest rock surface, negative inside
+ * rock, which lets a ray take large steps through empty space without ever passing through a wall.
+ *
+ * Baking takes three stages:
+ *   shape      evaluate the formula, and remove everything that would float in the air
+ *   outside    measure the true distance in the open space, and cap the formula with it
+ *   inside     the same for the inside of the rock
+ */
 
-/** Region covered by the volume. Keep in step with shaders/rock/rockbox.wgsl. */
-const ROCK_ORG = [-0.92, -0.30, 0.0], ROCK_SIZE = [3.84, 3.60, 0.96] as const;
+import type { Gpu, Kernel } from '../core/gpu';
 
-/** Signed distance to the rock in a 3D texture. The renderer and the solver both read this one, so they cannot disagree. */
+/** Region covered by the volume, in metres. Keep in step with shaders/rock/rockbox.wgsl. */
+const ROCK_ORIGIN = [-0.92, -0.3, 0.0] as const;
+const ROCK_SIZE = [3.84, 3.6, 0.96] as const;
+
+/** The volume is baked a few slices at a time. One long job would freeze the display of the whole computer. */
+const SLAB = 8;
+
+/** Steps of the jump flood that spreads distances: far jumps first, then closer ones to correct them. */
+const JUMPS = [16, 8, 4, 2, 1, 1];
+
+/** Share of the progress bar for the first stage. The other two take the rest in equal parts. */
+const SHAPE_SHARE = 0.8;
+
+/**
+ * Signed distance to the rock in a 3D texture. The renderer and the solver both read this one, so they cannot disagree.
+ */
 export class RockVolume {
-  tex?: GPUTexture; view!: GPUTextureView; size: [number, number, number] = [0, 0, 0]; vox = 0; /** Goes up with every new bake. */ version = 0;
-  constructor(private readonly gpu: Gpu) {}
+  texture?: GPUTexture;
+  view!: GPUTextureView;
+  /** Edge of a voxel in metres. */
+  voxel = 0;
+  /** Goes up with every new bake, so that others notice that the rock has changed. */
+  version = 0;
 
-  /** Bake at the given voxel size, a few slices per submission. Does nothing if that size is already there. */
-  async bake(vox: number, progress: (f: number) => void): Promise<void> {
-    if (vox === this.vox) return; const { gpu } = this; const size = ROCK_SIZE.map((s) => Math.round(s / vox)) as [number, number, number]; const slab = 8;
-    const shape = ['common', 'terrain', 'bake'], strides = [16, 8, 4, 2, 1, 1];
-    const sides = [1, -1].map((SIDE) => ['seed', 'limit'].map((k) => gpu.compute(['clearance'], k, { SIDE })));
-    const [field, settle, seedOut, limitOut, seedIn, limitIn, ...spread] = await Promise.all([gpu.compute(shape, 'rock'), gpu.compute(shape, 'settle'), ...sides.flat(), ...strides.map((STRIDE) => gpu.compute(['clearance'], 'spread', { STRIDE }))]);
-    const area = size[0] * size[1], half = size.map((n) => n / 2); const S = gpu.uniform('slab', 32), packed = gpu.buffer('slab', area * slab * 2), raw = gpu.buffer('raw', area * slab * 4), below = gpu.buffer('below', area * 4);
-    const near = [0, 1].map((i) => gpu.buffer(`clearance${i}`, area * size[2] / 2)) as [GPUBuffer, GPUBuffer];
-    const tex = gpu.device.createTexture({ label: 'rock', size, dimension: '3d', format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC }); const rockTex = tex.createView();
-    const data = new ArrayBuffer(32); new Float32Array(data).set([...ROCK_ORG, vox]); const u = new Uint32Array(data); u.set(size, 4);
-    const sweep = async (from: number, work: (p: GPUComputePassEncoder) => void) => {
-      for (let z = 0; z < size[2]; z += slab) {
-        u[7] = z; gpu.device.queue.writeBuffer(S, 0, data); const e = gpu.device.createCommandEncoder(); const p = e.beginComputePass(); work(p); p.end();
-        e.copyBufferToTexture({ buffer: packed, bytesPerRow: size[0] * 2, rowsPerImage: size[1] }, { texture: tex, origin: [0, 0, z] }, [size[0], size[1], slab]); gpu.device.queue.submit([e.finish()]);
-        if (z % 32 === 0) { await gpu.device.queue.onSubmittedWorkDone(); progress(from + z / size[2] * (from ? 0.1 : 0.8)); }
+  private readonly kernels: ReturnType<typeof RockVolume.compile>;
+
+  /** Starts compiling right away. `bake` waits for it. */
+  constructor(private readonly gpu: Gpu) {
+    this.kernels = RockVolume.compile(gpu);
+  }
+
+  private static async compile(gpu: Gpu) {
+    const shape = ['common', 'terrain', 'bake'];
+    // SIDE is 1 for the open space and -1 for the inside of the rock.
+    const clearance = (entry: string, constants: Record<string, number>) =>
+      gpu.compute(['clearance'], entry, constants);
+
+    const [field, settle, seedOutside, limitOutside, seedInside, limitInside, jumps] = await Promise.all([
+      gpu.compute(shape, 'rock'),
+      gpu.compute(shape, 'settle'),
+      clearance('seed', { SIDE: 1 }),
+      clearance('limit', { SIDE: 1 }),
+      clearance('seed', { SIDE: -1 }),
+      clearance('limit', { SIDE: -1 }),
+      Promise.all(JUMPS.map((STRIDE) => clearance('spread', { STRIDE }))),
+    ]);
+    return { field, settle, seedOutside, limitOutside, seedInside, limitInside, jumps };
+  }
+
+  /**
+   * Bake at the given voxel size. Does nothing if that size is already there.
+   * @param progress is called with numbers from 0 to 1
+   */
+  async bake(voxel: number, progress: (share: number) => void): Promise<void> {
+    if (voxel === this.voxel) {
+      return;
+    }
+    const { gpu } = this;
+    const { queue } = gpu.device;
+    const [width, height, depth] = ROCK_SIZE.map((length) => Math.round(length / voxel)) as [number, number, number];
+
+    const { field, settle, seedOutside, limitOutside, seedInside, limitInside, jumps } = await this.kernels;
+
+    // Buffers. Distances are measured on a grid of half the resolution, which needs an eighth of the memory.
+    const sliceCells = width * height;
+    const halfSize = [width / 2, height / 2, depth / 2];
+    const slab = gpu.uniform('slab', 32);
+    const packed = gpu.buffer('slab', sliceCells * SLAB * 2); // two half floats per word
+    const raw = gpu.buffer('raw', sliceCells * SLAB * 4);
+    const below = gpu.buffer('below', sliceCells * 4);
+    const clearances = [0, 1].map((i) => gpu.buffer(`clearance${i}`, (sliceCells * depth) / 2)) as [
+      GPUBuffer,
+      GPUBuffer,
+    ];
+    const texture = gpu.device.createTexture({
+      label: 'rock',
+      size: [width, height, depth],
+      dimension: '3d',
+      format: 'r16float',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
+    });
+    const rockTexture = texture.createView();
+
+    // The uniform, laid out like `Slab`: origin, voxel size, size in voxels, first slice of this slab.
+    const slabBytes = new ArrayBuffer(32);
+    new Float32Array(slabBytes).set([...ROCK_ORIGIN, voxel]);
+    const slabInts = new Uint32Array(slabBytes);
+    slabInts.set([width, height, depth], 4);
+
+    /** Run `work` for every slab from the bottom up, and copy each result into the texture. */
+    const sweep = async (from: number, work: (pass: GPUComputePassEncoder) => void) => {
+      for (let z = 0; z < depth; z += SLAB) {
+        slabInts[7] = z;
+        queue.writeBuffer(slab, 0, slabBytes);
+
+        const encoder = gpu.device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        work(pass);
+        pass.end();
+        encoder.copyBufferToTexture(
+          { buffer: packed, bytesPerRow: width * 2, rowsPerImage: height },
+          { texture, origin: [0, 0, z] },
+          [width, height, SLAB],
+        );
+        queue.submit([encoder.finish()]);
+
+        // Wait now and then, so that the progress shown is real and the queue does not grow without limit.
+        if (z % 32 === 0) {
+          await queue.onSubmittedWorkDone();
+          progress(from + (z / depth) * (from ? (1 - SHAPE_SHARE) / 2 : SHAPE_SHARE));
+        }
       }
     };
-    await sweep(0, (p) => { const r = { S, raw, below, packed }; gpu.run(p, field, r, [size[0], size[1], slab]); gpu.run(p, settle, r, [size[0] / 2, size[1], 1]); });
-    const pair = (i: number) => ({ S, rockTex, packed, src: near[i % 2]!, dst: near[(i + 1) % 2]! });
-    for (const [seed, limit, from] of [[seedOut!, limitOut!, 0.8], [seedIn!, limitIn!, 0.9]] as const) {
-      const e = gpu.device.createCommandEncoder(); const p = e.beginComputePass(); gpu.run(p, seed, pair(1), half); spread.forEach((k, i) => gpu.run(p, k, pair(i), half)); p.end(); gpu.device.queue.submit([e.finish()]);
-      await sweep(from, (q) => gpu.run(q, limit, pair(spread.length), [size[0] / 2, size[1], slab]));
+
+    // Stage 1: the shape. `settle` must see the slabs from the bottom up, because it carries support upwards.
+    await sweep(0, (pass) => {
+      const bindings = { slab, raw, below, packed };
+      gpu.run(pass, field, bindings, [width, height, SLAB]);
+      gpu.run(pass, settle, bindings, [width / 2, height, 1]);
+    });
+
+    // Stages 2 and 3: true distances. Each jump reads one buffer and writes the other.
+    const flood = (i: number) => ({
+      slab,
+      rockTexture,
+      packed,
+      src: clearances[i % 2]!,
+      dst: clearances[(i + 1) % 2]!,
+    });
+    const sides: [Kernel, Kernel, number][] = [
+      [seedOutside, limitOutside, SHAPE_SHARE],
+      [seedInside, limitInside, (1 + SHAPE_SHARE) / 2],
+    ];
+    for (const [seed, limit, from] of sides) {
+      const encoder = gpu.device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      gpu.run(pass, seed, flood(1), halfSize);
+      jumps.forEach((jump, i) => gpu.run(pass, jump, flood(i), halfSize));
+      pass.end();
+      queue.submit([encoder.finish()]);
+      await sweep(from, (slabPass) => gpu.run(slabPass, limit, flood(jumps.length), [width / 2, height, SLAB]));
     }
-    await gpu.device.queue.onSubmittedWorkDone(); for (const b of [packed, raw, below, S, ...near]) b.destroy(); this.tex?.destroy(); this.tex = tex; this.view = rockTex; this.size = size; this.vox = vox; this.version++;
+
+    // Free the scratch memory and replace the old volume.
+    await queue.onSubmittedWorkDone();
+    for (const buffer of [packed, raw, below, slab, ...clearances]) {
+      buffer.destroy();
+    }
+    this.texture?.destroy();
+    this.texture = texture;
+    this.view = rockTexture;
+    this.voxel = voxel;
+    this.version++;
   }
 }

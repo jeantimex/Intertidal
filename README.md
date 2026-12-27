@@ -598,12 +598,12 @@ PIC/APIC and SPH both carry the liquid on particles. They differ in where pressu
 
 | Buffer | Meaning | PIC / APIC today | How SPH could provide it |
 |---|---|---|---|
-| `pos` | position, identity | moved in G2P | moved by the SPH integrator |
-| `mom` | velocity $`\mathbf{v}`$ and gradient $`\mathbf{C}`$ | from the grid, in G2P | $`\mathbf{v}`$ directly; the gradient as a sum over neighbours, below |
-| `count` | particles per cell | counted in P2G | the same count |
-| `fill` | fill fraction $`\varphi`$ | smoothed count | the same shader, unchanged |
-| `vel` | face velocities with validity marks | after projection | one particle-to-grid splat, without a pressure solve |
-| `solid`, `F` | rock distance and openings | made once at start | unchanged |
+| `particles` | position, identity | moved in G2P | moved by the SPH integrator |
+| `motions` | velocity $`\mathbf{v}`$ and gradient $`\mathbf{C}`$ | from the grid, in G2P | $`\mathbf{v}`$ directly; the gradient as a sum over neighbours, below |
+| `cellCounts` | particles per cell | counted in P2G | the same count |
+| `fillLevels` | fill fraction $`\varphi`$ | smoothed count | the same shader, unchanged |
+| `gridVelocity` | face velocities with validity marks | after projection | one particle-to-grid splat, without a pressure solve |
+| `solidDistance`, `openFractions` | rock distance and openings | made once at start | unchanged |
 
 The one real addition is the gradient. The usual SPH estimate is
 

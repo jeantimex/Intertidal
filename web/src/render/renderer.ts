@@ -1,81 +1,460 @@
+/*
+ * Draws one picture from the state of the simulation.
+ *
+ * A picture is made of passes that each write into a texture for the next one:
+ *
+ *   rock     find the rock behind every pixel and shade it, dry and wet
+ *   water    find the water in front of it
+ *   foam     draw every foam speck and add them up into a sheet
+ *   domes    draw the bubbles that are large enough to see
+ *   shade    put rock, water and foam together; this is where the views (Beauty, Clay, ...) differ
+ *   points   Particles view only: every whitewater particle as a dot
+ *   drops    droplets in the air, over everything else
+ *   post     glow, sharpening, tone and colours for the screen
+ *
+ * Rock is by far the most expensive to shade, but it never moves. Its picture is kept and refined while the camera
+ * rests, and carried along while it moves (see shaders/rock/rock.wgsl).
+ */
+
 import type { Camera } from './camera';
 import type { Draw, Gpu, Resources } from '../core/gpu';
 import type { Sim } from '../sim/sim';
 import { lightBlock, lookBlock, settings } from '../settings';
 import { RockVolume } from './rock';
 
+/** The views, in the order of their numbers. The shaders use the same numbers. */
 export const MODES = ['Beauty', 'Clay', 'Particles', 'Wetness', 'Mesh'] as const;
-/** Jittered rock samples accumulated while the camera rests. */
+const PARTICLES_VIEW = 2;
+
+/** Slightly shifted rock samples that are averaged while the camera rests, to smooth edges. */
 const ROCK_SAMPLES = 24;
-/** Samples the image is taken to be worth when the camera stops, so it settles instead of starting over. */
+/** Samples the image is taken to be worth when the camera stops, so that it settles instead of starting over. */
 const HISTORY = 6;
 /** Each frame shades one rock tile in this many (see rock.wgsl); at rest every tile still gets all its samples. */
 const TURNS = 8;
-const SPLIT_LEAN = Math.tan(17 * Math.PI / 180);
-const HDR: GPUTextureFormat = 'rgba16float';
-const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+/** Largest lean of the split line, as horizontal per vertical: 17 degrees. */
+const SPLIT_LEAN = Math.tan((17 * Math.PI) / 180);
 
-interface Target { tex: GPUTexture; view: GPUTextureView }
+/** Colours before tone mapping. Half floats, because glints are many times brighter than white. */
+const HDR: GPUTextureFormat = 'rgba16float';
+const DISTANCE: GPUTextureFormat = 'r32float';
+
+const VIEW_BYTES = 304;
+const POST_BYTES = 32;
+
+// Where each draw call starts in `drawArgs`, in bytes. Sim.surface() lists what they are.
+const DROPS_ARGS = 0;
+const FOAM_ARGS = 16;
+const DOMES_ARGS = 48;
+
+/**
+ * The i-th number of the Halton sequence. Its points cover the space between 0 and 1 evenly, however many are taken,
+ * which makes them better sample positions than random ones.
+ */
+const halton = (index: number, base: number) => {
+  let fraction = 1;
+  let result = 0;
+  while (index > 0) {
+    fraction /= base;
+    result += fraction * (index % base);
+    index = Math.floor(index / base);
+  }
+  return result;
+};
+
+/** A vec3 takes the space of a vec4 in WGSL. The fourth number is free for something else. */
+const cameraBlock = (camera: Camera) => [...camera.eye, 0, ...camera.forward, 0, ...camera.right, 0, ...camera.up, 0];
+
+interface Target {
+  texture: GPUTexture;
+  view: GPUTextureView;
+}
+
+interface PassOptions {
+  /** Name of the depth buffer to test against. */
+  depth?: string;
+  /** Draw over what is already there instead of clearing first. */
+  keep?: boolean;
+  /** Take the number of instances from this buffer, at this offset. */
+  indirect?: [GPUBuffer, number];
+  timestampWrites?: GPURenderPassTimestampWrites;
+}
 
 export class Renderer {
-  mode = 0; /** Fraction of the width, from the left, that stays Beauty when another mode is chosen. */ split = 0.36; width = 0; height = 0;
-  private samples = 0; /** Camera of the last rock pass, if its image can be reused, and how many samples that image counted for. */ private prev: number[] | null = null; private carried = 0; private turn = 0; private flip = 0; private t: Record<string, Target> = {}; private rockSeen = 0; private lit = ''; /** The sun is drifting by itself: slow enough for the kept rock picture to follow. */ drifting = false; readonly rock: RockVolume;
-  private readonly view: GPUBuffer; private readonly post: GPUBuffer; readonly lin: GPUSampler; private p!: Record<string, Draw>;
+  /** The chosen view, as an index into MODES. */
+  mode = 0;
+  /** Fraction of the width, from the left, that stays Beauty when another view is chosen. */
+  split = 0.36;
+  /** The sun is drifting by itself: slowly enough for the kept rock picture to follow. */
+  drifting = false;
+  /** Size of the picture before it is scaled to the screen. */
+  width = 0;
+  height = 0;
 
-  private constructor(private readonly gpu: Gpu) {
-    this.rock = new RockVolume(gpu); this.view = gpu.uniform('view', 304); this.post = gpu.uniform('post', 32);
-    this.lin = gpu.device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
+  readonly rock: RockVolume;
+  readonly linearSampler: GPUSampler;
+  /** Done when all pipelines are ready. */
+  readonly compiled: Promise<void>;
+
+  private pipelines!: Record<string, Draw>;
+  private targets: Record<string, Target> = {};
+  private readonly viewUniform: GPUBuffer;
+  private readonly postUniform: GPUBuffer;
+
+  // The kept rock picture. Two sets of textures take turns: one is read while the other is written.
+  /** Which of the two sets was written last. */
+  private latest = 0;
+  /** Frames since the picture was last invalid. */
+  private restingFrames = 0;
+  /** Camera of the last rock pass, if its picture can be reused. */
+  private previousCamera: number[] | null = null;
+  /** How many samples the reused picture counts for. */
+  private history = 0;
+  /** Counts frames in motion, so that the tiles take turns. */
+  private turn = 0;
+  /** What the kept picture was made with. If either changes, it is no longer right. */
+  private seenRockVersion = 0;
+  private seenLight = '';
+
+  /**
+   * Starts compiling right away, but does not wait: the rock can be baked and the simulation can run in the meantime.
+   * Wait for `compiled` before the first call of `frame`. `format` is that of the canvas.
+   */
+  constructor(
+    private readonly gpu: Gpu,
+    format: GPUTextureFormat,
+  ) {
+    this.compiled = Renderer.compile(gpu, format).then((pipelines) => {
+      this.pipelines = pipelines;
+    });
+    this.rock = new RockVolume(gpu);
+    this.viewUniform = gpu.uniform('view', VIEW_BYTES);
+    this.postUniform = gpu.uniform('post', POST_BYTES);
+    this.linearSampler = gpu.device.createSampler({
+      magFilter: 'linear',
+      minFilter: 'linear',
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge',
+      addressModeW: 'clamp-to-edge',
+    });
   }
 
-  /** Lean of the split line (horizontal per vertical): to the right on the left half, to the left on the right half. It swings through
-   * upright in the middle, and straightens near the sides so either view can fill the screen. */
-  slope(aspect: number): number { const most = 2 * aspect * Math.min(this.split, 1 - this.split); return Math.max(-most, Math.min(most, SPLIT_LEAN * Math.sin(2 * Math.PI * this.split))); }
+  private static async compile(gpu: Gpu, screenFormat: GPUTextureFormat): Promise<Record<string, Draw>> {
+    const into = (...formats: GPUTextureFormat[]) => formats.map((format) => ({ format }));
 
-  static async create(gpu: Gpu, format: GPUTextureFormat): Promise<Renderer> {
-    const r = new Renderer(gpu); const t = (...f: GPUTextureFormat[]) => f.map((format) => ({ format }));
-    const add: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } }; const over: GPUBlendState = { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
-    const base = ['common', 'view'], rock = ['rockbox', 'rockfield'], water = [...base, 'waves', ...rock, 'water'];
-    const make = {
-      rock: gpu.render([...base, ...rock, 'terrain', 'rock'], t(HDR, HDR, HDR, 'r32float')), water: gpu.render([...water, 'waterg'], t(HDR, 'r32float')),
-      foam: gpu.render([...base, 'foam'], [{ format: HDR, blend: { color: add.color, alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' } } }], { vs: 'vs', fs: 'fs', strip: true }), points: gpu.render([...base, 'foam'], [{ format: HDR, blend: add }], { vs: 'vs_points', fs: 'points', strip: true }),
-      domes: gpu.render([...base, 'domesize', 'domes'], t(HDR), { vs: 'vs', fs: 'fs', strip: true, depth: true }),
-      drops: gpu.render([...base, 'drops'], [{ format: HDR, blend: over }], { vs: 'vs', fs: 'fs', strip: true }), shade: gpu.render([...water, 'ripples', 'surf', 'waterlook', 'beauty', 'clay', 'particles', 'wetness', 'mesh', 'shade'], t(HDR)),
-      downF: gpu.render(['blur'], t('r16float'), { fs: 'down' }), blurFx: gpu.render(['blur'], t('r16float'), { constants: { AXIS: 0 } }), blurFy: gpu.render(['blur'], t('r16float'), { constants: { AXIS: 1 } }),
-      downB: gpu.render(['blur'], t(HDR), { fs: 'down', constants: { BRIGHT: 1 } }), blurBx: gpu.render(['blur'], t(HDR), { constants: { AXIS: 0 } }), blurBy: gpu.render(['blur'], t(HDR), { constants: { AXIS: 1 } }),
-      post: gpu.render(['post'], t(format)),
+    // Ways to combine a sprite with what is already there. `add` and `over` leave the alpha channel alone.
+    const keepAlpha: GPUBlendComponent = { srcFactor: 'zero', dstFactor: 'one' };
+    const add: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: keepAlpha };
+    const over: GPUBlendState = {
+      color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+      alpha: keepAlpha,
     };
-    r.p = Object.fromEntries(await Promise.all(Object.entries(make).map(async ([n, d]) => [n, await d]))) as Record<string, Draw>; return r;
+    // Foam adds up its coverage in colour, and keeps the highest bubble in alpha.
+    const addKeepHighest: GPUBlendState = {
+      color: add.color,
+      alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+    };
+
+    // Shader files that several pipelines share
+    const base = ['common', 'view'];
+    const rock = ['rockbox', 'rockfield'];
+    const water = [...base, 'waves', ...rock, 'water'];
+    const views = ['beauty', 'clay', 'particles', 'wetness', 'mesh'];
+    const sprite = { vs: 'vs', fs: 'fs', strip: true };
+
+    const pending = {
+      rock: gpu.render([...base, ...rock, 'terrain', 'rock'], into(HDR, HDR, HDR, DISTANCE)),
+      water: gpu.render([...water, 'waterg'], into(HDR, DISTANCE)),
+      foam: gpu.render([...base, 'foam'], [{ format: HDR, blend: addKeepHighest }], sprite),
+      points: gpu.render([...base, 'foam'], [{ format: HDR, blend: add }], {
+        vs: 'vs_points',
+        fs: 'points',
+        strip: true,
+      }),
+      domes: gpu.render([...base, 'domesize', 'domes'], into(HDR), { ...sprite, depth: true }),
+      drops: gpu.render([...base, 'drops'], [{ format: HDR, blend: over }], sprite),
+      shade: gpu.render([...water, 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR)),
+
+      // Blurs shrink the picture first, then smooth it along one axis at a time.
+      shrinkFoam: gpu.render(['blur'], into('r16float'), { fs: 'down' }),
+      blurFoamX: gpu.render(['blur'], into('r16float'), { constants: { AXIS: 0 } }),
+      blurFoamY: gpu.render(['blur'], into('r16float'), { constants: { AXIS: 1 } }),
+      shrinkBright: gpu.render(['blur'], into(HDR), { fs: 'down', constants: { BRIGHT: 1 } }),
+      blurBrightX: gpu.render(['blur'], into(HDR), { constants: { AXIS: 0 } }),
+      blurBrightY: gpu.render(['blur'], into(HDR), { constants: { AXIS: 1 } }),
+
+      post: gpu.render(['post'], into(screenFormat)),
+    };
+
+    const compiled = await Promise.all(Object.entries(pending).map(async ([name, draw]) => [name, await draw]));
+    return Object.fromEntries(compiled) as Record<string, Draw>;
   }
 
-  resize(w: number, h: number): void {
-    if (w === this.width && h === this.height) return; this.width = w; this.height = h; this.samples = 0; this.prev = null; Object.values(this.t).forEach((t) => t.tex.destroy()); this.t = {};
-    const mk = (name: string, format: GPUTextureFormat, div = 1) => { const tex = this.gpu.device.createTexture({ label: name, size: [Math.ceil(w / div), Math.ceil(h / div)], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC }); this.t[name] = { tex, view: tex.createView() }; };
-    for (const i of [0, 1]) { mk(`dry${i}`, HDR); mk(`wet${i}`, HDR); mk(`misc${i}`, HDR); mk(`rock${i}`, 'r32float'); mk(`wide${i}`, 'r16float', 4); mk(`bloom${i}`, HDR, 4); }
-    mk('n', HDR); mk('depth', 'r32float'); mk('foam', HDR); mk('dome', HDR); mk('domeZ', 'depth32float'); mk('hdr', HDR);
+  /**
+   * Lean of the split line (horizontal per vertical): to the right on the left half, to the left on the right half. It
+   * swings through upright in the middle, and straightens near the sides so either view can fill the screen.
+   */
+  slope(aspect: number): number {
+    const most = 2 * aspect * Math.min(this.split, 1 - this.split);
+    const lean = SPLIT_LEAN * Math.sin(2 * Math.PI * this.split);
+    return Math.max(-most, Math.min(most, lean));
   }
 
-  private pass(e: GPUCommandEncoder, d: Draw, res: Resources, targets: (string | GPUTextureView)[], opt: { depth?: string; load?: boolean; indirect?: [GPUBuffer, number]; ts?: GPURenderPassTimestampWrites } = {}): void {
-    const p = e.beginRenderPass({ timestampWrites: opt.ts, colorAttachments: targets.map((t) => ({ view: typeof t === 'string' ? this.t[t]!.view : t, loadOp: opt.load ? 'load' as const : 'clear' as const, storeOp: 'store' as const, clearValue: [0, 0, 0, 0] })), depthStencilAttachment: opt.depth ? { view: this.t[opt.depth]!.view, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' } : undefined });
-    p.setPipeline(d.pipeline); this.gpu.bind(p, d, res); if (opt.indirect) p.drawIndirect(...opt.indirect); else p.draw(3); p.end();
+  /** Create the textures anew when the size of the picture changes. */
+  resize(width: number, height: number): void {
+    if (width === this.width && height === this.height) {
+      return;
+    }
+    this.width = width;
+    this.height = height;
+    this.restingFrames = 0;
+    this.previousCamera = null;
+    Object.values(this.targets).forEach(({ texture }) => texture.destroy());
+    this.targets = {};
+
+    /** `shrink` makes a texture that many times smaller, for things that are blurred anyway. */
+    const create = (name: string, format: GPUTextureFormat, shrink = 1) => {
+      const texture = this.gpu.device.createTexture({
+        label: name,
+        size: [Math.ceil(width / shrink), Math.ceil(height / shrink)],
+        format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
+      });
+      this.targets[name] = { texture, view: texture.createView() };
+    };
+
+    for (const i of [0, 1]) {
+      // The kept rock picture: colour when dry, colour when wet, clay shading, distance
+      create(`rockDry${i}`, HDR);
+      create(`rockWet${i}`, HDR);
+      create(`rockMisc${i}`, HDR);
+      create(`rockDistance${i}`, DISTANCE);
+      // Scratch space for the blurs
+      create(`foamWide${i}`, 'r16float', 4);
+      create(`bloom${i}`, HDR, 4);
+    }
+    create('normals', HDR); // of the water; alpha is 1 where there is any
+    create('distance', DISTANCE); // to water or rock, whichever is closer
+    create('foam', HDR);
+    create('domes', HDR);
+    create('domesDepth', 'depth32float');
+    create('hdr', HDR); // the finished picture before tone mapping
   }
 
-  frame(e: GPUCommandEncoder, sim: Sim, cam: Camera, moved: boolean, out: GPUTextureView, outSize: [number, number], ts?: { first: GPURenderPassTimestampWrites; last: GPURenderPassTimestampWrites }): void {
-    const { gpu, p, t } = this; if (this.rockSeen !== this.rock.version) { this.rockSeen = this.rock.version; this.samples = 0; this.prev = null; } const light = lightBlock(settings), lit = light.join(); if (lit !== this.lit) { this.lit = lit; this.samples = 0; if (!this.drifting) this.prev = null; } if (moved) this.samples = 0; if (this.samples === 0) this.carried = this.prev ? HISTORY : 0; const px = 2 * Math.tan(cam.fov / 2) / this.height; const f0 = this.samples; const n = f0 ? 1 + Math.floor((f0 - 1) / TURNS) : 0, phase = f0 ? (f0 - 1) % TURNS : this.turn++ % TURNS; // f0 counts frames, n samples per tile
-    const jitter = n ? [halton(n, 2) - 0.5, halton(n, 3) - 0.5] : [0, 0]; const rd = Math.sqrt(2.5e6 / sim.maxD);
-    gpu.device.queue.writeBuffer(this.view, 0, new Float32Array([...cam.eye, sim.time, ...cam.fwd, this.mode, ...cam.right, px, ...cam.up, n, this.width, this.height, ...jitter, 0.00095 * rd * settings.foam.size, 0.85 * settings.spray.size, this.split * this.width, this.slope(this.width / this.height),
-      ...(this.prev ?? [...cam.eye, 0, ...cam.fwd, 0, ...cam.right, 0, ...cam.up, 0]).with(3, this.carried).with(7, phase), ...lookBlock(settings), ...light]));
-    gpu.device.queue.writeBuffer(this.post, 0, new Float32Array([...outSize, this.mode, this.split, this.slope(outSize[0] / outSize[1]), 0, 0, 0]));
-    const v = (name: string) => t[name]!.view; const r: Resources = { ...sim.res, V: this.view, lin: this.lin, smp: this.lin, rockTex: this.rock.view, surfTex: sim.view(sim.surfTex), occTex: sim.view(sim.occTex), volTex: sim.view(sim.volTex) };
-    if (n < ROCK_SAMPLES) { const a = this.flip, b = 1 - a; this.pass(e, p.rock!, { ...r, pDry: v(`dry${a}`), pWet: v(`wet${a}`), pMisc: v(`misc${a}`), pT: v(`rock${a}`), pN: v('n') }, [`dry${b}`, `wet${b}`, `misc${b}`, `rock${b}`]); this.flip = b; this.samples++; this.prev = [...cam.eye, 0, ...cam.fwd, 0, ...cam.right, 0, ...cam.up, 0]; }
-    const f = this.flip; const draw = sim.res.draw as GPUBuffer;
-    this.pass(e, p.water!, { ...r, rockT: v(`rock${f}`) }, ['n', 'depth'], { ts: ts?.first });
-    this.pass(e, p.foam!, { ...r, list: sim.res.foam!, depthT: v('depth') }, ['foam'], { indirect: [draw, 16] });
-    this.pass(e, p.domes!, { ...r, depthT: v('depth') }, ['dome'], { depth: 'domeZ', indirect: [draw, 48] });
-    this.pass(e, p.downF!, { ...r, src: v('foam') }, ['wide0']); this.pass(e, p.blurFx!, { ...r, src: v('wide0') }, ['wide1']); this.pass(e, p.blurFy!, { ...r, src: v('wide1') }, ['wide0']);
-    this.pass(e, p.shade!, { ...r, tDry: v(`dry${f}`), tWet: v(`wet${f}`), tMisc: v(`misc${f}`), tRock: v(`rock${f}`), tN: v('n'), tT: v('depth'), tFoam: v('foam'), tWide: v('wide0'), tDome: v('dome') }, ['hdr']);
-    if (this.mode === 2) this.pass(e, p.points!, { ...r, list: sim.res.foam!, depthT: v('depth') }, ['hdr'], { load: true, indirect: [draw, 16] });
-    this.pass(e, p.drops!, { ...r, depthT: v('depth') }, ['hdr'], { load: true, indirect: [draw, 0] });
-    this.pass(e, p.downB!, { ...r, src: v('hdr') }, ['bloom0']); this.pass(e, p.blurBx!, { ...r, src: v('bloom0') }, ['bloom1']); this.pass(e, p.blurBy!, { ...r, src: v('bloom1') }, ['bloom0']);
-    this.pass(e, p.post!, { hdr: v('hdr'), bloom: v('bloom0'), smp: this.lin, U: this.post }, [out], { ts: ts?.last });
+  /** Record one pass. `outputs` are names of targets, or views such as that of the canvas. */
+  private pass(
+    encoder: GPUCommandEncoder,
+    draw: Draw,
+    bindings: Resources,
+    outputs: (string | GPUTextureView)[],
+    options: PassOptions = {},
+  ): void {
+    const { depth, keep, indirect, timestampWrites } = options;
+    const pass = encoder.beginRenderPass({
+      timestampWrites,
+      colorAttachments: outputs.map((output) => ({
+        view: typeof output === 'string' ? this.targets[output]!.view : output,
+        loadOp: keep ? ('load' as const) : ('clear' as const),
+        storeOp: 'store' as const,
+        clearValue: [0, 0, 0, 0],
+      })),
+      depthStencilAttachment: depth
+        ? { view: this.targets[depth]!.view, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' }
+        : undefined,
+    });
+    pass.setPipeline(draw.pipeline);
+    this.gpu.bind(pass, draw, bindings);
+    if (indirect) {
+      pass.drawIndirect(...indirect);
+    } else {
+      pass.draw(3); // one triangle that covers the picture
+    }
+    pass.end();
+  }
+
+  /** Decide how much of the kept rock picture is still right. */
+  private checkRockPicture(moved: boolean, light: string): void {
+    // Another rock: nothing can be reused.
+    if (this.seenRockVersion !== this.rock.version) {
+      this.seenRockVersion = this.rock.version;
+      this.restingFrames = 0;
+      this.previousCamera = null;
+    }
+    // Other light: nothing can be reused either, unless it changes so slowly that the difference cannot be seen.
+    if (this.seenLight !== light) {
+      this.seenLight = light;
+      this.restingFrames = 0;
+      if (!this.drifting) {
+        this.previousCamera = null;
+      }
+    }
+    // Another camera: the picture is looked up at its old place on the screen.
+    if (moved) {
+      this.restingFrames = 0;
+    }
+    if (this.restingFrames === 0) {
+      this.history = this.previousCamera ? HISTORY : 0;
+    }
+  }
+
+  /** Send camera, light and look of this frame, in the order of `View` in view.wgsl. */
+  private uploadView(sim: Sim, camera: Camera, light: number[], samples: number, tilePhase: number): void {
+    // The size of a pixel at a distance of 1 m.
+    const pixelSize = (2 * Math.tan(camera.fov / 2)) / this.height;
+    const jitter = samples ? [halton(samples, 2) - 0.5, halton(samples, 3) - 0.5] : [0, 0];
+    // With fewer whitewater particles, each one is drawn larger to cover the same area.
+    const speckScale = Math.sqrt(2.5e6 / sim.maxWhitewater);
+    const previousCamera = this.previousCamera ?? cameraBlock(camera);
+
+    const data = new Float32Array([
+      ...camera.eye,
+      sim.time,
+      ...camera.forward,
+      this.mode,
+      ...camera.right,
+      pixelSize,
+      ...camera.up,
+      samples,
+      this.width,
+      this.height,
+      ...jitter,
+      0.00095 * speckScale * settings.foam.size, // radius of a foam speck in metres
+      0.85 * settings.spray.size, // factor on the radius of droplets
+      this.split * this.width,
+      this.slope(this.width / this.height),
+      ...previousCamera.with(3, this.history).with(7, tilePhase),
+      ...lookBlock(settings),
+      ...light,
+    ]);
+    this.gpu.device.queue.writeBuffer(this.viewUniform, 0, data);
+  }
+
+  /**
+   * Record all passes of one picture.
+   * @param moved      whether the camera has moved since the last picture
+   * @param output     where to draw, usually the canvas
+   * @param outputSize its size in pixels, which can be larger than that of the picture
+   * @param timestamps for measuring, from the first pass after the rock to the last
+   */
+  frame(
+    encoder: GPUCommandEncoder,
+    sim: Sim,
+    camera: Camera,
+    moved: boolean,
+    output: GPUTextureView,
+    outputSize: [number, number],
+    timestamps?: { first: GPURenderPassTimestampWrites; last: GPURenderPassTimestampWrites },
+  ): void {
+    const { pipelines } = this;
+    const target = (name: string) => this.targets[name]!.view;
+
+    const light = lightBlock(settings);
+    this.checkRockPicture(moved, light.join());
+
+    // The first frame after a change shades one set of tiles without jitter. From then on, every TURNS frames give each
+    // tile one more sample.
+    const frames = this.restingFrames;
+    const samples = frames ? 1 + Math.floor((frames - 1) / TURNS) : 0;
+    const tilePhase = frames ? (frames - 1) % TURNS : this.turn++ % TURNS;
+    this.uploadView(sim, camera, light, samples, tilePhase);
+    this.gpu.device.queue.writeBuffer(
+      this.postUniform,
+      0,
+      new Float32Array([...outputSize, this.mode, this.split, this.slope(outputSize[0] / outputSize[1]), 0, 0, 0]),
+    );
+
+    const common: Resources = {
+      ...sim.resources,
+      view: this.viewUniform,
+      linearSampler: this.linearSampler,
+      rockTexture: this.rock.view,
+      surfaceTexture: sim.view(sim.surfaceTexture),
+      occupancyTexture: sim.view(sim.occupancyTexture),
+      volumeTexture: sim.view(sim.volumeTexture),
+    };
+
+    // Rock, until it has all its samples
+    if (samples < ROCK_SAMPLES) {
+      const from = this.latest;
+      const to = 1 - from;
+      this.pass(
+        encoder,
+        pipelines.rock!,
+        {
+          ...common,
+          previousDry: target(`rockDry${from}`),
+          previousWet: target(`rockWet${from}`),
+          previousMisc: target(`rockMisc${from}`),
+          previousDepth: target(`rockDistance${from}`),
+          previousNormals: target('normals'),
+        },
+        [`rockDry${to}`, `rockWet${to}`, `rockMisc${to}`, `rockDistance${to}`],
+      );
+      this.latest = to;
+      this.restingFrames++;
+      this.previousCamera = cameraBlock(camera);
+    }
+
+    // Water in front of the rock
+    const rockDepthTexture = target(`rockDistance${this.latest}`);
+    this.pass(encoder, pipelines.water!, { ...common, rockDepthTexture }, ['normals', 'distance'], {
+      timestampWrites: timestamps?.first,
+    });
+
+    // Foam and bubbles, hidden where water or rock is closer
+    const drawArgs = sim.resources.drawArgs as GPUBuffer;
+    const sprites = { ...common, depthTexture: target('distance') };
+    this.pass(encoder, pipelines.foam!, sprites, ['foam'], { indirect: [drawArgs, FOAM_ARGS] });
+    this.pass(encoder, pipelines.domes!, sprites, ['domes'], {
+      depth: 'domesDepth',
+      indirect: [drawArgs, DOMES_ARGS],
+    });
+
+    // A wide blur of the foam tells a single speck from the middle of a thick sheet
+    this.pass(encoder, pipelines.shrinkFoam!, { ...common, src: target('foam') }, ['foamWide0']);
+    this.pass(encoder, pipelines.blurFoamX!, { ...common, src: target('foamWide0') }, ['foamWide1']);
+    this.pass(encoder, pipelines.blurFoamY!, { ...common, src: target('foamWide1') }, ['foamWide0']);
+
+    // Everything together
+    this.pass(
+      encoder,
+      pipelines.shade!,
+      {
+        ...common,
+        dryTexture: target(`rockDry${this.latest}`),
+        wetTexture: target(`rockWet${this.latest}`),
+        miscTexture: target(`rockMisc${this.latest}`),
+        rockDepthTexture,
+        normalTexture: target('normals'),
+        depthTexture: target('distance'),
+        foamTexture: target('foam'),
+        foamWideTexture: target('foamWide0'),
+        domeTexture: target('domes'),
+      },
+      ['hdr'],
+    );
+    if (this.mode === PARTICLES_VIEW) {
+      this.pass(encoder, pipelines.points!, sprites, ['hdr'], { keep: true, indirect: [drawArgs, FOAM_ARGS] });
+    }
+    this.pass(encoder, pipelines.drops!, sprites, ['hdr'], { keep: true, indirect: [drawArgs, DROPS_ARGS] });
+
+    // The glow around bright spots
+    this.pass(encoder, pipelines.shrinkBright!, { ...common, src: target('hdr') }, ['bloom0']);
+    this.pass(encoder, pipelines.blurBrightX!, { ...common, src: target('bloom0') }, ['bloom1']);
+    this.pass(encoder, pipelines.blurBrightY!, { ...common, src: target('bloom1') }, ['bloom0']);
+
+    // To the screen
+    this.pass(
+      encoder,
+      pipelines.post!,
+      {
+        hdr: target('hdr'),
+        bloom: target('bloom0'),
+        linearSampler: this.linearSampler,
+        post: this.postUniform,
+      },
+      [output],
+      { timestampWrites: timestamps?.last },
+    );
   }
 }

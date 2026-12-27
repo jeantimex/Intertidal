@@ -1,4 +1,12 @@
-// Everything the panel can tune. At these defaults the picture is the reference one; most values are plain multipliers.
+/*
+ * Everything the panel can tune, and how it reaches the shaders.
+ *
+ * `settings` is one plain object that the panel writes and the rest of the app reads. At the default values the picture
+ * is the reference one, and most values are plain multipliers with 1 as the default.
+ *
+ * The `...Block` functions turn settings into lists of numbers, in the order in which the shaders declare them. Work
+ * that is the same for every pixel, such as the colour of the sun at a given height, is done here once per frame.
+ */
 
 export const DEFAULTS = {
   water: { color: '#1a8d9a', clarity: 1, ripples: 1, reflections: 1 },
@@ -12,46 +20,172 @@ export const DEFAULTS = {
 export type Settings = typeof DEFAULTS;
 export const settings: Settings = structuredClone(DEFAULTS);
 
-const linear = (hex: string) => [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+const DEGREE = Math.PI / 180;
+
+const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
+
+/** Smooth ramp from 0 at `low` to 1 at `high`. */
+const smoothstep = (low: number, high: number, value: number) => {
+  const t = clamp((value - low) / (high - low), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Colour of water and foam
+
+/** Red, green and blue of a colour such as #1a8d9a, in linear light. Screens store colours with the sRGB curve. */
+const toLinear = (hex: string) =>
+  [1, 3, 5].map((start) => {
+    const value = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+
 /** Linear ratio of a picked colour to the default one: exactly 1 for the default. */
-const ratio = (hex: string, usual: string) => { const a = linear(hex), b = linear(usual); return a.map((v, i) => v / b[i]!); };
+const colorRatio = (hex: string, defaultHex: string) => {
+  const usual = toLinear(defaultHex);
+  return toLinear(hex).map((value, i) => value / usual[i]!);
+};
 
-const SCATTER = [0.030, 0.310, 0.335], ABSORB = [17.0, 7.0, 6.2];
+/** Optical properties of the default water, for red, green and blue. Red is absorbed most, so deep water is teal. */
+const SCATTER = [0.03, 0.31, 0.335];
+/** Per metre. */
+const ABSORB = [17.0, 7.0, 6.2];
 
-/** Look of water and foam, laid out like the end of `View` in view.wgsl. */
+/** Look of water and foam, laid out like the part of `View` in view.wgsl that starts at `scatter`. */
 export function lookBlock({ water, foam, bubbles }: Settings): number[] {
-  // Deep water shows scattered light over absorption, so the picked colour scales that quotient. Absorption also shifts a little,
-  // away from the picked colour, so rock seen through the water takes on the same tint.
-  const pick = ratio(water.color, DEFAULTS.water.color), mean = Math.max((pick[0]! + pick[1]! + pick[2]!) / 3, 1e-3);
-  const absorb = ABSORB.map((v, i) => v * Math.min(Math.max(Math.max(pick[i]! / mean, 1e-3) ** -0.5, 0.4), 2.5) / water.clarity);
-  const scatter = SCATTER.map((v, i) => v * pick[i]! * (absorb[i]! / ABSORB[i]!));
-  // How far that moves the colour of deep water, enlarged to suit pale things such as foam. Added, not multiplied: the default has so little
-  // red that a red pick is many times it, which would make patches of thin water glow. Zero at the default colour.
-  const shift = pick.map((v, i) => Math.min(Math.max(5 * SCATTER[i]! * 0.75 / ABSORB[i]! * (v - 1), -0.3), 0.35));
-  return [...scatter, water.ripples, ...absorb, water.reflections, ...ratio(foam.color, DEFAULTS.foam.color), foam.coverage, ...shift, bubbles.brightness];
+  // Deep water shows scattered light over absorption, so the picked colour scales that quotient. Absorption also shifts
+  // a little, away from the picked colour, so rock seen through the water takes on the same tint.
+  const picked = colorRatio(water.color, DEFAULTS.water.color);
+  const mean = Math.max((picked[0]! + picked[1]! + picked[2]!) / 3, 1e-3);
+  const absorb = ABSORB.map((usual, i) => {
+    const shift = clamp(Math.max(picked[i]! / mean, 1e-3) ** -0.5, 0.4, 2.5);
+    return (usual * shift) / water.clarity;
+  });
+  const scatter = SCATTER.map((usual, i) => usual * picked[i]! * (absorb[i]! / ABSORB[i]!));
+
+  // How far that moves the colour of deep water, enlarged to suit pale things such as foam. It is added, not multiplied:
+  // the default has so little red that a red pick is many times it, which would make patches of thin water glow. Zero at
+  // the default colour.
+  const paleTint = picked.map((ratio, i) => clamp(((5 * SCATTER[i]! * 0.75) / ABSORB[i]!) * (ratio - 1), -0.3, 0.35));
+
+  return [
+    ...scatter,
+    water.ripples,
+    ...absorb,
+    water.reflections,
+    ...colorRatio(foam.color, DEFAULTS.foam.color),
+    foam.coverage,
+    ...paleTint,
+    bubbles.brightness,
+  ];
 }
 
-const SUN = [4.95, 4.75, 4.4], RAD = Math.PI / 180;
-const smooth = (a: number, b: number, x: number) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
-/** Air the sunlight crosses, relative to the sun overhead (Kasten and Young 1989). */
-const airMass = (height: number) => 1 / (Math.sin(height * RAD) + 0.50572 * (height + 6.07995) ** -1.6364);
+// ---------------------------------------------------------------------------------------------------------------------
+// Sun and sky
 
-/** Sun and sky, laid out like the end of `View` in view.wgsl. A low sun shines through more air, which takes out blue first. */
+/** Colour and strength of the sun at its default height. */
+const SUN_COLOR = [4.95, 4.75, 4.4];
+/** How much light one thickness of air takes out of red, green and blue. Blue goes first, which reddens a low sun. */
+const AIR_ABSORPTION = [0.045, 0.105, 0.21];
+/** Colour of the sky at night, relative to the day. */
+const NIGHT_SKY = [0.3, 0.34, 0.46];
+/** How a low sun warms the light of the sky. */
+const DUSK_SHIFT = [0.1, -0.04, -0.12];
+/** The glow around a low sun. */
+const DUSK_GLOW = [1.5, 0.62, 0.22];
+
+/** Air the sunlight crosses, relative to the sun overhead (Kasten and Young 1989). `height` in degrees. */
+const airMass = (height: number) => 1 / (Math.sin(height * DEGREE) + 0.50572 * (height + 6.07995) ** -1.6364);
+
+/** Rough brightness of the scene for a height of the sun, from the sky and from the sun itself. */
+const sceneBrightness = (height: number) =>
+  0.45 * smoothstep(-6, 32, height) +
+  0.55 * smoothstep(0, 5, height) * Math.exp(-0.105 * airMass(height)) * Math.sin(Math.max(height, 0) * DEGREE);
+
+/**
+ * Sun and sky, laid out like the end of `View` in view.wgsl. A low sun shines through more air, which takes out blue
+ * first.
+ */
 export function lightBlock({ light }: Settings): number[] {
-  const usual = DEFAULTS.light.height, h = light.height, az = light.direction * RAD, flat = Math.cos(h * RAD); const up = smooth(0, 5, h), more = airMass(h) - airMass(usual);
-  const share = [0.045, 0.105, 0.21].map((k) => Math.exp(-k * more) * up * light.sun); const day = smooth(-6, 32, h) / smooth(-6, 32, usual); const slant = 0.35 + 0.65 * Math.sin(h * RAD) / Math.sin(usual * RAD);
-  const low = 1 - smooth(4, 30, h); const sky = [0.30, 0.34, 0.46].map((night, i) => (night + (1 - night) * day) * (1 + low * day * [0.10, -0.04, -0.12][i]!) * light.sky);
-  // Like a camera or an eye, open up part of the way when the light is weak because of the hour (not because of the strength sliders).
-  const lum = (h: number) => 0.45 * smooth(-6, 32, h) + 0.55 * smooth(0, 5, h) * Math.exp(-0.105 * airMass(h)) * Math.sin(Math.max(h, 0) * RAD); const open = Math.min((lum(usual) / Math.max(lum(h), 1e-3)) ** 0.45, 2.2);
-  for (const c of [share, sky]) c.forEach((v, i) => { c[i] = v * open; });
-  return [Math.sin(az) * flat, Math.cos(az) * flat, Math.sin(h * RAD), 0, ...share.map((v, i) => v * SUN[i]!), 0, ...sky, 0, ...share.map((v) => v * slant), 0, ...[1.5, 0.62, 0.22].map((v) => v * low * smooth(-1, 6, h) * light.sun), 0];
+  const { height } = light;
+  const usualHeight = DEFAULTS.light.height;
+  const azimuth = light.direction * DEGREE;
+  const level = Math.cos(height * DEGREE); // length of the direction seen from above
+
+  // Direct sun, as a share of the default: how much is left after crossing more or less air, fading out at the horizon.
+  const risen = smoothstep(0, 5, height);
+  const extraAir = airMass(height) - airMass(usualHeight);
+  const sunShare = AIR_ABSORPTION.map((loss) => Math.exp(-loss * extraAir) * risen * light.sun);
+
+  // Light of the sky: between night and day, warmer while the sun is low.
+  const day = smoothstep(-6, 32, height) / smoothstep(-6, 32, usualHeight);
+  const lowSun = 1 - smoothstep(4, 30, height);
+  const skyShare = NIGHT_SKY.map(
+    (night, i) => (night + (1 - night) * day) * (1 + lowSun * day * DUSK_SHIFT[i]!) * light.sky,
+  );
+
+  // Sun that falls in at a slant spreads over more water, so less of it gets below the surface.
+  const slant = 0.35 + (0.65 * Math.sin(height * DEGREE)) / Math.sin(usualHeight * DEGREE);
+
+  // Like a camera or an eye, open up part of the way when the light is weak because of the hour, but not because of the
+  // strength sliders.
+  const exposure = Math.min((sceneBrightness(usualHeight) / Math.max(sceneBrightness(height), 1e-3)) ** 0.45, 2.2);
+  const sun = sunShare.map((value) => value * exposure);
+  const sky = skyShare.map((value) => value * exposure);
+
+  // Zeros fill up each vector to four numbers, as WGSL lays them out.
+  return [
+    Math.sin(azimuth) * level,
+    Math.cos(azimuth) * level,
+    Math.sin(height * DEGREE),
+    0,
+    ...sun.map((value, i) => value * SUN_COLOR[i]!),
+    0,
+    ...sky,
+    0,
+    ...sun.map((value) => value * slant),
+    0,
+    ...DUSK_GLOW.map((value) => value * lowSun * smoothstep(-1, 6, height) * light.sun),
+    0,
+  ];
 }
 
-/** Sun through one day; `t` runs from sunrise at 0 to sunset at 1. */
-export const sunAt = (t: number) => ({ direction: -110 + 220 * t, height: 55 * Math.sin(Math.PI * t) });
-export const dayOf = (direction: number) => Math.min(Math.max((direction + 110) / 220, 0.02), 0.98);
+// The path of the sun when it moves by itself: from one side to the other, 55 degrees high at noon.
+const SUNRISE = -110;
+const SUNSET = 110;
+const NOON_HEIGHT = 55;
 
-/** Behaviour of whitewater and particles, laid out like the end of `Params` in common.wgsl. */
+/** Sun through one day; `time` runs from sunrise at 0 to sunset at 1. */
+export const sunAt = (time: number) => ({
+  direction: SUNRISE + (SUNSET - SUNRISE) * time,
+  height: NOON_HEIGHT * Math.sin(Math.PI * time),
+});
+
+/** The time of day that fits a direction, so that the cycle starts where the sun stands. Keeps clear of the night. */
+export const dayOf = (direction: number) => clamp((direction - SUNRISE) / (SUNSET - SUNRISE), 0.02, 0.98);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Behaviour of whitewater and particles
+
+/** Laid out like the end of `Params` in common.wgsl, which starts at `seaFoam`. */
 export function motionBlock({ motion, emission, foam, bubbles, spray }: Settings): number[] {
-  return [emission.openSea, spray.amount, emission.shear, emission.speed, foam.lifetime, foam.spread, bubbles.lifetime, bubbles.rise, spray.drag, motion.apic, foam.cohesion, 1 - Math.min(motion.waves, 1), foam.bubbles, 0, 0, 0];
+  const calm = 1 - Math.min(motion.waves, 1); // 0 at normal waves, 1 on a flat sea
+  return [
+    emission.openSea,
+    spray.amount,
+    emission.shear,
+    emission.speed,
+    foam.lifetime,
+    foam.spread,
+    bubbles.lifetime,
+    bubbles.rise,
+    spray.drag,
+    motion.apic,
+    foam.cohesion,
+    calm,
+    foam.bubbles,
+    0,
+    0,
+    0,
+  ];
 }

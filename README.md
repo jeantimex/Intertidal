@@ -790,7 +790,7 @@ Foam needs a few adjustments. Water moved by SPH comes to rest between waves, an
 
 ### 9.8 What it looks like
 
-All pictures are from the same run on High. Half a second before the picture at the top of this section, two streams meet between the rocks and throw up foam and spray:
+All pictures were taken on High, in two runs with the same settings. Half a second before the picture at the top of this section, two streams meet between the rocks and throw up foam and spray:
 
 ![Two streams colliding](docs/images/sph-crash.jpg)
 
@@ -798,7 +798,7 @@ Half a second later the foam has gathered along the crest. Close up, it is a pat
 
 ![Close-up of the foam](docs/images/sph-close.jpg)
 
-The same instant in the other views ([section 2](#2-what-each-view-shows) explains them):
+The moment of the picture at the top, in the other views ([section 2](#2-what-each-view-shows) explains them):
 
 | Particles | Clay | Mesh |
 |---|---|---|

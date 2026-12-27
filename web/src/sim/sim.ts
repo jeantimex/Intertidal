@@ -321,8 +321,7 @@ export class Sim {
 
   /**
    * Compile every kernel. A kernel is a list of shader files joined together, and the name of the function to start.
-   * All of them compile at the same time, which is much faster than one after the other. They do not depend on the level
-   * of detail, so once is enough.
+   * They do not depend on the level of detail, so once is enough.
    */
   static async compile(gpu: Gpu): Promise<Kernels> {
     const compile = (shaders: string[], entry?: string, constants?: Record<string, number>) =>

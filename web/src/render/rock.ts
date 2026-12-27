@@ -50,10 +50,11 @@ export class RockVolume {
     const clearance = (entry: string, constants: Record<string, number>) =>
       gpu.compute(['clearance'], entry, constants);
 
-    const [field, settle, seedOutside, limitOutside, seedInside, limitInside, jumps] = await Promise.all([
+    // A small one goes first: Gpu.enqueue judges the driver by it.
+    const [seedOutside, field, settle, limitOutside, seedInside, limitInside, jumps] = await Promise.all([
+      clearance('seed', { SIDE: 1 }),
       gpu.compute(shape, 'rock'),
       gpu.compute(shape, 'settle'),
-      clearance('seed', { SIDE: 1 }),
       clearance('limit', { SIDE: 1 }),
       clearance('seed', { SIDE: -1 }),
       clearance('limit', { SIDE: -1 }),

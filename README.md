@@ -2,6 +2,8 @@
 
 Waves breaking into a basalt inlet, simulated and rendered live in the browser with WebGPU. Every drop, bubble and patch of foam in the picture is a particle that is being simulated while you watch. Nothing is played back.
 
+**[Live demo](https://jeantimex.github.io/Intertidal/)** (needs a browser with WebGPU, such as a current Chrome, Edge or Safari)
+
 https://github.com/user-attachments/assets/57ce30dd-eba8-4852-a167-de49933edca9
 
 *One minute of the real-time version, filmed frame by frame on High: the finished picture, then the clay, particles, wetness and mesh views compared with it.*

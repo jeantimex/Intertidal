@@ -7,7 +7,61 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Intertidal</title>
+    <title>Intertidal: Realistic WebGPU Water Simulation by Yong Su</title>
+    <meta
+      name="description"
+      content="Realistic ocean waves, foam, bubbles and spray, simulated live in your browser with WebGPU. An open-source PIC/APIC fluid simulation by Yong Su (jeantimex)."
+    />
+    <meta name="author" content="Yong Su (jeantimex)" />
+    <meta name="theme-color" content="#071014" />
+
+    <!-- The one address search engines should list, whatever settings (?view=, ?detail=) a link carries. -->
+    <link rel="canonical" href="https://jeantimex.github.io/Intertidal/" />
+
+    <!-- The card shown when somebody shares the link. Its picture needs a full address. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Intertidal" />
+    <meta property="og:url" content="https://jeantimex.github.io/Intertidal/" />
+    <meta property="og:title" content="Intertidal: Realistic WebGPU Water Simulation by Yong Su" />
+    <meta
+      property="og:description"
+      content="Realistic ocean waves, foam, bubbles and spray, simulated live in your browser with WebGPU. An open-source PIC/APIC fluid simulation by Yong Su (jeantimex)."
+    />
+    <meta property="og:image" content="https://jeantimex.github.io/Intertidal/preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A simulated wave breaks into a basalt inlet and leaves white foam on teal water"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <!-- The same facts for search engines, in the vocabulary of schema.org. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Intertidal",
+        "headline": "Realistic real-time water simulation with WebGPU",
+        "description": "Realistic ocean waves, foam, bubbles and spray, simulated live in your browser with WebGPU. An open-source PIC/APIC fluid simulation by Yong Su (jeantimex).",
+        "url": "https://jeantimex.github.io/Intertidal/",
+        "image": "https://jeantimex.github.io/Intertidal/preview.jpg",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires a browser with WebGPU",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "license": "https://github.com/jeantimex/Intertidal/blob/main/LICENSE",
+        "sameAs": "https://github.com/jeantimex/Intertidal",
+        "keywords": "WebGPU, water simulation, fluid simulation, ocean waves, whitewater, foam, bubbles, spray, PIC, APIC, WGSL",
+        "author": {
+          "@type": "Person",
+          "name": "Yong Su",
+          "alternateName": "jeantimex",
+          "url": "https://github.com/jeantimex"
+        }
+      }
+    </script>
     <link
       rel="icon"
       href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M0 10q4-6 8 0t8 0v6H0z' fill='%2339a0ad'/></svg>"
@@ -55,12 +109,34 @@
       <img class="backdrop" src="/src/ui/loading/backdrop.webp" alt="" />
       <h1>Intertidal</h1>
       <p class="subtitle">WebGPU water simulation</p>
-      <p class="author">jeantimex</p>
+      <p class="author">Yong Su (jeantimex)</p>
       <svg class="ring" width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
         <circle cx="24" cy="24" r="23" />
         <circle id="bar" cx="24" cy="24" r="23" pathLength="1" />
       </svg>
       <p id="message" role="status">Loading</p>
+      <!-- Shown when the simulation cannot run. Search engines have no WebGPU either, so this is what they read. -->
+      <div id="about">
+        <p>
+          Intertidal is a realistic, real-time water simulation. Waves break into a basalt inlet, and every drop, bubble
+          and patch of foam is a particle, simulated on the graphics card with WebGPU and a PIC/APIC fluid solver.
+        </p>
+        <p>
+          Made by <a href="https://github.com/jeantimex">Yong Su (jeantimex)</a>. The
+          <a href="https://github.com/jeantimex/Intertidal#readme">project page</a> has a video and explains step by
+          step how the water, foam, bubbles and spray are simulated.
+        </p>
+      </div>
+      <noscript
+        ><style>
+          #about {
+            display: block !important;
+          }
+          .ring {
+            display: none;
+          }
+        </style></noscript
+      >
     </div>
 
     <!-- Link to the project, always visible -->

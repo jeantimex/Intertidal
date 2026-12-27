@@ -937,7 +937,7 @@ h1 {
   }
 }
 
-/* While loading, the text is only for screen readers. After an error everybody sees it. */
+/* While loading, the text is only for screen readers. After an error or in a long wait (.slow) everybody sees it. */
 #message {
   position: absolute;
   width: 1px;
@@ -950,13 +950,33 @@ h1 {
   display: none;
 }
 
-.error #message {
+:is(.error, .slow) #message {
   position: static;
   width: auto;
   height: auto;
   clip-path: none;
   margin-top: 36px;
   max-width: 46ch;
+}
+
+/* What the page is about, for those who cannot see the simulation. */
+#about {
+  display: none;
+  max-width: 62ch;
+  margin-top: 20px;
+  font-size: 17px;
+}
+
+.error #about {
+  display: block;
+}
+
+#about p + p {
+  margin-top: 12px;
+}
+
+#about a {
+  color: inherit;
 }
 
 /* --------------------------------------------------------------------------------------------------------------------

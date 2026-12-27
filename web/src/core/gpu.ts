@@ -84,6 +84,11 @@ interface RenderOptions {
   depth?: boolean;
 }
 
+/** A healthy graphics driver compiles a small shader within this time, in milliseconds. Usually it takes 20 to 80. */
+const HEALTHY_COMPILE_MS = 200;
+/** How many shaders may compile at the same time on a healthy driver. */
+const PARALLEL_COMPILES = 8;
+
 export class Gpu {
   readonly device: GPUDevice;
   /** Whether the GPU can measure time. */
@@ -96,6 +101,16 @@ export class Gpu {
   private bindGroups = new WeakMap<Program, Map<string, GPUBindGroup>>();
   /** Compiled modules by source code, because several kernels share one source. */
   private readonly modules = new Map<string, GPUShaderModule>();
+
+  /** Shaders asked for and finished, for the loading screen. */
+  readonly compileProgress = { requested: 0, done: 0 };
+  /** Called after every finished shader. */
+  onCompiled?: () => void;
+  /** Shaders that wait for their turn, and how many are being compiled right now. */
+  private readonly compileQueue: (() => void)[] = [];
+  private compiling = 0;
+  /** The shortest time a shader has taken, in milliseconds. It tells how healthy the driver is. */
+  private fastestCompile = Infinity;
 
   private constructor(device: GPUDevice) {
     this.device = device;
@@ -136,6 +151,43 @@ export class Gpu {
   /** A small buffer of parameters that is the same for all invocations. */
   uniform(label: string, bytes: number): GPUBuffer {
     return this.device.createBuffer({ label, size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  }
+
+  /**
+   * Compile a shader when it is its turn. The browser draws all its tabs and its own window in the process that talks to
+   * the graphics driver. With all shaders at once, a driver that has none of them in its cache keeps that process busy,
+   * and the whole browser can freeze.
+   *
+   * On most computers a handful at a time is fine. But some drivers need half a second even for the smallest shader, for
+   * instance when their cache on disk is full. There they compile one by one, and the browser gets its turn in between.
+   * The first shader always runs alone, to find out.
+   */
+  private async enqueue<T>(compile: () => Promise<T>): Promise<T> {
+    this.compileProgress.requested++;
+    await new Promise<void>((start) => {
+      this.compileQueue.push(start);
+      this.startCompiling();
+    });
+
+    const startTime = performance.now();
+    try {
+      return await compile();
+    } finally {
+      this.compiling--;
+      this.fastestCompile = Math.min(this.fastestCompile, performance.now() - startTime);
+      this.compileProgress.done++;
+      this.onCompiled?.();
+      this.startCompiling();
+    }
+  }
+
+  /** Start as many waiting shaders as may run now. */
+  private startCompiling(): void {
+    const limit = this.fastestCompile < HEALTHY_COMPILE_MS ? PARALLEL_COMPILES : 1;
+    while (this.compiling < limit && this.compileQueue.length > 0) {
+      this.compiling++;
+      this.compileQueue.shift()!();
+    }
   }
 
   /** Compile the source and derive the layouts from the declarations in it. */
@@ -182,7 +234,15 @@ export class Gpu {
   }
 
   /** Compile a compute shader. */
-  async compute(shaders: string[], entryPoint = 'main', constants?: Record<string, number>): Promise<Kernel> {
+  compute(shaders: string[], entryPoint = 'main', constants?: Record<string, number>): Promise<Kernel> {
+    return this.enqueue(() => this.compileKernel(shaders, entryPoint, constants));
+  }
+
+  private async compileKernel(
+    shaders: string[],
+    entryPoint: string,
+    constants?: Record<string, number>,
+  ): Promise<Kernel> {
     const program = this.program(shaders, GPUShaderStage.COMPUTE);
     // The workgroup size stands right before the function it belongs to.
     const sizePattern = new RegExp(`@workgroup_size\\(([^)]+)\\)\\s+fn ${entryPoint}\\b`);
@@ -202,7 +262,11 @@ export class Gpu {
   }
 
   /** Compile a vertex and a fragment shader that draw into `targets`. */
-  async render(shaders: string[], targets: GPUColorTargetState[], options: RenderOptions = {}): Promise<Draw> {
+  render(shaders: string[], targets: GPUColorTargetState[], options: RenderOptions = {}): Promise<Draw> {
+    return this.enqueue(() => this.compileDraw(shaders, targets, options));
+  }
+
+  private async compileDraw(shaders: string[], targets: GPUColorTargetState[], options: RenderOptions): Promise<Draw> {
     const { vs, fs, constants, strip, depth } = options;
     const program = this.program(
       vs ? shaders : ['fullscreen', ...shaders],

@@ -1,9 +1,9 @@
 /*
  * The app: it starts everything, runs the frame loop, and connects mouse, keyboard and panel to the simulation.
  *
- * On a first visit, compiling the shaders takes longest; later the browser has them in its cache. So all of them start
- * to compile at once, and meanwhile the app bakes the rock volume and runs the first 1.6 simulated seconds, so that the
- * first surge is already on its way.
+ * On a first visit, compiling the shaders takes longest; later they come from a cache. They compile a few at a time,
+ * so that the browser stays responsive (see Gpu.enqueue). Meanwhile the app bakes the rock volume, and then it runs the
+ * first 1.6 simulated seconds, so that the first surge is already on its way.
  *
  * After that, every frame of the browser does this:
  *   1. work out how many simulation steps the elapsed time is worth, and run them
@@ -27,6 +27,8 @@ import { createPanel } from './ui/panel';
 const WARMUP = 1.6;
 /** Steps sent to the GPU at once while filling. The progress shown moves after each batch. */
 const WARMUP_BATCH = 12;
+/** Share of the loading ring that stands for compiling the shaders, when they are not ready yet. */
+const COMPILE_SHARE = 0.7;
 /** Height in metres of the plane on which the pointer moves when it stirs the water. */
 const SEA_HEIGHT = 0.34;
 /** The inlet is only a few metres wide, so waves at their physical rate look rushed. Normal speed is half of it. */
@@ -114,9 +116,25 @@ async function main(): Promise<void> {
   const camera = new Camera();
   const timer = new Timer(gpu, 3); // simulation step, surface, picture
   const census = new Census(gpu);
-  // Both start to compile here and are waited for only where they are needed.
+  // Both queue their shaders here and are waited for only where they are needed.
   const renderer = new Renderer(gpu, format);
   const compilingSim = Sim.compile(gpu);
+
+  // The ring follows the shaders until all are ready. When that takes a while, a line of text explains the wait.
+  const { compileProgress } = gpu;
+  const showCompiling = () =>
+    showLoading(
+      'Preparing the shaders for your graphics card. Only the first visit takes this long.',
+      (COMPILE_SHARE * compileProgress.done) / compileProgress.requested,
+    );
+  gpu.onCompiled = showCompiling;
+  showCompiling();
+  const explainWait = setTimeout(() => statusScreen.classList.add('slow'), 2500);
+  void Promise.allSettled([renderer.compiled, compilingSim]).then(() => {
+    gpu.onCompiled = undefined;
+    clearTimeout(explainWait);
+    statusScreen.classList.remove('slow');
+  });
   let sim!: Sim;
 
   /** The simulation is filled and can be shown. */
@@ -148,11 +166,6 @@ async function main(): Promise<void> {
       await gpu.device.queue.onSubmittedWorkDone();
       await nextFrame();
     }
-    // On a first visit, the shaders for the picture may still be compiling.
-    if (id === loadId) {
-      showLoading('Compiling shaders', 1);
-      await renderer.compiled;
-    }
     if (id === loadId) {
       document.body.classList.remove('loading');
       ready = true;
@@ -165,11 +178,19 @@ async function main(): Promise<void> {
   const load = async (name: QualityName) => {
     const id = ++loadId;
     ready = false;
-    showLoading('Carving the rock', 0.1);
+    // On the first load, the shaders are still compiling while the rock is baked, and the ring shows those.
+    const compiling = compileProgress.done < compileProgress.requested;
+    const showBaking = (share: number) => {
+      if (compileProgress.done === compileProgress.requested) {
+        showLoading('Carving the rock', compiling ? COMPILE_SHARE : 0.5 * share);
+      }
+    };
+    showBaking(0);
     quality = name;
     await gpu.device.queue.onSubmittedWorkDone();
-    await renderer.rock.bake(QUALITY[name].rockVoxel, (share) => showLoading('Carving the rock', 0.1 + 0.4 * share));
+    await renderer.rock.bake(QUALITY[name].rockVoxel, showBaking);
     const kernels = await compilingSim;
+    await renderer.compiled;
     if (id !== loadId) {
       return;
     }
@@ -177,7 +198,7 @@ async function main(): Promise<void> {
     // Free the old simulation first: there may not be room for two.
     sim?.destroy();
     sim = Sim.create(gpu, kernels, QUALITY[name], renderer.rock.view, renderer.linearSampler);
-    await fillInlet(id, 0.5);
+    await fillInlet(id, compiling ? COMPILE_SHARE : 0.5);
   };
 
   const restart = () => {

@@ -124,10 +124,11 @@ export class Renderer {
     private readonly gpu: Gpu,
     format: GPUTextureFormat,
   ) {
+    // Shaders compile in the order in which they are asked for, and the rock is needed first.
+    this.rock = new RockVolume(gpu);
     this.compiled = Renderer.compile(gpu, format).then((pipelines) => {
       this.pipelines = pipelines;
     });
-    this.rock = new RockVolume(gpu);
     this.viewUniform = gpu.uniform('view', VIEW_BYTES);
     this.postUniform = gpu.uniform('post', POST_BYTES);
     this.linearSampler = gpu.device.createSampler({

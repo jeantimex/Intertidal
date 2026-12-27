@@ -77,6 +77,10 @@ const PARTICLE_BYTES = 16; // position, id
 const MOTION_BYTES = 48; // velocity, velocity gradient
 const MATRIX_ROW_BYTES = 36; // cell, right-hand side, inverse diagonal, six couplings
 const WHITEWATER_BYTES = 32; // position, life, velocity, kind and id
+const MIST_BYTES = 32; // position, life, velocity, id
+
+/** Slots for droplets of fine spray, the same at every level of detail. */
+export const MAX_MIST = 2 * PARTICLE_ROW;
 const DROP_BYTES = 32; // position, radius, velocity, id
 
 // Longest lists the renderer is given.
@@ -241,6 +245,8 @@ export class Sim {
 
     this.createBuffer('whitewater', this.maxWhitewater * WHITEWATER_BYTES);
     this.createBuffer('whitewaterHead', 16); // next slot to hand out; the oldest particle is replaced
+    this.createBuffer('mist', MAX_MIST * MIST_BYTES); // fine spray
+    this.createBuffer('mistHead', 16); // next slot to hand out, and the number of droplets in the air
     this.createBuffer('whitewaterCounts', (mapCells + volumeCells) * 4); // foam per area, then bubbles per volume
     this.createBuffer('foamLayers', mapCells * 4); // foam per area, 1 is one closed layer
     this.createBuffer('foamLayersBlurred', mapCells * 4);
@@ -358,7 +364,8 @@ export class Sim {
       gridToParticles: compile(['waves', 'gather', 'g2p']),
 
       // Whitewater
-      emit: compile(['waves', 'emit']),
+      emit: compile(['waves', 'droplet', 'emit']),
+      moveMist: compile(['waves', 'gather', 'droplet', 'drift']),
       countWhitewater: compile(['domesize', 'scatter']),
       foamLayers: compile(['raft']),
       foamBlur: compile(['cohere'], 'across'),
@@ -427,6 +434,8 @@ export class Sim {
       'foamLayers',
       'wetness',
       'whitewaterHead',
+      'mist',
+      'mistHead',
       'cellCounts',
     ]) {
       encoder.clearBuffer(this.resources[name] as GPUBuffer);
@@ -483,6 +492,8 @@ export class Sim {
       encoder.clearBuffer(resources[name] as GPUBuffer);
     }
 
+    encoder.clearBuffer(resources.mistHead as GPUBuffer, 4, 4); // only the count, not the next slot
+
     const pass = encoder.beginComputePass({ timestampWrites });
     const run = (name: string, items: readonly number[]) => gpu.run(pass, kernels[name]!, resources, items);
 
@@ -509,6 +520,7 @@ export class Sim {
 
     // Whitewater. The foam map must be complete before foam can react to it.
     run('emit', allParticles);
+    run('moveMist', linear(MAX_MIST));
     run('countWhitewater', allWhitewater);
     run('foamLayers', foamMapSize);
     run('foamBlur', foamMapSize);

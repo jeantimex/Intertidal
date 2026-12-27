@@ -47,6 +47,24 @@ struct Whitewater {
 @group(0) @binding(4) var<storage, read_write> whitewaterHead: atomic<u32>;
 /// Velocities of the liquid particles and their gradients.
 @group(0) @binding(6) var<storage, read> motions: array<Motion>;
+/// The pool of fine droplets. It is separate, so that more spray never takes slots away from foam.
+@group(0) @binding(7) var<storage, read_write> mist: array<Mist>;
+/// Bookkeeping of that pool.
+@group(0) @binding(8) var<storage, read_write> mistHead: MistHead;
+
+/// A droplet of fine spray (see drift.wgsl).
+struct Mist {
+  position: vec3f, // metres
+  life: f32, // seconds left; 0 or less marks a free slot
+  velocity: vec3f, // m/s
+  id: u32, // random number
+}
+
+/// Bookkeeping of the pool of fine droplets.
+struct MistHead {
+  next: atomic<u32>, // slots handed out so far
+  live: u32, // droplets in the air (drift.wgsl)
+}
 
 /// Create one whitewater particle. `random` is any random number; part of it becomes the particle's id.
 ///
@@ -221,6 +239,44 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // How hard the crash is, 0 to 1. It decides how deep air is carried and how long its foam lasts.
   let force = smooth_ramp(0.10 * params.shearLimit, 0.60 * params.shearLimit, trapping) * smooth_ramp(0.3, 2.0, speed);
 
+  // --- Fine spray ---
+
+  // Thin, fast water that is torn apart also turns to drizzle and mist. This comes on top of everything below: the
+  // panel's amount of spray changes how much of it there is, and never how much foam.
+  if (fill < 0.36 && speed > 0.8) {
+    let mistRate =
+      900.0
+        * 1.3e6
+        / f32(params.maxParticles)
+        * params.sprayShare
+        * smooth_ramp(0.10 * params.shearLimit, 0.50 * params.shearLimit, trapping)
+        * smooth_ramp(0.8, 2.4, speed);
+    var droplets = i32(mistRate * params.dt + r.w);
+    while (droplets > 0) {
+      let id = hash3(i32(random), droplets, 29);
+      let scatter = vec3f(hash1(id), hash1(id + 1u), hash1(id + 2u)) * 2.0 - 1.0;
+
+      // Take the next free slot, so that mist already in the air does not vanish. After a few tries give up.
+      var slot = atomicAdd(&mistHead.next, 1u) % arrayLength(&mist);
+      for (var attempt = 0; attempt < 6 && mist[slot].life > 0.0; attempt++) {
+        slot = atomicAdd(&mistHead.next, 1u) % arrayLength(&mist);
+      }
+      if (mist[slot].life > 0.0) {
+        break;
+      }
+
+      // It leaves with the speed of the water, scattered to all sides.
+      mist[slot] =
+        Mist(
+          particle.position + scatter.zxy * 0.6 * params.dx,
+          droplet_lifetime(id),
+          motion.velocity * (0.8 + 0.5 * hash1(id + 3u)) + scatter * 0.28 * speed,
+          id,
+        );
+      droplets--;
+    }
+  }
+
   // Whole number of births in this step. Adding a random fraction before rounding down keeps the average exact.
   var remaining = i32(rate * params.dt + r.x);
   while (remaining > 0) {
@@ -229,15 +285,18 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     let jitter = e * 2.0 - 1.0;
     let choice = hash1(birthRandom + 3u);
 
-    if (fill < 0.36 && speed > 0.9 && choice < 0.46 * params.sprayShare) {
-      // Thin, fast water throws spray: up to a quarter faster than the water, with some scatter to all sides.
-      create_whitewater(
-        particle.position + jitter * 0.35 * params.dx,
-        3.0,
-        motion.velocity * (1.0 + 0.25 * e.x) + jitter.yzx * 0.22 * speed,
-        0u,
-        birthRandom,
-      );
+    if (fill < 0.36 && speed > 0.9 && choice < 0.46) {
+      // Thin, fast water throws large drops: up to a quarter faster than the water, with some scatter to all sides.
+      // With little or no spray set in the panel some are left out, but they do not become foam instead.
+      if (choice < 0.46 * params.sprayShare) {
+        create_whitewater(
+          particle.position + jitter * 0.35 * params.dx,
+          3.0,
+          motion.velocity * (1.0 + 0.25 * e.x) + jitter.yzx * 0.22 * speed,
+          0u,
+          birthRandom,
+        );
+      }
     } else {
       // Everything else starts as foam. A hard crash places it up to 9 cm deep, where diffuse.wgsl turns it into
       // bubbles. Life follows an exponential law: most specks die early, a few last long.

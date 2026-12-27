@@ -415,7 +415,7 @@ It sets how deep the air is carried and how long its foam will last. A ripple le
 
 ```text
 if φ < 0.36 and |v| > 0.9 m/s and ξ < 0.46:            # thin, fast water: a splash
-    spray
+    spray, a large drop
     v    ← (1 … 1.25) · v + random(−1 … 1) · 0.22 · |v| # a little faster than the water, and scattered
     life ← 3
 else:
@@ -433,11 +433,13 @@ The logarithm turns a uniform random number into an exponential distribution, cu
 
 ### 6.3 Spray
 
-*[`diffuse.wgsl`](web/src/shaders/whitewater/diffuse.wgsl)*
+*[`diffuse.wgsl`](web/src/shaders/whitewater/diffuse.wgsl), [`emit.wgsl`](web/src/shaders/whitewater/emit.wgsl), [`drift.wgsl`](web/src/shaders/whitewater/drift.wgsl), [`droplet.wgsl`](web/src/shaders/whitewater/droplet.wgsl)*
 
 ![Spray in front of the rock](docs/images/spray-particles.jpg)
 
-Droplets fly on their own. They only feel gravity and air:
+Droplets in the air have three sources: large drops, fine spray, and loose bits of the liquid itself.
+
+**Large drops** are the *spray* of section 6.2. They fly on their own and only feel gravity and air:
 
 ```math
 \mathbf{v} \leftarrow (1 - \gamma\,\Delta t)\,\mathbf{v} + \Delta t\,\mathbf{g}, \qquad \mathbf{x} \leftarrow \mathbf{x} + \Delta t\,\mathbf{v}, \qquad \gamma = \frac{0.54}{0.35 + \xi_p}\ \text{s}^{-1}
@@ -447,7 +449,29 @@ $`\xi_p`$ belongs to the droplet and stays the same, so $`\gamma`$ lies between 
 
 A droplet that hits rock is gone. One that lands on water becomes foam, with at most 0.35 of life left: a brief white fleck.
 
-There is a **second source of droplets**. Liquid particles that have left the body of the water cannot form a surface on their own, so they are drawn as droplets too. They are still part of the liquid and keep their mass.
+**Fine spray** makes a splash look wet instead of coarse. It has a pool of its own with 131 072 slots, so it never takes a slot from foam. The *Amount* slider for spray adds fine droplets and leaves the foam as it is. They are born where thin water ($`\varphi < 0.36`$) is fast and torn. Per liquid particle and second there are
+
+```math
+R_\text{fine} = 900\,k'\;S(0.10,\,0.50;\,D)\;S(0.8,\,2.4;\,|\mathbf{v}|)
+```
+
+of them, where $`k'`$ holds the slider and a factor for the number of liquid particles. Each droplet has a diameter $`d`$ between 0.28 and 1.1 mm, mostly small, and everything else follows from it. In still air it ends up falling at $`w`$, and it gets there within a time of about $`\tau`$:
+
+```math
+w = \frac{4.2\,d^2}{d + 0.06}\ \text{m/s}\quad (d\ \text{in mm}), \qquad \tau = \frac{w}{g}
+```
+
+$`w`$ is an approximation: quadratic for tiny droplets, where drag is viscous, and close to linear for larger ones. It gives 1 m/s at 0.28 mm and 4 m/s at 1 mm. With the speed of the air $`\mathbf{a}`$, a light breeze with small eddies, one step is
+
+```math
+\mathbf{v} \leftarrow \mathbf{v}_\infty + (\mathbf{v} - \mathbf{v}_\infty)\,e^{-\Delta t/\tau}, \qquad \mathbf{v}_\infty = \mathbf{a} - w\,\hat{\mathbf{z}}
+```
+
+This is the exact solution of linear drag, so it is stable for any droplet and step. Because $`\tau = w/g`$, a droplet at rest starts out in free fall. It is gone when it touches rock or water.
+
+Much finer mist is left out on purpose. Droplets of 0.05 mm hang in the air, and drawn as a haze over a scene two metres wide they looked like smoke or a hot spring.
+
+**Loose liquid.** Liquid particles that have left the body of the water cannot form a surface on their own, so they are drawn as droplets too. They are still part of the liquid and keep their mass.
 
 ### 6.4 Bubbles
 
@@ -518,7 +542,7 @@ Life is a stock that is used up at a rate that depends on the state:
 | State | Life used per second | What it stands for |
 |---|---|---|
 | Bubble under water | 0.12 | Air cannot escape there |
-| Droplet in the air | 0.3 | |
+| Large drop in the air | 0.3 | |
 | Foam in a dense raft | 0.65 | Water drains out slowly |
 | Loose fine foam | 1.5 | A thin film tears |
 | A large bubble on its own | 9 | It pops within moments |
@@ -530,7 +554,8 @@ A large bubble also shrinks as its life runs out, so it never blinks away at ful
 ### 6.7 The whole step
 
 ```text
-emit        each liquid particle near air: work out D, F, R → release spray or foam
+emit        each liquid particle near air: work out D, F, R → release large drops, foam and fine spray
+drift       each fine droplet: fall, or end at rock or water
 scatter     count foam per 6 mm cell, bubbles per 2h cell; note one large bubble per foam cell
 raft        blur the foam count → cover r
 cohere      blur widely → potential U
@@ -582,7 +607,7 @@ Drawing whole spheres on top of the water is a common mistake: it looks like sca
 
 **Bubbles under water** are not drawn one by one. Their number per volume goes into a 3D texture. The ray through the water collects light scattered by them on top of the absorption of the water, and the result is the milky teal below a breaking wave.
 
-**Droplets** *([`drops.wgsl`](web/src/shaders/whitewater/drops.wgsl))* are stretched along their motion as in a short camera exposure. A drop thinner than a pixel is drawn one pixel wide and fainter, so it does not flicker.
+**Droplets** *([`drops.wgsl`](web/src/shaders/whitewater/drops.wgsl))* are stretched along their motion as in a short camera exposure. A drop thinner than a pixel is drawn one pixel wide and fainter, so it does not flicker. Fine spray *([`mist.wgsl`](web/src/shaders/whitewater/mist.wgsl))* is drawn as faint streaks about a pixel wide, brighter when the droplets are between the camera and the sun.
 
 | Close-up: finished picture | The same place as particles |
 |---|---|
@@ -653,7 +678,7 @@ Measured at High with default settings, at three moments after a restart:
 | Liquid particles | 2.75 M | 2.94 M | 3.07 M |
 | Cells in the pressure solve | 310 000 | 328 000 | 327 000 |
 | Pressure residual (RMS, share of right-hand side) | 3.9 % | 3.8 % | 4.5 % |
-| Spray, without liquid droplets | 6 300 | 5 600 | 400 |
+| Large drops of spray, without fine spray and liquid droplets | 6 300 | 5 600 | 400 |
 | Foam | 185 000 | 280 000 | 257 000 |
 | Bubbles | 133 000 | 269 000 | 122 000 |
 

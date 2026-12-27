@@ -9,6 +9,7 @@
  *   domes    draw the bubbles that are large enough to see
  *   shade    put rock, water and foam together; this is where the views (Beauty, Clay, ...) differ
  *   points   Particles view only: every whitewater particle as a dot
+ *   mist     fine spray, as faint streaks
  *   drops    droplets in the air, over everything else
  *   post     glow, sharpening, tone and colours for the screen
  *
@@ -18,7 +19,7 @@
 
 import type { Camera } from './camera';
 import type { Draw, Gpu, Resources } from '../core/gpu';
-import type { Sim } from '../sim/sim';
+import { MAX_MIST, type Sim } from '../sim/sim';
 import { lightBlock, lookBlock, settings } from '../settings';
 import { RockVolume } from './rock';
 
@@ -77,6 +78,8 @@ interface PassOptions {
   keep?: boolean;
   /** Take the number of instances from this buffer, at this offset. */
   indirect?: [GPUBuffer, number];
+  /** Draw this many sprites. */
+  sprites?: number;
   timestampWrites?: GPURenderPassTimestampWrites;
 }
 
@@ -150,6 +153,11 @@ export class Renderer {
       color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
       alpha: keepAlpha,
     };
+    // Colours that are already multiplied by their alpha.
+    const layer: GPUBlendState = {
+      color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+      alpha: keepAlpha,
+    };
     // Foam adds up its coverage in colour, and keeps the highest bubble in alpha.
     const addKeepHighest: GPUBlendState = {
       color: add.color,
@@ -173,6 +181,7 @@ export class Renderer {
         strip: true,
       }),
       domes: gpu.render([...base, 'domesize', 'domes'], into(HDR), { ...sprite, depth: true }),
+      mist: gpu.render([...base, 'droplet', 'mist'], [{ format: HDR, blend: layer }], sprite),
       drops: gpu.render([...base, 'drops'], [{ format: HDR, blend: over }], sprite),
       shade: gpu.render([...water, 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR)),
 
@@ -250,7 +259,7 @@ export class Renderer {
     outputs: (string | GPUTextureView)[],
     options: PassOptions = {},
   ): void {
-    const { depth, keep, indirect, timestampWrites } = options;
+    const { depth, keep, indirect, sprites, timestampWrites } = options;
     const pass = encoder.beginRenderPass({
       timestampWrites,
       colorAttachments: outputs.map((output) => ({
@@ -267,6 +276,8 @@ export class Renderer {
     this.gpu.bind(pass, draw, bindings);
     if (indirect) {
       pass.drawIndirect(...indirect);
+    } else if (sprites) {
+      pass.draw(4, sprites);
     } else {
       pass.draw(3); // one triangle that covers the picture
     }
@@ -437,6 +448,7 @@ export class Renderer {
     if (this.mode === PARTICLES_VIEW) {
       this.pass(encoder, pipelines.points!, sprites, ['hdr'], { keep: true, indirect: [drawArgs, FOAM_ARGS] });
     }
+    this.pass(encoder, pipelines.mist!, sprites, ['hdr'], { keep: true, sprites: MAX_MIST });
     this.pass(encoder, pipelines.drops!, sprites, ['hdr'], { keep: true, indirect: [drawArgs, DROPS_ARGS] });
 
     // The glow around bright spots

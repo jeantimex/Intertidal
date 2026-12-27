@@ -58,7 +58,7 @@ struct Params {
 
   /// Foam that drifts in from the open sea.
   seaFoam: f32,
-  /// Share of new whitewater that is thrown into the air as spray.
+  /// Amount of spray. Foam does not depend on it.
   sprayShare: f32,
   /// How hard water must be squeezed or sheared before it traps air.
   shearLimit: f32,

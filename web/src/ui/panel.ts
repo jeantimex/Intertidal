@@ -321,7 +321,7 @@ export function createPanel(hooks: Hooks): Panel {
   addSlider(bubbles, 'bubbles', 'lifetime', 'Lifetime', 4, 'How long bubbles last under water.', 0.1);
 
   const spray = addFolder('Spray', whitewater, false);
-  addSlider(spray, 'spray', 'amount', 'Amount', 4, 'Share of whitewater thrown into the air.');
+  addSlider(spray, 'spray', 'amount', 'Amount', 4, 'How many fine droplets splashes throw up.');
   addSlider(spray, 'spray', 'size', 'Droplet size', 3, 'Size of each droplet.', 0.3);
   addSlider(spray, 'spray', 'drag', 'Air drag', 4, 'How quickly air slows the droplets.');
 

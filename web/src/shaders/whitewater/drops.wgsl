@@ -156,14 +156,15 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
   let sparkle = hash1(in.id ^ 9u);
   let glint = min(ggx(n, -rayDir, view.sunDirection, 0.2) * 0.10 + 0.05 * pow(hash1(in.id ^ 5u), 6.0), 1.5);
 
-  // Light passing through, the sun's highlight, and sky mirrored at the rim.
+  // Light passing through, the sun's highlight, and sky mirrored at the rim. The first part differs from drop to
+  // drop: all alike and bright, they would look like confetti.
   let color =
-    vec3f(0.62, 0.72, 0.78)
-      * (0.34 + 0.42 * skyShare * skyShare + 0.35 * sparkle * sparkle * sparkle)
+    vec3f(0.67, 0.76, 0.82)
+      * (0.38 + 0.45 * skyShare * skyShare + 0.65 * sparkle * sparkle * sparkle)
       * (0.4 * view.skyLight + 0.6 * view.sunInWater)
       + view.sunColor * glint
       + vec3f(0.5, 0.58, 0.66) * schlick(facing, 0.03) * 0.25 * view.skyLight;
 
   // The middle of a drop is clearer than its rim.
-  return vec4f(color, coverage * blur * in.dim * touch * (0.55 - 0.25 * facing));
+  return vec4f(color, coverage * blur * in.dim * touch * (0.68 - 0.25 * facing));
 }

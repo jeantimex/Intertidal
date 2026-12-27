@@ -10,8 +10,9 @@ npm run preview  # serve the build
 npm run check    # regression check in headless Chrome, about a minute
 npm run format   # lay out all code with Prettier
 npm run lint     # look for mistakes with oxlint; lint:fix repairs what it can
-npm run deploy   # build and publish to GitHub Pages (branch gh-pages)
 ```
+
+Every push to `main` that changes this folder is built and published to [GitHub Pages](https://jeantimex.github.io/Intertidal/) by [`deploy.yml`](../.github/workflows/deploy.yml).
 
 Needs a browser with WebGPU and a reasonably capable graphics card. If it runs slowly, lower **Detail** or **Resolution** in the settings (the gear at the top left). Both, and the view, are kept in the address: `?view=mesh&detail=high&resolution=100`.
 

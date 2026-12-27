@@ -11,7 +11,7 @@
  *   inside     the same for the inside of the rock
  */
 
-import type { Gpu, Kernel } from '../core/gpu';
+import type { Gpu } from '../core/gpu';
 
 /** Region covered by the volume, in metres. Keep in step with shaders/rock/rockbox.wgsl. */
 const ROCK_ORIGIN = [-0.92, -0.3, 0.0] as const;
@@ -46,21 +46,15 @@ export class RockVolume {
 
   private static async compile(gpu: Gpu) {
     const shape = ['common', 'terrain', 'bake'];
-    // SIDE is 1 for the open space and -1 for the inside of the rock.
-    const clearance = (entry: string, constants: Record<string, number>) =>
-      gpu.compute(['clearance'], entry, constants);
-
     // A small one goes first: Gpu.enqueue judges the driver by it.
-    const [seedOutside, field, settle, limitOutside, seedInside, limitInside, jumps] = await Promise.all([
-      clearance('seed', { SIDE: 1 }),
+    const [seed, field, settle, spread, limit] = await Promise.all([
+      gpu.compute(['clearance'], 'seed'),
       gpu.compute(shape, 'rock'),
       gpu.compute(shape, 'settle'),
-      clearance('limit', { SIDE: 1 }),
-      clearance('seed', { SIDE: -1 }),
-      clearance('limit', { SIDE: -1 }),
-      Promise.all(JUMPS.map((STRIDE) => clearance('spread', { STRIDE }))),
+      gpu.compute(['clearance'], 'spread'),
+      gpu.compute(['clearance'], 'limit'),
     ]);
-    return { field, settle, seedOutside, limitOutside, seedInside, limitInside, jumps };
+    return { field, settle, seed, spread, limit };
   }
 
   /**
@@ -75,7 +69,7 @@ export class RockVolume {
     const { queue } = gpu.device;
     const [width, height, depth] = ROCK_SIZE.map((length) => Math.round(length / voxel)) as [number, number, number];
 
-    const { field, settle, seedOutside, limitOutside, seedInside, limitInside, jumps } = await this.kernels;
+    const { field, settle, seed, spread, limit } = await this.kernels;
 
     // Buffers. Distances are measured on a grid of half the resolution, which needs an eighth of the memory.
     const sliceCells = width * height;
@@ -136,30 +130,46 @@ export class RockVolume {
     });
 
     // Stages 2 and 3: true distances. Each jump reads one buffer and writes the other.
-    const flood = (i: number) => ({
+    const flood = (i: number, task: GPUBuffer) => ({
       slab,
       rockTexture,
       packed,
       src: clearances[i % 2]!,
       dst: clearances[(i + 1) % 2]!,
+      task,
     });
-    const sides: [Kernel, Kernel, number][] = [
-      [seedOutside, limitOutside, SHAPE_SHARE],
-      [seedInside, limitInside, (1 + SHAPE_SHARE) / 2],
-    ];
-    for (const [seed, limit, from] of sides) {
+    // Laid out like `Task` in clearance.wgsl: side, stride.
+    const tasks: GPUBuffer[] = [];
+    const makeTask = (side: number, stride: number) => {
+      const task = gpu.uniform('task', 16);
+      const bytes = new ArrayBuffer(16);
+      new Float32Array(bytes)[0] = side;
+      new Int32Array(bytes)[1] = stride;
+      queue.writeBuffer(task, 0, bytes);
+      tasks.push(task);
+      return task;
+    };
+    const sides = [
+      [1, SHAPE_SHARE], // the open space
+      [-1, (1 + SHAPE_SHARE) / 2], // the inside of the rock
+    ] as const;
+    for (const [side, from] of sides) {
+      const jumps = JUMPS.map((stride) => makeTask(side, stride));
+      const anyTask = jumps[0]!; // `seed` and `limit` only read the side
       const encoder = gpu.device.createCommandEncoder();
       const pass = encoder.beginComputePass();
-      gpu.run(pass, seed, flood(1), halfSize);
-      jumps.forEach((jump, i) => gpu.run(pass, jump, flood(i), halfSize));
+      gpu.run(pass, seed, flood(1, anyTask), halfSize);
+      jumps.forEach((jump, i) => gpu.run(pass, spread, flood(i, jump), halfSize));
       pass.end();
       queue.submit([encoder.finish()]);
-      await sweep(from, (slabPass) => gpu.run(slabPass, limit, flood(jumps.length), [width / 2, height, SLAB]));
+      await sweep(from, (slabPass) =>
+        gpu.run(slabPass, limit, flood(JUMPS.length, anyTask), [width / 2, height, SLAB]),
+      );
     }
 
     // Free the scratch memory and replace the old volume.
     await queue.onSubmittedWorkDone();
-    for (const buffer of [packed, raw, below, slab, ...clearances]) {
+    for (const buffer of [packed, raw, below, slab, ...clearances, ...tasks]) {
       buffer.destroy();
     }
     this.texture?.destroy();

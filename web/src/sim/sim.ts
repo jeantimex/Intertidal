@@ -370,7 +370,7 @@ export class Sim {
   }
 
   /**
-   * Compile every kernel. A kernel is a list of shader files joined together, and the name of the function to start.
+   * Compile the kernels that every solver needs. A kernel is a list of shader files joined together, and the name of the function to start.
    * They do not depend on the level of detail, so once is enough.
    */
   static async compile(gpu: Gpu): Promise<Kernels> {
@@ -383,29 +383,13 @@ export class Sim {
       smoothRock: compile(['solidblur'], 'blur'),
       openFaces: compile(['solidface'], 'faces'),
 
-      // Filling the inlet, and topping it up
+      // Emptying the inlet
       clearParticles: compile(['waves', 'seed'], 'reset'),
-      fillBasin: compile(['waves', 'seed'], 'main', { INIT: 1 }),
-      topUp: compile(['waves', 'seed']),
 
-      // Sorting particles
-      sortTally: compile(['sort'], 'tally'),
-      sortGroupSums: compile(['sort'], 'block_sum'),
-      sortScan: compile(['sort'], 'scan'),
-      sortSpread: compile(['sort'], 'spread'),
-      sortFreeCount: compile(['sort'], 'free_count'),
-      sortPlace: compile(['sort'], 'place'),
-
-      // Liquid
+      // The liquid on the grid
       particlesToGrid: compile(['p2g']),
       fillLevels: compile(['fill']),
       waterLevel: compile(['waves', 'level']),
-      gridForces: compile(['waves', 'gridupdate']),
-      pressureRows: compile(['matrix']),
-      sweepArgs: compile(['args']),
-      pressureSweep: compile(['sor']),
-      applyPressure: compile(['project']),
-      gridToParticles: compile(['waves', 'gather', 'g2p']),
 
       // Whitewater
       emit: compile(['waves', 'droplet', 'emit']),
@@ -414,7 +398,6 @@ export class Sim {
       foamLayers: compile(['raft']),
       foamBlur: compile(['cohere'], 'across'),
       foamPotential: compile(['cohere']),
-      moveWhitewater: compile(['gather', 'domesize', 'diffuse']),
       volume: compile(['volume']),
 
       // Surface for drawing
@@ -432,10 +415,39 @@ export class Sim {
     return collect(pending);
   }
 
-  /** Compile the kernels that only the SPH solver needs. Done when it is first chosen, so others do not wait for them. */
-  static async compileSph(gpu: Gpu): Promise<Kernels> {
+  /**
+   * Compile the kernels that only one solver needs. Done when it is first chosen: on a first visit every shader can cost
+   * half a second, so nobody should wait for those of the other solver.
+   */
+  static async compileSolver(gpu: Gpu, solver: Solver): Promise<Kernels> {
     const compile = (shaders: string[], entry?: string, constants?: Record<string, number>) =>
       gpu.compute(['common', ...shaders], entry, constants);
+
+    if (solver === 'apic') {
+      return collect({
+        // Filling the inlet, and topping it up
+        fillBasin: compile(['waves', 'seed'], 'main', { INIT: 1 }),
+        topUp: compile(['waves', 'seed']),
+
+        // Sorting particles
+        sortTally: compile(['sort'], 'tally'),
+        sortGroupSums: compile(['sort'], 'block_sum'),
+        sortScan: compile(['sort'], 'scan'),
+        sortSpread: compile(['sort'], 'spread'),
+        sortFreeCount: compile(['sort'], 'free_count'),
+        sortPlace: compile(['sort'], 'place'),
+
+        // Liquid
+        gridForces: compile(['waves', 'gridupdate']),
+        pressureRows: compile(['matrix']),
+        sweepArgs: compile(['args']),
+        pressureSweep: compile(['sor']),
+        applyPressure: compile(['project']),
+        gridToParticles: compile(['waves', 'gather', 'g2p']),
+
+        moveWhitewater: compile(['gather', 'domesize', 'diffuse']),
+      });
+    }
 
     return collect({
       sphFillBasin: compile(['waves', 'seed'], 'main', { INIT: 1, JITTER: 0.2 }),

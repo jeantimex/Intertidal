@@ -15,7 +15,7 @@ import { Camera } from './render/camera';
 import { Census, type Counts } from './sim/census';
 import { Gpu } from './core/gpu';
 import { MODES, Renderer } from './render/renderer';
-import { QUALITY, Sim, SOLVERS, type QualityName, type Solver } from './sim/sim';
+import { QUALITY, Sim, SOLVERS, type Kernels, type QualityName, type Solver } from './sim/sim';
 import { Timer } from './core/timer';
 import { dayOf, settings, sunAt } from './settings';
 import { createPanel } from './ui/panel';
@@ -121,8 +121,10 @@ async function main(): Promise<void> {
   // Both queue their shaders here and are waited for only where they are needed.
   const renderer = new Renderer(gpu, format);
   const compilingSim = Sim.compile(gpu);
-  /** Shaders of the SPH solver, from the moment it is first chosen. */
-  let compilingSph = solver === 'sph' ? Sim.compileSph(gpu) : undefined;
+  /** Shaders of each solver, from the moment it is first chosen. */
+  const compilingSolvers: Partial<Record<Solver, Promise<Kernels>>> = {};
+  const compileSolver = (name: Solver) => (compilingSolvers[name] ??= Sim.compileSolver(gpu, name));
+  const compilingFirst = compileSolver(solver);
 
   // The ring follows the shaders until all are ready. When that takes a while, a line of text explains the wait.
   const { compileProgress } = gpu;
@@ -134,7 +136,7 @@ async function main(): Promise<void> {
   gpu.onCompiled = showCompiling;
   showCompiling();
   const explainWait = setTimeout(() => statusScreen.classList.add('slow'), 2500);
-  void Promise.allSettled([renderer.compiled, compilingSim, compilingSph]).then(() => {
+  void Promise.allSettled([renderer.compiled, compilingSim, compilingFirst]).then(() => {
     gpu.onCompiled = undefined;
     clearTimeout(explainWait);
     statusScreen.classList.remove('slow');
@@ -181,6 +183,7 @@ async function main(): Promise<void> {
   /** Set everything up for a level of detail. */
   const load = async (name: QualityName) => {
     const id = ++loadId;
+    const chosen = solver;
     ready = false;
     // On the first load, the shaders are still compiling while the rock is baked, and the ring shows those.
     const compiling = compileProgress.done < compileProgress.requested;
@@ -193,11 +196,7 @@ async function main(): Promise<void> {
     quality = name;
     await gpu.device.queue.onSubmittedWorkDone();
     await renderer.rock.bake(QUALITY[name].rockVoxel, showBaking);
-    let kernels = await compilingSim;
-    if (solver === 'sph') {
-      compilingSph ??= Sim.compileSph(gpu);
-      kernels = { ...kernels, ...(await compilingSph) };
-    }
+    const kernels = { ...(await compilingSim), ...(await compileSolver(chosen)) };
     await renderer.compiled;
     if (id !== loadId) {
       return;
@@ -205,7 +204,7 @@ async function main(): Promise<void> {
 
     // Free the old simulation first: there may not be room for two.
     sim?.destroy();
-    sim = Sim.create(gpu, kernels, QUALITY[name], renderer.rock.view, renderer.linearSampler, solver);
+    sim = Sim.create(gpu, kernels, QUALITY[name], renderer.rock.view, renderer.linearSampler, chosen);
     await fillInlet(id, compiling ? COMPILE_SHARE : 0.5);
   };
 

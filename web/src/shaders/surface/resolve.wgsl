@@ -7,7 +7,7 @@
  */
 
 /// Sums of the splats as integers, 4096 = the peak of one particle (splat.wgsl).
-@group(0) @binding(1) var<storage, read> densitySums: array<u32>;
+@group(0) @binding(1) var<storage, read_write> densitySums: array<u32>;
 /// Smoothed share of each solver cell that is filled with water.
 @group(0) @binding(2) var<storage, read> fillLevels: array<f32>;
 /// Distance to the rock at the nodes of the solver grid, metres; negative inside it.
@@ -55,6 +55,10 @@ fn main(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_id) l
   // Undo the fixed point, then scale so that water at rest gives 1. With 8 particles per cell there is one per voxel,
   // and the volume under the kernel (1 - r²/R²)³ is 4 pi R³ * 16/315, which is 9.97 for R = 2.5 voxels.
   var density = f32(densitySums[index]) / 4096.0 / 9.97;
+
+  // Leave zeros behind for the next frame. Every voxel that was added to is visited here, so the buffer never has to be
+  // cleared as a whole.
+  densitySums[index] = 0u;
 
   // Fill levels belong to cell centres, hence minus one half. Rock distances belong to the nodes.
   let fill = sample_trilinear(0u, cellPosition - 0.5);

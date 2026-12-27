@@ -15,15 +15,15 @@ import { settings, type Settings } from '../settings';
 export interface Hooks {
   /** Names of the views, in order. */
   views: readonly string[];
-  /** Level of detail and resolution to start with. */
+  /** Level of detail and resolution to start with. A resolution of 0 is automatic. */
   detail: string;
   resolution: number;
-  /** How the liquid is moved: 'apic' or 'sph'. */
+  /** How the liquid is moved: 'apic', 'adaptive' or 'sph'. */
   solver: string;
   setSolver(name: string): void;
   setView(index: number): void;
   setDetail(name: string): void;
-  /** 1 draws every pixel of the screen, 0.5 half as many in each direction. */
+  /** 1 draws every pixel of the screen, 0.5 half as many in each direction, and 0 decides by itself. */
   setResolution(scale: number): void;
   /** 1 is the usual speed. */
   setSpeed(speed: number): void;
@@ -40,6 +40,8 @@ export interface Panel {
   toggle(open?: boolean): void;
   showView(index: number): void;
   showPaused(paused: boolean): void;
+  /** Mark another level of detail and solver as chosen, without loading them. */
+  showChoice(detail: string, solver: string): void;
   showStats(fps: string, detail: string): void;
   /** Time spent on the GPU, shown when the pointer rests on the stats. */
   showGpu(tip: string): void;
@@ -180,6 +182,9 @@ export function createPanel(hooks: Hooks): Panel {
     return describe(slider, name, tip);
   };
 
+  /** A choice is being changed only to show something that has already happened. */
+  let isShowing = false;
+
   /**
    * A row of buttons for a setting with a few fixed values. lil-gui would show a drop-down list, so its widget is
    * emptied and filled with buttons that set the same value.
@@ -213,7 +218,9 @@ export function createPanel(hooks: Hooks): Panel {
     add('p', 'tip', control.domElement).textContent = tip;
     control.onChange((value: unknown) => {
       markChosen();
-      onChoose(value as never);
+      if (!isShowing) {
+        onChoose(value as never);
+      }
     });
     markChosen();
     return control;
@@ -229,25 +236,25 @@ export function createPanel(hooks: Hooks): Panel {
 
   const simulation = addFolder('Simulation', gui);
   const appValues = { speed: 1, detail: hooks.detail, resolution: hooks.resolution, solver: hooks.solver };
-  addChoice(
+  const solverChoice = addChoice(
     simulation,
     appValues,
     'solver',
     'Solver',
-    'What pushes the water: a grid of cells, or the particles themselves.',
-    { 'PIC / APIC': 'apic', SPH: 'sph' },
+    'PIC / APIC moves water on a grid. Adaptive does too, but saves particles in the deep. SPH lets particles push each other.',
+    { 'PIC / APIC': 'apic', Adaptive: 'adaptive', SPH: 'sph' },
     (name: string) => {
       showSolverControls(name);
       hooks.setSolver(name);
     },
   );
-  addChoice(
+  const detailChoice = addChoice(
     simulation,
     appValues,
     'detail',
     'Detail',
     'Finer water and more particles, but slower.',
-    { Low: 'low', Medium: 'medium', High: 'high', Ultra: 'ultra' },
+    { Lite: 'lite', Low: 'low', Medium: 'medium', High: 'high', Ultra: 'ultra' },
     hooks.setDetail,
   );
   addChoice(
@@ -255,8 +262,8 @@ export function createPanel(hooks: Hooks): Panel {
     appValues,
     'resolution',
     'Resolution',
-    'Sharpness of the picture.',
-    { '50%': 0.5, '75%': 0.75, '100%': 1 },
+    'Sharpness of the picture. Auto lowers it only when the graphics chip is too slow.',
+    { Auto: 0, '50%': 0.5, '75%': 0.75, '100%': 1 },
     hooks.setResolution,
   );
   describe(
@@ -287,7 +294,7 @@ export function createPanel(hooks: Hooks): Panel {
   ];
   /** Each solver has sliders of its own. */
   const showSolverControls = (name: string) => {
-    apicControl.show(name === 'apic');
+    apicControl.show(name !== 'sph');
     sphControls.forEach((control) => control.show(name === 'sph'));
   };
   showSolverControls(hooks.solver);
@@ -414,6 +421,13 @@ export function createPanel(hooks: Hooks): Panel {
     showPaused: (paused) => {
       pauseButton.innerHTML = paused ? `${PLAY}Play` : `${PAUSE}Pause`;
       pauseButton.title = `${paused ? 'Play' : 'Pause'} (Space)`;
+    },
+    showChoice: (detail, solver) => {
+      showSolverControls(solver);
+      isShowing = true;
+      detailChoice.setValue(detail);
+      solverChoice.setValue(solver);
+      isShowing = false;
     },
     showStats: (fps, detail) => {
       frameRate.textContent = fps;

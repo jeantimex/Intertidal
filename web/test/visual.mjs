@@ -199,7 +199,14 @@ const simulate = async (version, prefix, times, home) => {
     const motions = new Float32Array(await read('motions'));
     const whitewater = new Float32Array(await read('whitewater'));
     const bits = new Uint32Array(whitewater.buffer);
-    const digest = new Uint32Array(await crypto.subtle.digest('SHA-256', await read('gridVelocity')));
+    // Velocities without any validity bit are never read, so they may differ.
+    const faces = new Float32Array(await read('gridVelocity'));
+    for (let i = 0; i < faces.length; i += 4) {
+      if (faces[i + 3] === 0) {
+        faces.fill(0, i, i + 3);
+      }
+    }
+    const digest = new Uint32Array(await crypto.subtle.digest('SHA-256', faces));
 
     let liquid = 0;
     let speed = 0;

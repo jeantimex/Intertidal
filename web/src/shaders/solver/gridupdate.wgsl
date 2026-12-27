@@ -14,7 +14,8 @@
 @group(0) @binding(3) var<storage, read> waterLevel: WaterLevel;
 
 @compute @workgroup_size(4, 4, 8)
-fn main(@builtin(global_invocation_id) cell: vec3u) {
+fn main(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_id) local: vec3u) {
+  let cell = tile_cell(workgroup, local);
   if (any(cell >= params.gridSize)) {
     return;
   }

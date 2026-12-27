@@ -14,6 +14,17 @@ fn cell_strides() -> vec3u {
   return vec3u(params.gridSize.z, params.gridSize.x * params.gridSize.z, 1u);
 }
 
+/// Number of tiles of 4 x 4 x 8 cells along each axis, rounded up (see tile.wgsl).
+fn tile_grid_size() -> vec3u {
+  return (params.gridSize + vec3u(3u, 3u, 7u)) / vec3u(4u, 4u, 8u);
+}
+
+/// Place of a tile in the buffers that hold one value per tile.
+fn tile_index(tile: vec3u) -> u32 {
+  let size = tile_grid_size();
+  return (tile.y * size.x + tile.x) * size.z + tile.z;
+}
+
 /// Place in a long list. WebGPU limits how many workgroups fit along one axis, so lists are dispatched in rows of 65536
 /// (see `linear` in gpu.ts).
 fn list_index(invocation: vec3u) -> u32 {

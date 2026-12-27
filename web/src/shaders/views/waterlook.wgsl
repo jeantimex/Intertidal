@@ -53,16 +53,24 @@ fn shade_water(
   // Water reflects 2 % of the light seen straight on, and nearly all of it at a flat angle.
   let fresnel = min(schlick(cosView, 0.02) * view.reflectivity, 1.0);
 
+  // Two things can be seen on water: a reflection (0), and what lies behind it (1). Each is rock at a point or sky in a
+  // direction. Their colours are looked up together further below, because the compiler copies those long functions to
+  // every place that calls them. Six copies made this shader take twice as long to compile.
+  var isRock = array(false, false);
+  var isSky = array(false, false);
+  // A point on rock, or a direction towards the sky.
+  var seen = array(vec3f(0), vec3f(0));
+  // What the colour behind is multiplied with, and what is added to it.
+  var behindFactor = vec3f(1);
+  var behindExtra = vec3f(0);
+
   // Follow the reflected ray, from 6 mm above the surface, for up to 1.2 m. It meets either rock or the sky.
   let reflectedRay = reflect(rayDirection, normal);
   let reflectionStart = surfacePoint + normal * 0.006;
   let reflectionHit = rock_hit_coarse(reflectionStart, reflectedRay, 0.004, 1.2);
-  var reflection: vec3f;
-  if (reflectionHit < 1.2) {
-    reflection = rock_color_coarse(reflectionStart + reflectedRay * reflectionHit);
-  } else {
-    reflection = sky_color(reflectedRay);
-  }
+  isRock[0] = reflectionHit < 1.2;
+  isSky[0] = !isRock[0];
+  seen[0] = select(reflectedRay, reflectionStart + reflectedRay * reflectionHit, isRock[0]);
 
   // ---- The way through the water ----
 
@@ -100,7 +108,6 @@ fn shade_water(
 
   // ---- What lies behind the water ----
 
-  var behind = vec3f(0);
   if (isThin) {
     // Look out through the back of a crest or sheet. For simplicity the ray goes on in its original direction, as if
     // it were bent back on leaving. It can meet more water, rock or the sky.
@@ -113,34 +120,50 @@ fn shade_water(
       let farNormal = rippled_normal(farPoint, water_normal(farPoint));
       let farDepth = rock_hit_coarse(farPoint, normalize(rayDirection * 0.75 - farNormal * 0.35), 0.004, 0.5);
       let farBubbles = bubble_density(farPoint - farNormal * 0.01);
-      behind =
-        sky_color(reflect(rayDirection, farNormal)) * schlick(-dot(farNormal, rayDirection), 0.02)
-          + max(
-            mix(
-              vec3f(0.030, 0.050, 0.045) + view.paleTint * 0.12,
-              vec3f(0.008, 0.045, 0.058) + view.paleTint * 0.2,
-              smooth_ramp(0.0, 0.25, farDepth),
-            ),
-            vec3f(0.002),
-          ) * (0.3 * view.skyLight + 0.7 * view.sunInWater)
-          + (vec3f(0.16, 0.26, 0.28) + view.paleTint * 0.3)
-            * (farBubbles / (farBubbles + 40.0))
-            * (0.25 * view.skyLight + 0.9 * max(dot(farNormal, view.sunDirection), 0.0) * view.sunInWater);
+      isSky[1] = true;
+      seen[1] = reflect(rayDirection, farNormal);
+      behindFactor = vec3f(schlick(-dot(farNormal, rayDirection), 0.02));
+      behindExtra =
+        max(
+          mix(
+            vec3f(0.030, 0.050, 0.045) + view.paleTint * 0.12,
+            vec3f(0.008, 0.045, 0.058) + view.paleTint * 0.2,
+            smooth_ramp(0.0, 0.25, farDepth),
+          ),
+          vec3f(0.002),
+        ) * (0.3 * view.skyLight + 0.7 * view.sunInWater) + (vec3f(0.16, 0.26, 0.28) + view.paleTint * 0.3)
+          * (farBubbles / (farBubbles + 40.0))
+          * (0.25 * view.skyLight + 0.9 * max(dot(farNormal, view.sunDirection), 0.0) * view.sunInWater);
     } else if (farRock < 1.5) {
-      behind = rock_color_coarse(backPoint + rayDirection * farRock);
+      isRock[1] = true;
+      seen[1] = backPoint + rayDirection * farRock;
     } else {
-      behind = sky_color(rayDirection) * 0.4;
+      isSky[1] = true;
+      seen[1] = rayDirection;
+      behindFactor = vec3f(0.4);
     }
   } else if (rockHit < 1.49) {
     // Rock under water. The light had to come down through the water first, which takes out red. A second set of
     // ripples stands in for caustics, the bright lines that waves focus onto the bottom.
     let causticRipples = ripples(pathEnd.xy * 0.8 + vec2f(3, 1), view.time);
-    behind =
-      rock_color_coarse(pathEnd)
-        * 0.85
+    isRock[1] = true;
+    seen[1] = pathEnd;
+    behindFactor =
+      0.85
         * exp(-view.absorb * max(surfacePoint.z - pathEnd.z, 0.0) * 0.8)
         * (1.0 + 3.5 * max(0.10 - abs(causticRipples.x + causticRipples.y), -0.1));
   }
+
+  var colors = array(vec3f(0), vec3f(0));
+  for (var i = 0; i < 2; i++) {
+    if (isRock[i]) {
+      colors[i] = rock_color_coarse(seen[i]);
+    } else if (isSky[i]) {
+      colors[i] = sky_color(seen[i]);
+    }
+  }
+  let reflection = colors[0];
+  let behind = colors[1] * behindFactor + behindExtra;
 
   // ---- Light scattered inside the water ----
 

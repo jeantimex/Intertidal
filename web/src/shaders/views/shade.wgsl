@@ -78,15 +78,15 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
         foam_height(pixel - vec2i(0, 1)) - foam_height(pixel + vec2i(0, 1)),
       ) / spacing;
 
-    // The bumps come from noise fixed in space, compared half a millimetre to the right and up.
-    let bumpHere = noise(position * 330.0) + 0.6 * noise(position * 800.0);
-    let toRight = position + view.right * 5e-4;
-    let above = position + view.up * 5e-4;
-    let bumpSlope =
-      vec2f(
-        noise(toRight * 330.0) + 0.6 * noise(toRight * 800.0) - bumpHere,
-        noise(above * 330.0) + 0.6 * noise(above * 800.0) - bumpHere,
-      ) * 0.6;
+    // The bumps come from noise fixed in space, compared half a millimetre to the right and up. In a loop, because the
+    // compiler copies `noise` to every place that calls it, which takes time when the page loads.
+    let bumpOffsets = array(vec3f(0), view.right * 5e-4, view.up * 5e-4);
+    var bumps: array<f32, 3>;
+    for (var i = 0; i < 3; i++) {
+      let p = position + bumpOffsets[i];
+      bumps[i] = noise(p * 330.0) + 0.6 * noise(p * 800.0);
+    }
+    let bumpSlope = (vec2f(bumps[1], bumps[2]) - bumps[0]) * 0.6;
 
     // Tilt the normal of the water, or straight up for foam on rock. The limit avoids normals that lie flat.
     let tilt = clamp(heightSlope + bumpSlope, vec2f(-1.6), vec2f(1.6));

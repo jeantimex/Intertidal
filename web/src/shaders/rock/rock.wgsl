@@ -88,11 +88,13 @@ fn sample_sharp(source: texture_2d<f32>, pixelPosition: vec2f) -> vec4f {
 }
 
 /// Whether this pixel's tile is shaded in this frame. Tiles are 16 x 16 pixels and take turns in a pattern of eight,
-/// in which neighbours never share a turn, so that no part of the picture falls visibly behind.
+/// in which neighbours never share a turn, so that no part of the picture falls visibly behind. On slow graphics chips
+/// the pattern grows to 16 or 32 tiles, so that each frame has less to do.
 fn my_turn(pixel: vec2i) -> bool {
   let tile = vec2u(pixel) / 16u;
   let turn = (tile.x & 1u) + 2u * ((tile.x + tile.y) & 1u) + 4u * (((tile.x >> 1u) + (tile.y >> 1u)) & 1u);
-  return turn == u32(view.tilePhase);
+  let farTurn = 8u * (((tile.x >> 2u) & 1u) + 2u * ((tile.y >> 2u) & 1u));
+  return (turn + farTurn) % u32(view.tileTurns) == u32(view.tilePhase);
 }
 
 /// Where a point was in the last picture, in pixels. The point is given relative to the last eye, with its depth.

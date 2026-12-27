@@ -248,19 +248,23 @@ export async function start({ baseline = readBaseline(), self = false } = {}) {
       });
       cleanUps.push(() => browser.close());
       const page = await browser.newPage();
+      let fail;
+      const failed = new Promise((_, reject) => (fail = reject));
+      failed.catch(() => {}); // only of interest while the page starts
       page.on('console', (message) => {
         if (message.type() === 'error') {
           errors.push(`${version}: ${message.text().slice(0, 300)}`);
+          fail();
         }
       });
       page.on('pageerror', (error) => errors.push(`${version}: ${error}`));
       await page.setViewport({ width: size[0], height: size[1] });
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?resolution=100&${query}`);
-      await page
-        .waitForFunction(() => window.app?.ready, { timeout: 90_000 })
-        .catch(() => {
-          throw new Error(`The ${version} version did not start. ${errors.join('\n')}`);
-        });
+      const ready = page.waitForFunction(() => window.app?.ready, { timeout: 90_000 });
+      ready.catch(() => {});
+      await Promise.race([ready, failed]).catch(() => {
+        throw new Error(`The ${version} version did not start. ${errors.join('\n')}`);
+      });
       await page.evaluate(installHelpers, store.url);
       return page;
     };

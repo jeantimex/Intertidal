@@ -51,6 +51,8 @@ struct View {
   tilePhase: f32,
   prevRight: vec3f,
   prevUp: vec3f,
+  /// How many sets the rock tiles are divided into: 8, or 16 or 32 on slow graphics chips.
+  tileTurns: f32,
   // ---- Look of water and foam (panel settings) ----
 
   /// Light scattered back by the water, red, green and blue.

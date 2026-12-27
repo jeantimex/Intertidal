@@ -146,7 +146,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
   // Rates below are per water particle. This factor keeps the amount of foam per area the same at every quality
   // level: more slots mean more whitewater in total, more water particles mean less from each.
-  let perParticle = f32(params.maxWhitewater) / 1.0e6 * 1.3e6 / f32(params.maxParticles);
+  let perParticle = f32(params.maxWhitewater) / 1.0e6 * 1.3e6 / params.usualParticles;
 
   // --- Foam from the open sea ---
 
@@ -210,7 +210,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     let mistRate =
       900.0
         * 1.3e6
-        / f32(params.maxParticles)
+        / params.usualParticles
         * params.sprayShare
         * smooth_ramp(0.10 * params.shearLimit, 0.50 * params.shearLimit, trapping)
         * smooth_ramp(0.8, 2.4, speed);

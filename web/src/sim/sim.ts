@@ -36,7 +36,10 @@ export const DOMAIN = [2.076, 1.74, 0.876] as const;
 export interface Quality {
   /** Edge of a grid cell in metres. */
   dx: number;
-  /** Time step in seconds. Chosen so that a 60 Hz display at the film's half speed gets a whole number of steps. */
+  /**
+   * Time step in seconds. Chosen so that a 60 Hz display at the film's half speed gets a whole number of steps. On Lite, it
+   * gets one in every second frame.
+   */
   dt: number;
   /** Room for this many liquid particles. */
   particles: number;
@@ -49,6 +52,7 @@ export interface Quality {
 }
 
 export const QUALITY = {
+  lite: { dx: 0.02, dt: 1 / 60, particles: 0.45e6, whitewater: 0.4e6, sweeps: 18, rockVoxel: 0.01 },
   low: { dx: 0.016, dt: 1 / 120, particles: 0.8e6, whitewater: 0.7e6, sweeps: 22, rockVoxel: 0.0075 },
   medium: { dx: 0.012, dt: 1 / 120, particles: 1.9e6, whitewater: 1.4e6, sweeps: 28, rockVoxel: 0.005 },
   high: { dx: 0.0095, dt: 1 / 240, particles: 3.7e6, whitewater: 2.0e6, sweeps: 36, rockVoxel: 0.005 },
@@ -56,24 +60,30 @@ export const QUALITY = {
 } satisfies Record<string, Quality>;
 export type QualityName = keyof typeof QUALITY;
 
-/** Ways to move the liquid: pressure on a grid (PIC/APIC), or directly between particles (SPH). */
-export const SOLVERS = ['apic', 'sph'] as const;
+/**
+ * Ways to move the liquid: pressure on a grid (PIC/APIC), the same with fewer, heavier particles in deep water (adaptive),
+ * or directly between particles (SPH).
+ */
+export const SOLVERS = ['apic', 'adaptive', 'sph'] as const;
 export type Solver = (typeof SOLVERS)[number];
 
 /**
  * The real-time grid is coarser than the film's and damps waves more. Slightly larger waves make up for it. The value
  * for SPH was found by trying: with it, a surge moves as much water and leaves as much foam as with the grid solver.
  */
-const WAVE_GAIN = { apic: 1.25, sph: 1.6 } satisfies Record<Solver, number>;
+const WAVE_GAIN = { apic: 1.25, adaptive: 1.45, sph: 1.6 } satisfies Record<Solver, number>;
 
 /**
  * Foam lives shorter with SPH. Its water comes to rest between waves, so nothing tears foam apart, and at full life it
  * piles up into white sheets. The panel's setting is multiplied by this.
  */
-const FOAM_LIFE = { apic: 1, sph: 0.5 } satisfies Record<Solver, number>;
+const FOAM_LIFE = { apic: 1, adaptive: 1, sph: 0.5 } satisfies Record<Solver, number>;
 
 /** Steps between two sorts. Particles drift apart slowly, so sorting every step would cost more than it saves. */
 const SORT_EVERY = 12;
+
+/** Adaptive solver: particle slots it needs, relative to the other solvers. */
+const ADAPTIVE_SLOTS = 0.6;
 
 /** Factor of over-relaxation in the pressure solver: 1 is plain Gauss-Seidel, 2 is the limit of stability. */
 const OVER_RELAXATION = 1.8;
@@ -91,10 +101,10 @@ const STIR_RADIUS = 0.07;
 const PARTICLE_ROW = 65536;
 
 // Bytes per element. These must match the structs in the shaders.
-const PARAMS_BYTES = 704;
+const PARAMS_BYTES = 720;
 const PARTICLE_BYTES = 16; // position, id
 const MOTION_BYTES = 48; // velocity, velocity gradient
-const MATRIX_ROW_BYTES = 36; // cell, right-hand side, inverse diagonal, six couplings
+const MATRIX_ROW_BYTES = 8 + 36; // a plain row and a full one, see matrixlists.wgsl
 const WHITEWATER_BYTES = 32; // position, life, velocity, kind and id
 const MIST_BYTES = 32; // position, life, velocity, id
 
@@ -114,6 +124,7 @@ const PARAM_POINTER = 24;
 const PARAM_SETTINGS = 160;
 const PARAM_FOAM_LIFE = 164;
 const PARAM_SUBSTEP = 175;
+const PARAM_USUAL_PARTICLES = 176;
 
 /** Compiles kernels from shader files, joined with those that all of them need. */
 const compilerFor =
@@ -163,8 +174,8 @@ export class Sim {
 
   /** Bins of the particle sort: one per block of 4³ cells, and a last one for unused particles. */
   private readonly binCount: number;
-  /** Uniforms for the red and the black half of a pressure sweep. They hold the relaxation factor and the colour. */
-  private readonly halfSweeps: GPUBuffer[];
+  /** Uniforms for the red and the black half of a pressure sweep, by relaxation factor. */
+  private readonly halfSweeps = new Map<number, GPUBuffer[]>();
 
   /** The parameter block as it is sent to the GPU, seen as floats and as whole numbers. */
   private readonly paramBytes = new ArrayBuffer(PARAMS_BYTES);
@@ -191,7 +202,9 @@ export class Sim {
     this.surfaceSize[0] = Math.ceil(this.surfaceSize[0] / 128) * 128;
     this.volumeSize = this.gridSize.map((n) => Math.ceil(n / 2)) as Vec3;
     this.foamMapSize = [Math.ceil(DOMAIN[0] / FOAM_MAP_CELL), Math.ceil(DOMAIN[1] / FOAM_MAP_CELL)];
-    this.maxParticles = Math.ceil(quality.particles / PARTICLE_ROW) * PARTICLE_ROW;
+    const usualParticles = Math.ceil(quality.particles / PARTICLE_ROW) * PARTICLE_ROW;
+    const share = solver === 'adaptive' ? ADAPTIVE_SLOTS : 1;
+    this.maxParticles = Math.ceil((usualParticles * share) / PARTICLE_ROW) * PARTICLE_ROW;
     this.maxWhitewater = Math.ceil(quality.whitewater / PARTICLE_ROW) * PARTICLE_ROW;
 
     // The part of the parameter block that never changes. The zero is the step index, which `upload` fills in.
@@ -205,6 +218,7 @@ export class Sim {
       ...this.foamMapSize,
     ]);
     this.paramFloats.set([FOAM_MAP_CELL, dx, dt, 1 / dx, this.voxel, 0], PARAM_FOAM_MAP_CELL);
+    this.paramFloats[PARAM_USUAL_PARTICLES] = usualParticles;
 
     this.createParticleBuffers();
     this.binCount = cellCount(this.gridSize.map((n) => Math.ceil(n / 4))) + 1;
@@ -215,7 +229,6 @@ export class Sim {
     }
     this.createWhitewaterBuffers();
     this.createSurfaceBuffers();
-    this.halfSweeps = this.createHalfSweeps();
 
     this.surfaceTexture = this.createVolume('surface', this.surfaceSize, 'r16float', GPUTextureUsage.COPY_DST);
     this.occupancyTexture = this.createVolume(
@@ -272,11 +285,31 @@ export class Sim {
     this.createBuffer('activeCells', cells * 4); // 1 where pressure is solved
     this.createBuffer('pressure', cells * 4); // kept between steps: the last solution is a good first guess
 
-    // Red cells fill the first half and black cells the second. Each half has room for a quarter of all cells.
-    this.createBuffer('matrixRows', Math.ceil(cells / 4) * 2 * MATRIX_ROW_BYTES);
-    this.createBuffer('rowCounts', 16);
+    // Lists for red and for black cells, see matrixlists.wgsl. Each has room for a quarter of all cells.
+    this.createBuffer('matrix', 16 + Math.ceil(cells / 4) * 2 * MATRIX_ROW_BYTES); // begins with four lengths
     this.createBuffer('sweepArgs', 32, GPUBufferUsage.INDIRECT);
     this.createBuffer('waterLevel', 16);
+    if (this.solver === 'adaptive') {
+      const blocks = cellCount(this.gridSize.map((n) => Math.ceil(n / 2)));
+      this.createBuffer('coarseMatrix', 16 + (blocks + 1) * MATRIX_ROW_BYTES);
+      this.createBuffer('coarsePressure', blocks * 4);
+      this.createBuffer('coarseSweepArgs', 32, GPUBufferUsage.INDIRECT);
+    }
+    // Only the adaptive solver writes to it, but the kernel of the sweeps declares it.
+    this.createBuffer('cellErrors', this.solver === 'adaptive' ? cells * 8 : 16);
+
+    // Only tiles near water are worked on. `tilesBefore` finds those that have just run dry and must be reset.
+    const tiles = cellCount(this.tileGridSize);
+    this.createBuffer('tilesNow', tiles * 4);
+    this.createBuffer('tilesBefore', tiles * 4);
+    this.createBuffer('tileList', tiles * 4);
+    this.createBuffer('tileArgs', 16, GPUBufferUsage.INDIRECT);
+  }
+
+  /** Tiles of 4 x 4 x 8 cells along each axis. */
+  private get tileGridSize(): Vec3 {
+    const [x, y, z] = this.gridSize;
+    return [Math.ceil(x / 4), Math.ceil(y / 4), Math.ceil(z / 8)];
   }
 
   private createSphBuffers(): void {
@@ -289,6 +322,7 @@ export class Sim {
     this.createBuffer('sphVelocities', this.maxParticles * 16);
     this.createBuffer('sphSortedVelocities', this.maxParticles * 16);
     this.createBuffer('sphDensities', this.maxParticles * 16); // density, near density, distance to the wall
+    this.createBuffer('sphNeighbours', this.maxParticles * 36); // which particles around are within reach, as bits
   }
 
   private createWhitewaterBuffers(): void {
@@ -341,12 +375,15 @@ export class Sim {
     return texture;
   }
 
-  /** The pressure solver alternates between red and black cells. Each colour has its own uniform, written only once. */
-  private createHalfSweeps(): GPUBuffer[] {
+  /**
+   * The pressure solver alternates between red and black cells. Each colour has its own uniform, written only once. It holds
+   * the relaxation factor and the colour.
+   */
+  private createHalfSweeps(relaxation: number): GPUBuffer[] {
     return [0, 1].map((color) => {
       const buffer = this.gpu.uniform('sweep', 16);
       const data = new DataView(new ArrayBuffer(16));
-      data.setFloat32(0, OVER_RELAXATION, true);
+      data.setFloat32(0, relaxation, true);
       data.setUint32(4, color, true);
       this.gpu.device.queue.writeBuffer(buffer, 0, data.buffer);
       this.owned.push(buffer);
@@ -395,27 +432,46 @@ export class Sim {
       clearParticles: compile(['waves', 'seed'], 'reset'),
 
       // The liquid on the grid
-      particlesToGrid: compile(['p2g']),
-      fillLevels: compile(['fill']),
+      wipeTiles: compile(['tile', 'wipe']),
+      listTiles: compile(['tiles']),
+      fillLevels: compile(['tile', 'fill']),
       waterLevel: compile(['waves', 'level']),
 
-      // Whitewater
-      emit: compile(['waves', 'droplet', 'emit']),
-      moveMist: compile(['waves', 'gather', 'droplet', 'drift']),
-      countWhitewater: compile(['domesize', 'scatter']),
-      foamLayers: compile(['raft']),
-      foamBlur: compile(['cohere'], 'across'),
-      foamPotential: compile(['cohere']),
+      // Wetness, and later bubbles
       volume: compile(['volume']),
 
       // Surface for drawing
-      splat: compile(['splat']),
-      markBlocks: compile(['blocks'], 'mark'),
-      listBlocks: compile(['blocks'], 'list'),
+      listBlocks: compile(['blocks']),
       resolve: compile(['block', 'resolve']),
       smoothSurface: compile(['block', 'surfblur'], 'blur'),
       packSurface: compile(['block', 'surfblur'], 'blur_and_pack'),
       occupancy: compile(['occupancy']),
+    });
+  }
+
+  /**
+   * Compile the kernels for foam, spray and bubbles. The liquid does not need them, so on the first visit the app starts
+   * without them and hands them to `addWhitewater` when they are ready.
+   */
+  static async compileWhitewater(gpu: Gpu, solver: Solver): Promise<Kernels> {
+    const compile = compilerFor(gpu);
+    const move = ['solid', 'gather', 'domesize', 'diffuse'];
+    return collect({
+      emit: compile(['waves', 'droplet', 'emit']),
+      moveMist: compile(['waves', 'solid', 'gather', 'droplet', 'drift']),
+      countWhitewater: compile(['domesize', 'scatter']),
+      foamLayers: compile(['raft']),
+      foamBlur: compile(['cohere'], 'across'),
+      foamPotential: compile(['cohere']),
+      moveWhitewater:
+        solver === 'sph'
+          ? compile(move, 'main', {
+              RAFT_AGEING: 1.5,
+              LONE_BUBBLE_AGEING: 4.5,
+              RAFT_BUBBLE_AGEING: 0.35,
+              WALL_ROOM: 1.5,
+            })
+          : compile(move),
       listDrops: compile(['waves', 'domesize', 'compact'], 'liquid'),
       listWhitewater: compile(['waves', 'domesize', 'compact'], 'white'),
     });
@@ -428,11 +484,27 @@ export class Sim {
   static async compileSolver(gpu: Gpu, solver: Solver): Promise<Kernels> {
     const compile = compilerFor(gpu);
 
-    if (solver === 'apic') {
+    if (solver !== 'sph') {
+      // Overrides must exist in the shader, so they are only named where they do.
+      const ADAPTIVE = solver === 'adaptive' ? 1 : 0;
+      const onlyAdaptive: Record<string, Promise<Kernel>> = ADAPTIVE
+        ? {
+            mergeTally: compile(['waves', 'deep', 'merge'], 'tally'),
+            merge: compile(['waves', 'deep', 'merge'], 'merge'),
+            split: compile(['waves', 'deep', 'split']),
+            pressureErrors: compile(['matrixlists', 'sor'], 'residual'),
+            coarsen: compile(['tile', 'matrixlists', 'coarsen'], 'main', { COARSE: 1 }),
+            coarseSweepArgs: compile(['matrixlists', 'args'], 'main', { COARSE: 1 }),
+            coarseSweep: compile(['matrixlists', 'sor'], 'main', { COARSE: 1 }),
+            refine: compile(['tile', 'matrixlists', 'refine'], 'main', { COARSE: 1 }),
+          }
+        : {};
       return collect({
+        ...onlyAdaptive,
+
         // Filling the inlet, and topping it up
-        fillBasin: compile(['waves', 'seed'], 'main', { INIT: 1 }),
-        topUp: compile(['waves', 'seed']),
+        fillBasin: compile(['waves', 'seed'], 'main', { INIT: 1, ADAPTIVE }),
+        topUp: compile(['waves', 'seed'], 'main', { ADAPTIVE }),
 
         // Sorting particles
         sortTally: compile(['sort'], 'tally'),
@@ -443,14 +515,15 @@ export class Sim {
         sortPlace: compile(['sort'], 'place'),
 
         // Liquid
-        gridForces: compile(['waves', 'gridupdate']),
-        pressureRows: compile(['freesurface', 'matrix']),
-        sweepArgs: compile(['args']),
-        pressureSweep: compile(['sor']),
-        applyPressure: compile(['freesurface', 'project']),
-        gridToParticles: compile(['waves', 'gather', 'g2p']),
+        particlesToGrid: compile(['p2g'], 'main', { ADAPTIVE }),
+        gridForces: compile(['tile', 'waves', 'gridupdate']),
+        pressureRows: compile(['tile', 'freesurface', 'matrixlists', 'matrix']),
+        sweepArgs: compile(['matrixlists', 'args']),
+        pressureSweep: compile(['matrixlists', 'sor']),
+        applyPressure: compile(['tile', 'freesurface', 'project']),
+        gridToParticles: compile(['waves', 'solid', 'gather', 'g2p']),
 
-        moveWhitewater: compile(['gather', 'domesize', 'diffuse']),
+        splat: compile(['splat']),
       });
     }
 
@@ -464,18 +537,14 @@ export class Sim {
       sphScan: compile(['sphkernel', 'sphsort'], 'scan'),
       sphSpread: compile(['sphkernel', 'sphsort'], 'spread'),
       sphPlace: compile(['sphkernel', 'sphsort'], 'place'),
-      sphDensity: compile(['gather', 'sphwalls', 'sphkernel', 'sphdensity']),
-      sphPressure: compile(['gather', 'sphwalls', 'sphkernel', 'sphpressure']),
+      sphDensity: compile(['solid', 'sphwalls', 'sphkernel', 'sphdensity']),
+      sphPressure: compile(['solid', 'sphwalls', 'sphkernel', 'sphpressure']),
       sphStore: compile(['sphstore']),
-      sphGrid: compile(['sphgrid']),
-      sphSharpen: compile(['waves', 'gather', 'sphfinish'], 'sharpen'),
-      sphMoveWhitewater: compile(['gather', 'domesize', 'diffuse'], 'main', {
-        RAFT_AGEING: 1.5,
-        LONE_BUBBLE_AGEING: 4.5,
-        RAFT_BUBBLE_AGEING: 0.35,
-        WALL_ROOM: 1.5,
-      }),
-      sphFinish: compile(['waves', 'gather', 'sphfinish']),
+      particlesToGrid: compile(['p2g'], 'main', { SIZE_X: 5, SIZE_Y: 3, SIZE_Z: 45, COLUMNS: 1 }),
+      sphGrid: compile(['tile', 'sphgrid']),
+      sphSharpen: compile(['waves', 'solid', 'gather', 'sphfinish'], 'sharpen'),
+      splat: compile(['splat'], 'main', { COLUMNS: 1 }),
+      sphFinish: compile(['waves', 'solid', 'gather', 'sphfinish']),
     });
   }
 
@@ -541,6 +610,7 @@ export class Sim {
     ]) {
       encoder.clearBuffer(this.resources[name] as GPUBuffer);
     }
+    this.listAllTiles();
 
     const pass = encoder.beginComputePass();
     this.gpu.run(pass, this.kernels.clearParticles!, this.resources, linear(this.maxParticles));
@@ -554,6 +624,31 @@ export class Sim {
     this.gpu.device.queue.submit([encoder.finish()]);
   }
 
+  /** Have the next step visit the whole grid, because after a restart any cell can hold old values. */
+  private listAllTiles(): void {
+    const { queue } = this.gpu.device;
+    const [width, length, height] = this.tileGridSize;
+    const all = Uint32Array.from({ length: width * length * height }, (_, i) => {
+      const column = Math.floor(i / height);
+      return (column % width) | (Math.floor(column / width) << 10) | ((i % height) << 20);
+    });
+    queue.writeBuffer(this.resources.tileList as GPUBuffer, 0, all);
+    queue.writeBuffer(this.resources.tilesBefore as GPUBuffer, 0, all.fill(1));
+    queue.writeBuffer(this.resources.tileArgs as GPUBuffer, 0, new Uint32Array([all.length, 1, 1, 0]));
+  }
+
+  /** Run a kernel on every tile near water. */
+  private runOnTiles(pass: GPUComputePassEncoder, name: string): void {
+    this.gpu.runIndirect(pass, this.kernels[name]!, this.resources, this.resources.tileArgs as GPUBuffer);
+  }
+
+  /** Empty the sums of particles to grid, on the tiles that the last transfer can have touched. */
+  private wipeGrid(encoder: GPUCommandEncoder): void {
+    const pass = encoder.beginComputePass();
+    this.runOnTiles(pass, 'wipeTiles');
+    pass.end();
+  }
+
   /**
    * Reorder particles in memory by position (a counting sort). Kernels that follow then read and write memory that is
    * close together, which is several times faster than jumping around.
@@ -564,7 +659,16 @@ export class Sim {
     const allGroups = [Math.ceil(this.binCount / 1024) * 4];
 
     encoder.clearBuffer(resources.binCounts as GPUBuffer);
+    // At the start, deep water is filled with heavy particles already.
+    const isMerging = this.solver === 'adaptive' && this.steps > 0;
+    if (isMerging) {
+      encoder.clearBuffer(resources.activeCells as GPUBuffer);
+    }
     const pass = encoder.beginComputePass();
+    if (isMerging) {
+      gpu.run(pass, kernels.mergeTally!, resources, allParticles);
+      gpu.run(pass, kernels.merge!, resources, allParticles);
+    }
     // How many particles fall into each bin?
     gpu.run(pass, kernels.sortTally!, resources, allParticles);
     // Turn the counts into the place where each bin starts: sums of groups first, then inside each group.
@@ -581,6 +685,62 @@ export class Sim {
     [resources.motions, resources.sortedMotions] = [resources.sortedMotions!, resources.motions!];
   }
 
+  /** Improve the pressure by a number of red-black sweeps. `kernel` and `bindings` can be those of the coarse grid. */
+  private sweep(
+    pass: GPUComputePassEncoder,
+    count: number,
+    relaxation: number,
+    kernel = 'pressureSweep',
+    bindings: Resources = this.resources,
+  ): void {
+    let uniforms = this.halfSweeps.get(relaxation);
+    if (!uniforms) {
+      uniforms = this.createHalfSweeps(relaxation);
+      this.halfSweeps.set(relaxation, uniforms);
+    }
+    const halves = uniforms.map((sweep) => ({ ...bindings, sweep }));
+    for (let i = 0; i < count; i++) {
+      halves.forEach((half, color) => {
+        this.gpu.runIndirect(pass, this.kernels[kernel]!, half, bindings.sweepArgs as GPUBuffer, color * 16);
+      });
+    }
+  }
+
+  /**
+   * Solve pressure with few sweeps, by correcting wide errors on a grid of half the resolution (coarsen.wgsl). The numbers
+   * were found by solving recorded equations in many ways. The work is about a third of that of plain sweeps.
+   */
+  private solveOnTwoGrids(pass: GPUComputePassEncoder): void {
+    const { gpu, kernels, resources } = this;
+    this.sweep(pass, 2, 1.5);
+
+    this.sweep(pass, 1, 1.5, 'pressureErrors');
+    this.runOnTiles(pass, 'coarsen');
+    const coarse = {
+      ...resources,
+      matrix: resources.coarseMatrix!,
+      pressure: resources.coarsePressure!,
+      sweepArgs: resources.coarseSweepArgs!,
+    };
+    gpu.run(pass, kernels.coarseSweepArgs!, coarse, [1]);
+    this.sweep(pass, Math.round(this.quality.sweeps / 2), OVER_RELAXATION, 'coarseSweep', coarse);
+    this.runOnTiles(pass, 'refine');
+
+    // The correction changes in steps from block to block. Plain sweeps smooth them best.
+    this.sweep(pass, 2, 1);
+    this.sweep(pass, 2, 1.5);
+  }
+
+  /** Whether foam, spray and bubbles are simulated yet. */
+  get hasWhitewater(): boolean {
+    return 'emit' in this.kernels;
+  }
+
+  /** Start simulating foam, spray and bubbles, with the result of `compileWhitewater`. */
+  addWhitewater(kernels: Kernels): void {
+    Object.assign(this.kernels, kernels);
+  }
+
   /** Move the liquid with PIC/APIC: pressure is solved on the grid. */
   private stepGrid(pass: GPUComputePassEncoder): void {
     const { gpu, kernels, resources, gridSize } = this;
@@ -589,26 +749,26 @@ export class Sim {
 
     // Particles to grid, and the forces on the grid
     run('particlesToGrid', allParticles);
-    run('fillLevels', gridSize);
+    run('listTiles', this.tileGridSize);
+    this.runOnTiles(pass, 'fillLevels');
     run('waterLevel', [60]); // 60 sample columns
-    run('gridForces', gridSize);
+    this.runOnTiles(pass, 'gridForces');
 
     // Pressure. The number of rows is only known on the GPU, so the sweeps are dispatched indirectly.
-    run('pressureRows', gridSize);
+    this.runOnTiles(pass, 'pressureRows');
     run('sweepArgs', [1]);
-    const sweepKernel = kernels.pressureSweep!;
-    pass.setPipeline(sweepKernel.pipeline);
-    const halfSweeps = this.halfSweeps.map((sweep) => ({ ...resources, sweep }));
-    for (let i = 0; i < this.quality.sweeps; i++) {
-      halfSweeps.forEach((bindings, color) => {
-        gpu.bind(pass, sweepKernel, bindings);
-        pass.dispatchWorkgroupsIndirect(resources.sweepArgs as GPUBuffer, color * 16);
-      });
+    if (this.solver === 'adaptive') {
+      this.solveOnTwoGrids(pass);
+    } else {
+      this.sweep(pass, this.quality.sweeps, OVER_RELAXATION);
     }
-    run('applyPressure', gridSize);
+    this.runOnTiles(pass, 'applyPressure');
 
     // Grid to particles, and new water at the open sides
     run('gridToParticles', allParticles);
+    if (this.solver === 'adaptive') {
+      run('split', allParticles);
+    }
     run('topUp', gridSize);
   }
 
@@ -616,7 +776,7 @@ export class Sim {
   private stepSph(encoder: GPUCommandEncoder, timestampWrites?: GPUComputePassTimestampWrites): void {
     const { gpu, kernels, resources, gridSize } = this;
     const allParticles = linear(this.maxParticles);
-    const allGroups = [Math.ceil(cellCount(gridSize) / 256) + 1];
+    const groups = Math.ceil((cellCount(gridSize) + 1) / 256);
     const { beginningOfPassWriteIndex, querySet } = timestampWrites ?? {};
 
     let pass = encoder.beginComputePass({
@@ -632,13 +792,11 @@ export class Sim {
       pass = encoder.beginComputePass();
 
       run('sphForces', allParticles);
-      run('sphGroupSums', allGroups);
-      run(
-        'sphBlockSums',
-        allGroups.map((n) => Math.ceil(n / 256)),
-      );
+      // One workgroup for each group of 256 bins, and then for each block of 256 groups
+      run('sphGroupSums', [groups * 256]);
+      run('sphBlockSums', [groups]);
       run('sphScan', [1]);
-      run('sphSpread', allGroups);
+      run('sphSpread', [groups * 256]);
       run('sphPlace', allParticles);
       run('sphDensity', allParticles);
       run('sphPressure', allParticles);
@@ -647,16 +805,16 @@ export class Sim {
     // To the grid twice: once to learn the velocity gradients, then again with them, which blurs the flow much less.
     run('sphStore', allParticles);
     run('particlesToGrid', allParticles);
-    run('sphGrid', gridSize);
+    run('listTiles', this.tileGridSize);
+    this.runOnTiles(pass, 'sphGrid');
     run('sphSharpen', allParticles);
     pass.end();
-    encoder.clearBuffer(resources.gridSums as GPUBuffer);
-    encoder.clearBuffer(resources.cellCounts as GPUBuffer);
+    this.wipeGrid(encoder);
     pass = encoder.beginComputePass();
     run('particlesToGrid', allParticles);
-    run('fillLevels', gridSize);
+    this.runOnTiles(pass, 'fillLevels');
     run('waterLevel', [60]);
-    run('sphGrid', gridSize);
+    this.runOnTiles(pass, 'sphGrid');
     run('sphFinish', allParticles);
     run('sphTopUp', gridSize);
     pass.end();
@@ -676,10 +834,16 @@ export class Sim {
     }
 
     // These are added up from zero in every step.
-    for (const name of ['gridSums', 'cellCounts', 'rowCounts', 'whitewaterCounts', 'bubbleSpots']) {
+    this.wipeGrid(encoder);
+    for (const name of ['tilesNow', 'whitewaterCounts', 'bubbleSpots']) {
       encoder.clearBuffer(resources[name] as GPUBuffer);
     }
-
+    // Here only the counts at the beginning.
+    encoder.clearBuffer(resources.tileArgs as GPUBuffer, 0, 4);
+    encoder.clearBuffer(resources.matrix as GPUBuffer, 0, 16);
+    if (this.solver === 'adaptive') {
+      encoder.clearBuffer(resources.coarseMatrix as GPUBuffer, 0, 16);
+    }
     encoder.clearBuffer(resources.mistHead as GPUBuffer, 4, 4); // only the count, not the next slot
 
     if (sph) {
@@ -697,13 +861,15 @@ export class Sim {
     }
 
     // Whitewater. The foam map must be complete before foam can react to it.
-    run('emit', allParticles);
-    run('moveMist', linear(MAX_MIST));
-    run('countWhitewater', allWhitewater);
-    run('foamLayers', foamMapSize);
-    run('foamBlur', foamMapSize);
-    run('foamPotential', foamMapSize);
-    run(sph ? 'sphMoveWhitewater' : 'moveWhitewater', allWhitewater);
+    if (this.hasWhitewater) {
+      run('emit', allParticles);
+      run('moveMist', linear(MAX_MIST));
+      run('countWhitewater', allWhitewater);
+      run('foamLayers', foamMapSize);
+      run('foamBlur', foamMapSize);
+      run('foamPotential', foamMapSize);
+      run('moveWhitewater', allWhitewater);
+    }
 
     gpu.run(pass, kernels.volume!, { ...resources, outputTexture: this.view(this.volumeTexture) }, this.volumeSize);
     pass.end();
@@ -722,7 +888,7 @@ export class Sim {
     const allBlocks = [width, height, depthOrArrayLayers];
 
     this.upload();
-    encoder.clearBuffer(resources.densitySums as GPUBuffer);
+    encoder.clearBuffer(resources.blocksNow as GPUBuffer);
 
     // Four draw calls: droplets, foam, a plain count of spray, visible bubbles. Each is vertices, instances and two
     // offsets. A sprite has four vertices; the kernels below count the instances.
@@ -733,14 +899,11 @@ export class Sim {
 
     const pass = encoder.beginComputePass({ timestampWrites });
     const runOnListedBlocks = (kernel: Kernel, bindings: Resources) => {
-      pass.setPipeline(kernel.pipeline);
-      gpu.bind(pass, kernel, bindings);
-      pass.dispatchWorkgroupsIndirect(resources.blockArgs as GPUBuffer, 0);
+      gpu.runIndirect(pass, kernel, bindings, resources.blockArgs as GPUBuffer);
     };
 
     // Particles to density, then two smoothing passes. The second also packs the result for the texture.
     gpu.run(pass, kernels.splat!, resources, allParticles);
-    gpu.run(pass, kernels.markBlocks!, resources, allBlocks);
     gpu.run(pass, kernels.listBlocks!, resources, allBlocks);
     const { surfaceDensity, surfaceScratch } = resources;
     runOnListedBlocks(kernels.resolve!, resources);
@@ -762,8 +925,10 @@ export class Sim {
     );
 
     // What is drawn as sprites
-    gpu.run(pass, kernels.listDrops!, resources, allParticles);
-    gpu.run(pass, kernels.listWhitewater!, resources, linear(this.maxWhitewater));
+    if (this.hasWhitewater) {
+      gpu.run(pass, kernels.listDrops!, resources, allParticles);
+      gpu.run(pass, kernels.listWhitewater!, resources, linear(this.maxWhitewater));
+    }
     pass.end();
 
     // Rows are padded to 128 voxels. Copy only the part that holds water, rounded up a little.

@@ -85,7 +85,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let distance = sample_solid(newPosition) - 0.12 * params.dx;
   let cell = vec3u(position * params.invDx);
   let cellIndex = cell_index(cell);
-  let crowd = f32(cellCounts[cellIndex]);
+  let crowd = f32(particle_count(cellCounts[cellIndex]));
   // A new random number for this particle in every step.
   let random = hash1(particle.id ^ (params.stepIndex * 7919u));
 
@@ -122,7 +122,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   // Thin out crowded cells in the band. Culling early loses some water; a big sea hides that, a calm one shows it, so
   // the limit is higher when it is calm.
-  let limit = 10.0 + 3.0 * params.calm;
+  // Where particles are heavy, the count jumps in larger steps.
+  let limit = select(10.0 + 3.0 * params.calm, 16.0, cellCounts[cellIndex] >= HEAVY);
   if (band > 0.3 && crowd > limit) {
     remove = remove || random < 0.5 * (crowd - limit) / crowd;
   }

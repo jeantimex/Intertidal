@@ -40,7 +40,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
   for (var i = 0u; i < 8u; i++) {
     let solverCell = cell * 2u + vec3u(i & 1u, (i >> 1u) & 1u, i >> 2u);
     if (all(solverCell < params.gridSize)) {
-      liquid += cellCounts[cell_index(solverCell)];
+      liquid += particle_count(cellCounts[cell_index(solverCell)]);
     }
   }
   if (liquid > 1u) {

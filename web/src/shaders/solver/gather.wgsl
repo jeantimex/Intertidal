@@ -1,6 +1,6 @@
 /*
- * Reading the grid at any point: water velocity, and distance to the rock. Used by liquid and whitewater particles.
- * Needs `params`, `gridVelocity` and `solidDistance`.
+ * Reading the water velocity from the grid at any point. Used by liquid and whitewater particles. Needs `params` and
+ * `gridVelocity`. The distance to the rock is in solid.wgsl.
  *
  * Near the surface some faces around a point hold no trustworthy velocity. Those take the mean of the good ones. It
  * is a cheap stand-in for extrapolating the velocity into the air over several passes.
@@ -83,37 +83,4 @@ fn sample_velocity(position: vec3f, fallback: vec3f) -> vec3f {
   let vy = sample_face_velocity(position, 1u).w;
   let vz = sample_face_velocity(position, 2u).w;
   return select(vec3f(vx, vy, vz), fallback, max(vx, max(vy, vz)) > 1e8);
-}
-
-/// Signed distance to the rock in metres, negative inside. Stored at cell corners, so there is no half-cell shift.
-fn sample_solid(position: vec3f) -> f32 {
-  let spot = grid_spot(position * params.invDx);
-  let strides = cell_strides();
-  let columns = spot.index + vec4u(0u, strides.x, strides.y, strides.y + strides.x);
-  return
-    trilinear(
-      vec4f(solidDistance[columns.x], solidDistance[columns.y], solidDistance[columns.z], solidDistance[columns.w]),
-      vec4f(
-        solidDistance[columns.x + 1u],
-        solidDistance[columns.y + 1u],
-        solidDistance[columns.z + 1u],
-        solidDistance[columns.w + 1u],
-      ),
-      spot.fraction,
-    );
-}
-
-/// Unit vector away from the rock: the direction in which the distance grows fastest, from central differences over
-/// 0.7 cells to either side. The tiny upward part keeps it defined where the distance is flat.
-fn solid_normal(position: vec3f) -> vec3f {
-  let reach = params.dx * 0.7;
-  let e = vec2f(reach, 0);
-  return
-    normalize(
-      vec3f(
-        sample_solid(position + e.xyy) - sample_solid(position - e.xyy),
-        sample_solid(position + e.yxy) - sample_solid(position - e.yxy),
-        sample_solid(position + e.yyx) - sample_solid(position - e.yyx),
-      ) + vec3f(0, 0, 1e-6),
-    );
 }

@@ -8,7 +8,7 @@ https://github.com/user-attachments/assets/57ce30dd-eba8-4852-a167-de49933edca9
 
 *One minute of the real-time version, filmed frame by frame on High: the finished picture, then the clay, particles, wetness and mesh views compared with it.*
 
-This document explains how it works, as a tutorial. It starts from the equations, goes through the two liquid solvers, PIC/APIC and SPH, step by step, and then spends most of its time on the part that is hardest to find written down: how **spray, foam and bubbles** are born, move, hold together and die. Formulas and constants are the ones in the shaders, and each section names the file to read.
+This document explains how it works, as a tutorial. It starts from the equations, goes through the liquid solvers, PIC/APIC with its faster adaptive variant and SPH, step by step, and then spends most of its time on the part that is hardest to find written down: how **spray, foam and bubbles** are born, move, hold together and die. Formulas and constants are the ones in the shaders, and each section names the file to read.
 
 | Folder | What it is |
 |---|---|
@@ -275,7 +275,7 @@ where $`r_c`$ is the right-hand side above, the sum runs over liquid neighbours,
 
 ![Red-black ordering](docs/images/red-black.svg)
 
-Active cells are first packed into two lists, red and black, each entry holding all its coefficients. Of 3.7 million cells at High, about 320 000 take part, and the solver visits only those. The number of sweeps is fixed, 36 at High. What remains is 3 to 5 % of the right-hand side ([section 10](#10-numbers)); the warm start and the drift correction keep that from building up.
+Active cells are first packed into lists, red and black. Most cells have open faces and water on all sides. Their coefficients are all the same, so two numbers are enough for them; only the others store all nine. Of 3.7 million cells at High, about 320 000 take part, and the solver visits only those. The number of sweeps is fixed, 36 at High. What remains is 3 to 5 % of the right-hand side ([section 10](#10-numbers)); the warm start and the drift correction keep that from building up.
 
 **Projection.** Finally the gradient is subtracted, on every face with liquid on at least one side:
 
@@ -313,6 +313,39 @@ G2P              velocity and gradient back to particles; move; collide
 seed             top up the open-sea side
 whitewater       emit → count → cohesion → move                         (section 6)
 ```
+
+Most of the box is air or rock. After P2G, the tiles of 4 × 4 × 8 cells near water are listed ([`tiles.wgsl`](web/src/shaders/solver/tiles.wgsl)), and the grid passes from *fill* to *project* visit only those, about a quarter of the grid.
+
+### 4.9 Adaptive: fewer particles in the deep
+
+*[`merge.wgsl`](web/src/shaders/solver/merge.wgsl), [`split.wgsl`](web/src/shaders/solver/split.wgsl), [`coarsen.wgsl`](web/src/shaders/solver/coarsen.wgsl), [`refine.wgsl`](web/src/shaders/solver/refine.wgsl), chosen with* Solver *in the panel or with `?solver=adaptive`*
+
+About 80 % of the particles at Medium are more than three cells below the surface, where nobody sees them. This variant of the solver spends less on them, in two ways.
+
+**Heavy particles.** Before each sort, light particles at least four cells from air are merged in groups of four within a cell. One of the group survives and takes over the mass of all. As soon as a heavy particle comes within three cells of air, or next to rock, it is split into four again, at the corners of a small tetrahedron. Each part moves as $`\mathbf{v}_p + \mathbf{C}_p\,\mathbf{d}`$ at its offset $`\mathbf{d}`$. The offsets add up to zero, so splitting keeps mass and momentum exactly. Merging keeps the mass, and the momentum on average. The gap between three and four cells stops particles from going back and forth. At the surface nothing changes: there are eight particles per cell, as before.
+
+**A coarse grid for the pressure.** A sweep passes a correction on by one cell only, so errors as wide as the inlet take many sweeps. Blocks of 2 × 2 × 2 cells share one unknown on a coarse grid, where such errors are half as many cells wide and a sweep costs an eighth:
+
+```text
+2 sweeps
+residual of each cell → summed per block of 2×2×2
+9 to 22 sweeps on the coarse grid
+add 1.9 × the block's answer to its cells
+4 sweeps
+```
+
+The factor 1.9 makes up for the steps between blocks, which cost more energy than the smooth ramp they stand for.
+
+| RTX 5090, GPU time | PIC / APIC | Adaptive |
+|---|---|---|
+| High: step / surface | 2.36 / 0.96 ms | 1.73 / 0.74 ms |
+| Medium: step / surface | 1.39 / 0.55 ms | 1.11 / 0.48 ms |
+| Liquid particles at Medium | 1.5 M | 0.8 M |
+| Error in speed from the pressure solve, Medium | 0.6 mm/s | 3.2 mm/s |
+
+**What it costs.** The surface moves as fast as with PIC/APIC, but the deepest water is slower, 0.29 instead of 0.46 m/s in one comparison. The error from the pressure solve is larger, though still under 1 % of the usual speed at Medium. In return, deep water stays closer to eight particles' worth of mass per cell, where PIC/APIC sometimes packs several times as many.
+
+None of the parts is new. Adaptive particle sizes for liquids go back to Hong et al. (2008) and Ando et al. (2012), narrow-band methods drop deep particles entirely (Ferstl et al. 2016), and multigrid is older than all of them. The combination is chosen for small graphics chips: it needs no second kind of grid for the velocity, and works in fixed memory.
 
 ---
 
@@ -768,6 +801,7 @@ Three details make the search fast:
 * **Cells of one column follow each other in memory.** The 27 cells are then at most nine stretches, and each is read from start to end.
 * **Cells out of reach are skipped** before any particle is read. Only one in ten particles of the 27 cells is a neighbour.
 * **Particles sit in memory next to their neighbours**, so reading them makes good use of the cache.
+* **The search is done once.** The density pass notes in a few bits per particle which candidates were close enough, and the pressure pass reads only those.
 
 ### 9.6 One step
 
@@ -842,7 +876,7 @@ While waves arrive, both move the water at a similar speed. Then they part. PIC/
 
 | Medium, RTX 5090 | PIC / APIC | SPH |
 |---|---|---|
-| GPU time per step, whitewater included | 1.7 ms | 9 ms |
+| GPU time per step, whitewater included | 1.4 ms | 6.4 ms |
 | Mean speed while waves arrive (1 to 5 s) / in the lull (7 to 11 s) | 0.52 / 0.33 m/s | 0.47 / 0.15 m/s |
 | Foam particles at 6 s / 10 s | 396 000 / 211 000 | 236 000 / 19 000 |
 | Bubbles at 6 s / 10 s | 272 000 / 218 000 | 213 000 / 3 000 |
@@ -852,7 +886,7 @@ While waves arrive, both move the water at a similar speed. Then they part. PIC/
 
 Speeds leave out the band where waves are imposed. Part of the difference in foam is a choice: it lives shorter with SPH ([section 9.7](#97-handing-over-to-the-rest)), and SPH is given 28 % higher waves, so that the first surge moves as much water as with the grid.
 
-**Which one to use?** PIC/APIC is the default. It is about five times as fast, does not compress, and its restless water makes the richer foam. SPH spreads its particles more evenly and calms down between waves. On the card above, Medium runs at full speed, while High needs about 14 ms per step and reaches some 60 % of it.
+**Which one to use?** PIC/APIC is the default. It is about five times as fast, does not compress, and its restless water makes the richer foam. SPH spreads its particles more evenly and calms down between waves. On the card above, Medium runs at full speed, while High needs about 10 ms per step, too much for full speed.
 
 ---
 
@@ -860,12 +894,15 @@ Speeds leave out the band where waves are imposed. Part of the difference in foa
 
 | Quality | Cell size | Grid | Time step | Pressure sweeps | Liquid particles, at most | Whitewater, at most |
 |---|---|---|---|---|---|---|
+| Lite | 20 mm | 104 × 87 × 44 | 1/60 s | 18 | 0.45 M | 0.4 M |
 | Low | 16 mm | 130 × 109 × 55 | 1/120 s | 22 | 0.8 M | 0.7 M |
 | Medium | 12 mm | 173 × 145 × 73 | 1/120 s | 28 | 1.9 M | 1.4 M |
 | High | 9.5 mm | 219 × 184 × 93 | 1/240 s | 36 | 3.7 M | 2.0 M |
 | Ultra | 8 mm | 260 × 218 × 110 | 1/240 s | 44 | 6.0 M | 2.6 M |
 
 The box measures 2.076 × 1.74 × 0.876 m. Playback at speed 1× runs at half the physical rate, because waves this small look hurried at full speed. All times in this document are simulated time.
+
+**Slow computers and phones.** Without a wish in the address, the page first times the graphics chip on a small piece of rock. An RTX 5090 takes about 2 ms. From 25 ms on the page starts with Low, from 60 ms on with Lite, both with the adaptive solver and a smaller picture. While it runs, [`pace.ts`](web/src/core/pace.ts) watches the frame rate. If the chip cannot keep up, it first shrinks the picture, then accepts 30 pictures per second, and only then slows the water down. These limits are estimates, tested with artificial load and not yet on many real devices.
 
 Measured at High with default settings, at three moments after a restart:
 
@@ -904,6 +941,7 @@ This is a simulation made to look right in real time, not an engineering tool. K
 | Particles to grid | [`solver/p2g.wgsl`](web/src/shaders/solver/p2g.wgsl) |
 | Pressure system, solve, projection | [`solver/matrix.wgsl`](web/src/shaders/solver/matrix.wgsl), [`solver/freesurface.wgsl`](web/src/shaders/solver/freesurface.wgsl), [`solver/sor.wgsl`](web/src/shaders/solver/sor.wgsl), [`solver/project.wgsl`](web/src/shaders/solver/project.wgsl) |
 | Grid to particles | [`solver/g2p.wgsl`](web/src/shaders/solver/g2p.wgsl), [`solver/gather.wgsl`](web/src/shaders/solver/gather.wgsl) |
+| Adaptive solver | [`solver/deep.wgsl`](web/src/shaders/solver/deep.wgsl), [`solver/merge.wgsl`](web/src/shaders/solver/merge.wgsl), [`solver/split.wgsl`](web/src/shaders/solver/split.wgsl), [`solver/coarsen.wgsl`](web/src/shaders/solver/coarsen.wgsl), [`solver/refine.wgsl`](web/src/shaders/solver/refine.wgsl) |
 | SPH solver | [`sph/`](web/src/shaders/sph/) |
 | Rock openings | [`solver/solidface.wgsl`](web/src/shaders/solver/solidface.wgsl) |
 | Waves | [`shared/waves.wgsl`](web/src/shaders/shared/waves.wgsl), [`sim/waves.ts`](web/src/sim/waves.ts) |
@@ -912,6 +950,7 @@ This is a simulation made to look right in real time, not an engineering tool. K
 | Whitewater: rafts and cohesion | [`whitewater/scatter.wgsl`](web/src/shaders/whitewater/scatter.wgsl), [`whitewater/raft.wgsl`](web/src/shaders/whitewater/raft.wgsl), [`whitewater/cohere.wgsl`](web/src/shaders/whitewater/cohere.wgsl) |
 | Surface | [`surface/`](web/src/shaders/surface/) |
 | Views | [`views/`](web/src/shaders/views/) |
+| Keeping up on slow chips | [`core/pace.ts`](web/src/core/pace.ts) |
 | Every default value | [`settings.ts`](web/src/settings.ts) |
 
 ## 13. References
@@ -921,6 +960,12 @@ This is a simulation made to look right in real time, not an engineering tool. K
 * J. U. Brackbill, H. M. Ruppel (1986). [FLIP: A method for adaptively zoned, particle-in-cell calculations of fluid flows in two dimensions](https://doi.org/10.1016/0021-9991%2886%2990211-1). *Journal of Computational Physics*.
 * Y. Zhu, R. Bridson (2005). [Animating Sand as a Fluid](https://doi.org/10.1145/1073204.1073298). *ACM Transactions on Graphics*.
 * C. Jiang, C. Schroeder, A. Selle, J. Teran, A. Stomakhin (2015). [The Affine Particle-In-Cell Method](https://doi.org/10.1145/2766996). *ACM Transactions on Graphics*.
+
+**Adaptive particles and faster grids**
+* W. Hong, D. H. House, J. Keyser (2008). [Adaptive particles for incompressible fluid simulation](https://doi.org/10.1007/s00371-008-0234-z). *The Visual Computer*.
+* R. Ando, N. Thürey, R. Tsuruno (2012). [Preserving Fluid Sheets with Adaptively Sampled Anisotropic Particles](https://doi.org/10.1109/TVCG.2012.87). *IEEE Transactions on Visualization and Computer Graphics*.
+* F. Ferstl, R. Ando, C. Wojtan, R. Westermann, N. Thuerey (2016). [Narrow Band FLIP for Liquid Simulations](https://pub.ista.ac.at/group_wojtan/projects/2016_Ferstl_NBFLIP/nbflip.pdf). *Computer Graphics Forum*.
+* M. Gao, X. Wang, K. Wu, A. Pradhana, E. Sifakis, C. Yuksel, C. Jiang (2018). [GPU Optimization of Material Point Methods](https://par.nsf.gov/servlets/purl/10088897). *ACM Transactions on Graphics*. Sparse blocks and particle sorting on GPUs.
 
 **Boundaries**
 * F. Gibou, R. Fedkiw, L.-T. Cheng, M. Kang (2002). [A Second-Order-Accurate Symmetric Discretization of the Poisson Equation on Irregular Domains](https://doi.org/10.1006/jcph.2001.6977). *Journal of Computational Physics*.

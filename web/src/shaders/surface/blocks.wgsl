@@ -1,21 +1,18 @@
 /*
  * Finds the parts of the render grid that need work.
  *
- * Most of the render grid is air or rock. These two kernels list the blocks of 8³ voxels (4³ solver cells) near
- * water, and the surface passes then visit only those. A block that has just run dry is listed once more, which
+ * Most of the render grid is air or rock. This kernel lists the blocks of 8³ voxels (4³ solver cells) near water,
+ * and the surface passes then visit only those. A block that has just run dry is listed once more, which
  * resets it to zero.
  *
- * When:   once per drawn frame, `mark` and then `list`, after splat.wgsl and before the other surface passes.
- * Input:  cellCounts. Output: blockList and blockArgs; blocksBefore also tells occupancy.wgsl which blocks have
- *         water.
+ * When:   once per drawn frame, after splat.wgsl and before the other surface passes.
+ * Input:  blocksNow. Output: blockList and blockArgs; blocksBefore also tells occupancy.wgsl which blocks have water.
  * The CPU resets blockArgs to (0, 2, 1) before each frame.
  */
 
-/// Liquid particles per solver cell.
-@group(0) @binding(1) var<storage, read> cellCounts: array<u32>;
-/// 1 for each block that holds water now.
-@group(0) @binding(2) var<storage, read_write> blocksNow: array<u32>;
-/// Not zero for blocks that had water in or next to them; after `list` this describes the current frame.
+/// 1 for each block that holds water now, set by splat.wgsl.
+@group(0) @binding(2) var<storage, read> blocksNow: array<u32>;
+/// Not zero for blocks that had water in or next to them; afterwards this describes the current frame.
 @group(0) @binding(3) var<storage, read_write> blocksBefore: array<u32>;
 /// The blocks to work on, packed as x, y, z with 10 bits each.
 @group(0) @binding(4) var<storage, read_write> blockList: array<u32>;
@@ -32,32 +29,10 @@ fn block_index(block: vec3u) -> u32 {
   return (block.z * block_grid_size().y + block.y) * block_grid_size().x + block.x;
 }
 
-/// Mark blocks that contain at least one liquid particle.
-@compute @workgroup_size(4, 4, 4)
-fn mark(@builtin(global_invocation_id) block: vec3u) {
-  if (any(block >= block_grid_size())) {
-    return;
-  }
-
-  // Go through the 4 x 4 x 4 solver cells of this block. Combining the counts with "or" is enough: only zero matters.
-  // The innermost loop runs along z, because cells of a column are neighbours in memory.
-  let low = block * 4u;
-  let high = min(low + 4u, params.gridSize);
-  var found = 0u;
-  for (var y = low.y; y < high.y; y++) {
-    for (var x = low.x; x < high.x; x++) {
-      for (var z = low.z; z < high.z; z++) {
-        found |= cellCounts[cell_index(vec3u(x, y, z))];
-      }
-    }
-  }
-  blocksNow[block_index(block)] = min(found, 1u);
-}
-
 /// List blocks with water in them or in a neighbour. Neighbours count because a particle's splat reaches beyond its
 /// block.
 @compute @workgroup_size(4, 4, 4)
-fn list(@builtin(global_invocation_id) block: vec3u) {
+fn main(@builtin(global_invocation_id) block: vec3u) {
   let blockCount = block_grid_size();
   if (any(block >= blockCount)) {
     return;

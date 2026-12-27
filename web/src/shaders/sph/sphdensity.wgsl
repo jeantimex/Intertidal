@@ -12,7 +12,8 @@
 @group(0) @binding(3) var<storage, read> solidDistance: array<f32>;
 /// Output. x: density, y: near density, z: distance to the nearest wall in metres.
 @group(0) @binding(4) var<storage, read_write> sphDensities: array<vec4f>;
-@group(0) @binding(5) var<storage, read> gridVelocity: array<vec4f>;
+/// Output: who is within reach, for sphpressure.wgsl. See the bottom of sphkernel.wgsl.
+@group(0) @binding(5) var<storage, read_write> sphNeighbours: array<u32>;
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -37,7 +38,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     for (var x = low.x; x <= high.x; x++) {
       let bins = column_range(inCells, x, y);
       if (bins.x > bins.y) {
-        continue;
+        continue; // sphpressure.wgsl skips it in the same way
       }
       // Bins on top of each other are one stretch. The end of the bin before is where it starts.
       let first = bin_index(vec3i(x, y, bins.x));
@@ -46,16 +47,20 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         j = sphBins[first - 1u];
       }
       let end = min(sphBins[bin_index(vec3i(x, y, bins.y))], j + MAX_STRETCH);
+      let start = j;
+      var bits = 0u;
       for (; j < end; j++) {
         let offset = sortedParticles[j].position - position;
         let distanceSquared = dot(offset, offset) * invSupport * invSupport;
         if (distanceSquared < 1.0) {
+          bits |= 1u << min(j - start, 31u);
           // The particle counts itself, too.
           let q = sqrt(distanceSquared);
           density += density_weight(q);
           near += near_weight(q);
         }
       }
+      sphNeighbours[neighbour_index(i, vec2i(x, y) - cell.xy)] = bits;
     }
   }
 

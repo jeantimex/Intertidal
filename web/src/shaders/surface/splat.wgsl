@@ -16,6 +16,12 @@
 /// The result: one integer per voxel, 4096 = the peak of one blob.
 @group(0) @binding(3) var<storage, read_write> densitySums: array<atomic<u32>>;
 
+/// Output: 1 for each block of 4³ solver cells, or 8³ voxels, that holds particles (blocks.wgsl). Zeroed before.
+@group(0) @binding(4) var<storage, read_write> blocksNow: array<atomic<u32>>;
+
+/// Particles are sorted by column of cells (sphsort.wgsl) instead of by block.
+override COLUMNS: bool = false;
+
 /// Edge of the window in voxels. One sorting block is 8 voxels wide; the blob and some drift reach 4 further on each
 /// side.
 const SIZE = 16;
@@ -24,8 +30,25 @@ const SIZE = 16;
 var<workgroup> windowSums: array<atomic<u32>, 3840>;
 /// Voxel at the window's lowest corner.
 var<workgroup> windowStart: vec3i;
+/// Which blocks hold particles of this workgroup, one bit for each (block_bit).
+var<workgroup> blockBits: atomic<u32>;
 /// 1 as soon as any particle has written to the window.
 var<workgroup> windowUsed: atomic<u32>;
+
+/// The bit that stands for a block, or 32 or more if it has none. `offset` is counted from the middle block. Particles
+/// sorted by column share a stack of blocks, all others a cube of 3 x 3 x 3.
+fn block_bit(offset: vec3i, height: u32) -> u32 {
+  if (COLUMNS) {
+    return select(32u, height, all(offset.xy == vec2i(0)));
+  }
+  let place = offset + 1;
+  return select(32u, u32(place.x + place.y * 3 + place.z * 9), all(place >= vec3i(0)) && all(place < vec3i(3)));
+}
+
+fn mark_block(block: vec3u) {
+  let blockCount = (params.surfaceSize + 7u) / 8u;
+  atomicStore(&blocksNow[(block.z * blockCount.y + block.y) * blockCount.x + block.x], 1u);
+}
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) invocation: vec3u, @builtin(local_invocation_index) localIndex: u32) {
@@ -42,11 +65,21 @@ fn main(@builtin(global_invocation_id) invocation: vec3u, @builtin(local_invocat
     windowStart = vec3i(vec3u(max(position, vec3f(0)) * params.invDx * 0.25) * 8u) - 4;
   }
   let windowOrigin = workgroupUniformLoad(&windowStart);
+  let middleBlock = (windowOrigin + 4) / 8;
 
   // Skip free slots, and particles deep in the water: resolve.wgsl fills those places in from the fill level.
   var needed = position.x > 0.0;
   if (needed) {
     let cell = vec3u(position * params.invDx);
+
+    // Mark the block, by its place around the middle one if it is that close.
+    let block = cell / 4u;
+    let bit = block_bit(vec3i(block) - middleBlock, block.z);
+    if (bit < 32u) {
+      atomicOr(&blockBits, 1u << bit);
+    } else {
+      mark_block(block);
+    }
     needed = fillLevels[cell_index(cell)] <= 0.985;
   }
 
@@ -108,6 +141,10 @@ fn main(@builtin(global_invocation_id) invocation: vec3u, @builtin(local_invocat
 
   // Wait until everyone in the workgroup has added its part.
   workgroupBarrier();
+  if (localIndex < 32u && (atomicLoad(&blockBits) & (1u << localIndex)) != 0u) {
+    let place = vec3i(vec3u(localIndex % 3u, localIndex / 3u % 3u, localIndex / 9u)) - 1;
+    mark_block(vec3u(select(middleBlock + place, vec3i(middleBlock.xy, i32(localIndex)), COLUMNS)));
+  }
   if (atomicLoad(&windowUsed) == 0u) {
     return;
   }

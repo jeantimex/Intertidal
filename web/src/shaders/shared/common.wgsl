@@ -90,6 +90,11 @@ struct Params {
   viscosity: f32,
   /// Length of a substep in seconds.
   substep: f32,
+  // For every solver.
+
+  /// Number of liquid particles this level of detail is meant for. The adaptive solver gets by with fewer slots, and what
+  /// each particle near the surface contributes must not depend on that.
+  usualParticles: f32,
 }
 
 /// Size of the simulated box in metres. Keep in step with DOMAIN in sim.ts.

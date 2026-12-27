@@ -16,7 +16,8 @@
 @group(0) @binding(6) var<storage, read_write> particles: array<Particle>;
 /// Output, in the same order.
 @group(0) @binding(7) var<storage, read_write> sphVelocities: array<vec4f>;
-@group(0) @binding(8) var<storage, read> gridVelocity: array<vec4f>;
+/// Who is within reach (see the bottom of sphkernel.wgsl).
+@group(0) @binding(8) var<storage, read> sphNeighbours: array<u32>;
 
 /// Strength of the near pressure relative to that of the pressure.
 const NEAR_STIFFNESS = 0.0075;
@@ -66,13 +67,32 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       if (bins.x > bins.y) {
         continue;
       }
-      let first = bin_index(vec3i(x, y, bins.x));
-      var j = 0u;
-      if (first > 0u) {
-        j = sphBins[first - 1u];
+      var bits = sphNeighbours[neighbour_index(i, vec2i(x, y) - cell.xy)];
+      if (bits == 0u) {
+        continue;
       }
-      let end = min(sphBins[bin_index(vec3i(x, y, bins.y))], j + MAX_STRETCH);
-      for (; j < end; j++) {
+      let first = bin_index(vec3i(x, y, bins.x));
+      var start = 0u;
+      if (first > 0u) {
+        start = sphBins[first - 1u];
+      }
+
+      // Where to go on searching after the particles that have a bit of their own.
+      var next = start + 31u;
+      var end = 0u;
+      if (bits >= 0x80000000u) {
+        end = min(sphBins[bin_index(vec3i(x, y, bins.y))], start + MAX_STRETCH);
+        bits &= 0x7fffffffu;
+      }
+
+      while (bits != 0u || next < end) {
+        var j = next;
+        if (bits != 0u) {
+          j = start + firstTrailingBit(bits);
+          bits &= bits - 1u;
+        } else {
+          next++;
+        }
         let offset = ahead - sortedParticles[j].position;
         let distanceSquared = dot(offset, offset) * invSupport * invSupport;
         if (distanceSquared >= 1.0 || j == i) {

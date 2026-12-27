@@ -10,13 +10,14 @@ npm run preview  # serve the build
 npm run check    # regression check in headless Chrome, about a minute
 npm run visual   # compare simulation and pictures with an earlier commit, a few minutes
 npm run bench    # compare the speed with that commit
+npm run pace     # try the automatic slow-down on imagined devices
 npm run format   # lay out all code with Prettier
 npm run lint     # look for mistakes with oxlint; lint:fix repairs what it can
 ```
 
 Every push to `main` that changes this folder is built and published to [GitHub Pages](https://jeantimex.github.io/Intertidal/) by [`deploy.yml`](../.github/workflows/deploy.yml).
 
-Needs a browser with WebGPU and a reasonably capable graphics card. If it runs slowly, lower **Detail** or **Resolution** in the settings (the gear at the top left). Both, the view and the solver are kept in the address: `?view=mesh&detail=high&resolution=100&solver=sph`.
+Needs a browser with WebGPU. The page measures the graphics chip at the start and gives slow ones less detail and the adaptive solver; while running it shrinks the picture when frames come late (**Resolution**: Auto). Your own choice of **Detail** or **Resolution** in the settings (the gear at the top left) always wins. Both, the view and the solver are kept in the address: `?view=mesh&detail=high&resolution=100&solver=sph`.
 
 | Input | Action |
 |---|---|
@@ -26,7 +27,7 @@ Needs a browser with WebGPU and a reasonably capable graphics card. If it runs s
 | Drag the divider | In any view but Beauty: compare Beauty (left) with that view (right); double-click to centre |
 | Space, `R`, `C`, `S`, `H` | Pause, restart, reset camera, open or close the settings, hide everything |
 
-The panel also switches between the two liquid solvers, PIC/APIC and SPH, and tunes the water (color, clarity, PIC to APIC, or stiffness and viscosity with SPH), the sun (direction, height, strength, or a day cycle), and how whitewater forms and looks. **Wave size** 0 is a calm sea with drifting foam. Double-click a row to put its default back; changed values are tinted.
+The panel also switches between the liquid solvers (PIC/APIC, its faster adaptive variant, and SPH) and tunes the water (color, clarity, PIC to APIC, or stiffness and viscosity with SPH), the sun (direction, height, strength, or a day cycle), and how whitewater forms and looks. **Wave size** 0 is a calm sea with drifting foam. Double-click a row to put its default back; changed values are tinted.
 
 ## How it works
 
@@ -36,21 +37,23 @@ Everything below runs in compute and fragment shaders; TypeScript only schedules
 
 | Folder | Holds |
 |---|---|
-| `src/core/` | WebGPU helper, GPU timing, small math helpers |
+| `src/core/` | WebGPU helper, GPU timing, keeping up on slow chips (`pace.ts`), small math helpers |
 | `src/sim/` | Solver schedule, wave schedule, particle count |
 | `src/ui/`, `src/settings.ts` | Control panel; every tunable value and its default |
 | `src/render/` | Frame passes, rock volume, camera |
 | `src/shaders/rock/` | Rock shape, baking, rock pass |
-| `src/shaders/solver/`, `sph/` | The two liquid solvers: PIC/APIC and SPH |
+| `src/shaders/solver/`, `sph/` | The liquid solvers: PIC/APIC with its adaptive variant, and SPH |
 | `src/shaders/whitewater/`, `surface/` | Foam and spray, the drawn water surface |
 | `src/shaders/views/` | One file per view; `shade.wgsl` only picks between them |
 | `src/shaders/shared/`, `post/` | Particle layouts, grid lookup, camera, light and noise; bloom and tone mapping |
 | `vite.config.mjs` | Leaves shader comments out of the published build |
-| `test/` | `npm run check` (with `-- --sph` for the SPH solver): floating rock, rock distances, water level, every view, shader errors. `visual` and `bench` compare with the commit in `test/baseline.json`; `-- --apic` or `-- --sph` picks one solver, and `npm run visual -- --accept` makes the last commit the new baseline |
+| `test/` | `npm run check` (with `-- --sph` or `-- --adaptive` for the other solvers): floating rock, rock distances, water level, every view, shader errors. `visual` and `bench` compare with the commit in `test/baseline.json`; `-- --apic` or `-- --sph` picks one solver, and `npm run visual -- --accept` makes the last commit the new baseline |
+
+**Loading.** Most of the first visit goes into compiling shaders. The page compiles those for rock and water first and shows the water as soon as they are ready; foam, spray and glow follow about a second later (`Sim.compileWhitewater`, `Renderer.addWhitewater`). The compiler copies a function to every place that calls it, so long shaders look things up in loops where they can. Later visits use the cache of the browser and the graphics driver.
 
 After an intended change to the rock, store its new reference picture with `npm run check -- --update`.
 
-1. **Liquid** (`sim/sim.ts`): particles carry velocity and its gradient (APIC) to a staggered grid and back. Pressure is solved with red-black over-relaxation, starting from the previous step, with partly open cells at the rock and a sub-cell free surface. A periodic counting sort keeps particles near each other in memory, so each workgroup can add up its own small window of the grid in local memory before writing it. Pressure rows are packed in the same order. With `?solver=sph`, particles are sorted by cell in every substep and push their neighbours directly instead; the result is then added to the same grid for everything that follows.
+1. **Liquid** (`sim/sim.ts`): particles carry velocity and its gradient (APIC) to a staggered grid and back. Pressure is solved with red-black over-relaxation, starting from the previous step, with partly open cells at the rock and a sub-cell free surface. A periodic counting sort keeps particles near each other in memory, so each workgroup can add up its own small window of the grid in local memory before writing it. Grid passes visit only tiles near water. Pressure rows are packed in the same order. With `?solver=adaptive`, deep particles are merged four to one and split again near the surface, and a coarse grid speeds up the pressure solve. With `?solver=sph`, particles are sorted by cell in every substep and push their neighbours directly instead; the result is then added to the same grid for everything that follows.
 2. **Whitewater**: air is trapped where streams run into each other or a crest tumbles, more so the faster the water moves (after [Ihmsen et al. 2012](https://cg.informatik.uni-freiburg.de/publications/2012_CGI_sprayFoamBubbles.pdf)). It goes down as bubbles, rises (big ones fast, fine ones slowly) and becomes foam at the surface. Only foam at the surface ages: a hard crash leaves foam that lasts longer, thick foam drains slowly, and a thin film tears into holes. The larger bubbles push each other apart and are drawn as real spheres seated in the water (`domes.wgsl`), so only their caps show.
 3. **Surface**: particles are splatted into a density grid at twice the simulation resolution, smoothed and ray-marched. Only 8³ blocks near water are built or searched.
 4. **Rock** (`terrain.wgsl`): a signed distance field baked to a 3D texture at start-up, with fine detail added where rays land. Baking removes anything without support and then measures true distances (`clearance.wgsl`), so rays cannot step through walls. The solver reads the same texture. While the camera rests, 24 jittered samples accumulate and are then reused. While it moves, each frame shades one tile in eight and carries the others over from the previous picture.
@@ -60,6 +63,7 @@ After an intended change to the rock, store its new reference picture with `npm 
 
 | Simulation setting | Cell size | Liquid particles (limit) | Foam and spray (limit) |
 |---|---|---|---|
+| Lite | 20 mm | 0.45 M | 0.4 M |
 | Low | 16 mm | 0.8 M | 0.7 M |
 | Medium | 12 mm | 1.9 M | 1.4 M |
 | High | 9.5 mm | 3.7 M | 2.0 M |

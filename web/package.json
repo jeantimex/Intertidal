@@ -10,6 +10,7 @@
     "check": "node test/check.mjs",
     "visual": "node test/visual.mjs",
     "bench": "node test/bench.mjs",
+    "pace": "node test/pace.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "oxlint",

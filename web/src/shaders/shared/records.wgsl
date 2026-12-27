@@ -3,6 +3,16 @@
  * definition here. The sizes in sim.ts must match.
  */
 
+/// Adaptive solver: this bit of a particle's id marks a heavy one, which stands for several (see deep.wgsl).
+const HEAVY = 0x80000000u;
+/// How many light particles a heavy one stands for.
+const HEAVY_WEIGHT = 4u;
+
+/// Particle count of a cell without the mark that p2g.wgsl leaves for heavy ones.
+fn particle_count(entry: u32) -> u32 {
+  return entry & ~HEAVY;
+}
+
 /// Where a liquid particle is. Kept apart from Motion because most kernels need only one of the two.
 struct Particle {
   /// Metres. x <= 0 marks an unused slot.
@@ -62,7 +72,7 @@ struct FreeSlots {
   slots: array<u32>,
 }
 
-/// Equation of one cell.
+/// Equation of one cell. How rows are stored is explained in matrixlists.wgsl.
 struct Row {
   /// Index of the cell.
   cell: u32,

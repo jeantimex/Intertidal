@@ -88,6 +88,8 @@ interface RenderOptions {
 const HEALTHY_COMPILE_MS = 200;
 /** How many shaders may compile at the same time on a healthy driver. */
 const PARALLEL_COMPILES = 8;
+/** The same while the simulation is running. */
+const BACKGROUND_COMPILES = 2;
 
 export class Gpu {
   readonly device: GPUDevice;
@@ -106,6 +108,8 @@ export class Gpu {
   readonly compileProgress = { requested: 0, done: 0 };
   /** Called after every finished shader. */
   onCompiled?: () => void;
+  /** The simulation is on the screen already. Compile little at a time, or it would stutter. */
+  inBackground = false;
   /** Shaders that wait for their turn, and how many are being compiled right now. */
   private readonly compileQueue: (() => void)[] = [];
   private compiling = 0;
@@ -183,7 +187,8 @@ export class Gpu {
 
   /** Start as many waiting shaders as may run now. */
   private startCompiling(): void {
-    const limit = this.fastestCompile < HEALTHY_COMPILE_MS ? PARALLEL_COMPILES : 1;
+    const most = this.inBackground ? BACKGROUND_COMPILES : PARALLEL_COMPILES;
+    const limit = this.fastestCompile < HEALTHY_COMPILE_MS ? most : 1;
     while (this.compiling < limit && this.compileQueue.length > 0) {
       this.compiling++;
       this.compileQueue.shift()!();
@@ -341,6 +346,13 @@ export class Gpu {
       Math.ceil((items[1] ?? 1) / kernel.size[1]),
       Math.ceil((items[2] ?? 1) / kernel.size[2]),
     );
+  }
+
+  /** Run a kernel with as many workgroups as the GPU itself has written into `args`. */
+  runIndirect(pass: GPUComputePassEncoder, kernel: Kernel, resources: Resources, args: GPUBuffer, offset = 0): void {
+    pass.setPipeline(kernel.pipeline);
+    this.bind(pass, kernel, resources);
+    pass.dispatchWorkgroupsIndirect(args, offset);
   }
 }
 

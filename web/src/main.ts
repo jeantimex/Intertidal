@@ -16,6 +16,7 @@ import { Census, type Counts } from './sim/census';
 import { Gpu } from './core/gpu';
 import { MODES, Renderer } from './render/renderer';
 import { QUALITY, Sim, SOLVERS, type Kernels, type QualityName, type Solver } from './sim/sim';
+import { Pace } from './core/pace';
 import { Timer } from './core/timer';
 import { dayOf, settings, sunAt } from './settings';
 import { createPanel } from './ui/panel';
@@ -37,8 +38,18 @@ const FILM_SPEED = 0.5;
 const DAY_LENGTH = 60;
 /** Most simulation steps in one frame. A computer that needs more shows slow motion instead of falling behind. */
 const MAX_STEPS = 4;
-/** Pixels drawn per pixel of the screen, in each direction. */
+/** Pixels drawn per pixel of the screen, in each direction. Without a choice, pace.ts takes care of it. */
 const RESOLUTIONS = [0.5, 0.75, 1];
+/**
+ * Level of detail to start with, by how many milliseconds RockVolume.probe took. The limits are estimates: a chip that
+ * is slower than the first number could not run the next level at a decent speed. An RTX 5090 takes about 2 ms.
+ */
+const DETAIL_BY_PROBE: [number, QualityName][] = [
+  [60, 'lite'],
+  [25, 'low'],
+];
+/** Screens of phones have three pixels per CSS pixel. On slow chips, two are enough. */
+const MOST_PIXEL_RATIO = 2;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Page elements and loading screen
@@ -95,9 +106,15 @@ async function main(): Promise<void> {
 
   const query = new URLSearchParams(location.search);
   const requestedDetail = (query.get('detail') ?? query.get('quality') ?? '').toLowerCase(); // `quality` is the old name
-  let quality: QualityName = Object.hasOwn(QUALITY, requestedDetail) ? (requestedDetail as QualityName) : 'medium';
+  const hasRequestedDetail = Object.hasOwn(QUALITY, requestedDetail);
+  let quality: QualityName = hasRequestedDetail ? (requestedDetail as QualityName) : 'medium';
+  /** The level this computer gets without a choice. */
+  let defaultDetail: QualityName = 'medium';
 
-  let solver: Solver = SOLVERS.find((name) => name === query.get('solver')?.toLowerCase()) ?? 'apic';
+  const requestedSolver = SOLVERS.find((name) => name === query.get('solver')?.toLowerCase());
+  let solver: Solver = requestedSolver ?? 'apic';
+  /** The solver this computer gets without a choice. */
+  let defaultSolver: Solver = 'apic';
 
   const rememberInAddress = (key: string, value: string, defaultValue: string) => {
     const url = new URL(location.href);
@@ -116,7 +133,8 @@ async function main(): Promise<void> {
   // The parts of the app, and its state
 
   const camera = new Camera();
-  const timer = new Timer(gpu, 3); // simulation step, surface, picture
+  const timer = new Timer(gpu, 4); // simulation step, surface, picture without its rock, rock
+  const pace = new Pace();
   const census = new Census(gpu);
   // Both queue their shaders here and are waited for only where they are needed.
   const renderer = new Renderer(gpu, format);
@@ -124,7 +142,22 @@ async function main(): Promise<void> {
   /** Shaders of each solver, from the moment it is first chosen. */
   const compilingSolvers: Partial<Record<Solver, Promise<Kernels>>> = {};
   const compileSolver = (name: Solver) => (compilingSolvers[name] ??= Sim.compileSolver(gpu, name));
-  const compilingFirst = compileSolver(solver);
+
+  /** Without a wish in the address, measure how fast the graphics chip is and choose what suits it. */
+  const chooseDefaults = async () => {
+    if (hasRequestedDetail) {
+      return;
+    }
+    const elapsed = await renderer.rock.probe();
+    defaultDetail = DETAIL_BY_PROBE.find(([limit]) => elapsed > limit)?.[1] ?? 'medium';
+    quality = defaultDetail;
+    if (defaultDetail !== 'medium') {
+      defaultSolver = 'adaptive';
+      solver = requestedSolver ?? defaultSolver;
+    }
+  };
+  const choosing = chooseDefaults();
+  const compilingFirst = choosing.then(() => compileSolver(solver));
 
   // The ring follows the shaders until all are ready. When that takes a while, a line of text explains the wait.
   const { compileProgress } = gpu;
@@ -136,11 +169,26 @@ async function main(): Promise<void> {
   gpu.onCompiled = showCompiling;
   showCompiling();
   const explainWait = setTimeout(() => statusScreen.classList.add('slow'), 2500);
-  void Promise.allSettled([renderer.compiled, compilingSim, compilingFirst]).then(() => {
+  let preparing = true;
+  const prepared = Promise.allSettled([renderer.compiled, compilingSim, compilingFirst]).then(() => {
+    preparing = false;
     gpu.onCompiled = undefined;
     clearTimeout(explainWait);
     statusScreen.classList.remove('slow');
   });
+
+  // Foam, spray and glow come last. On a first visit the water is already moving by then, and makes its own foam.
+  const compilingFoam: Partial<Record<Solver, Promise<Kernels>>> = {};
+  const compileFoam = async (name: Solver) => {
+    await prepared;
+    return await (compilingFoam[name] ??= Sim.compileWhitewater(gpu, name));
+  };
+  const drawingFoam = prepared.then(() => {
+    gpu.inBackground = true;
+    return renderer.addWhitewater();
+  });
+  drawingFoam.catch(showError);
+
   let sim!: Sim;
 
   /** The simulation is filled and can be shown. */
@@ -148,7 +196,8 @@ async function main(): Promise<void> {
   let paused = false;
   /** Simulated seconds per real second. */
   let speed = FILM_SPEED;
-  let resolution = RESOLUTIONS.find((scale) => String(scale * 100) === query.get('resolution')) ?? 0.75;
+  /** Size of the picture relative to the screen, or 0 to leave it to `pace`. */
+  let resolution = RESOLUTIONS.find((scale) => String(scale * 100) === query.get('resolution')) ?? 0;
   /** Simulated time that is due but does not make a whole step yet. */
   let pendingTime = 0;
   /** The surface was built for the current state at least once. */
@@ -174,6 +223,7 @@ async function main(): Promise<void> {
     }
     if (id === loadId) {
       document.body.classList.remove('loading');
+      pace.reset();
       ready = true;
       wake();
       setTimeout(dropHint, 9000);
@@ -186,9 +236,9 @@ async function main(): Promise<void> {
     const chosen = solver;
     ready = false;
     // On the first load, the shaders are still compiling while the rock is baked, and the ring shows those.
-    const compiling = compileProgress.done < compileProgress.requested;
+    const compiling = preparing;
     const showBaking = (share: number) => {
-      if (compileProgress.done === compileProgress.requested) {
+      if (!preparing) {
         showLoading('Carving the rock', compiling ? COMPILE_SHARE : 0.5 * share);
       }
     };
@@ -205,6 +255,10 @@ async function main(): Promise<void> {
     // Free the old simulation first: there may not be room for two.
     sim?.destroy();
     sim = Sim.create(gpu, kernels, QUALITY[name], renderer.rock.view, renderer.linearSampler, chosen);
+    const created = sim;
+    compileFoam(chosen)
+      .then((foam) => created.addWhitewater(foam))
+      .catch(showError);
     await fillInlet(id, compiling ? COMPILE_SHARE : 0.5);
   };
 
@@ -228,7 +282,7 @@ async function main(): Promise<void> {
     solver,
     setSolver: (name) => {
       solver = name as Solver;
-      rememberInAddress('solver', name, 'apic');
+      rememberInAddress('solver', name, defaultSolver);
       load(quality).catch(showError);
     },
     setView: (index) => setMode(index),
@@ -245,12 +299,12 @@ async function main(): Promise<void> {
       }
     },
     setDetail: (name) => {
-      rememberInAddress('detail', name, 'medium');
+      rememberInAddress('detail', name, defaultDetail);
       load(name as QualityName).catch(showError);
     },
     setResolution: (scale) => {
       resolution = scale;
-      rememberInAddress('resolution', String(scale * 100), '75');
+      rememberInAddress('resolution', String(scale * 100), '0');
     },
   });
 
@@ -467,19 +521,25 @@ async function main(): Promise<void> {
   // -------------------------------------------------------------------------------------------------------------------
   // Frame loop
 
+  /** How long the GPU has worked on the last finished frame, in milliseconds, and when it was done with it. */
+  let gpuBusy = 0;
+  let gpuDoneAt = 0;
+
   /** Run some simulation steps and draw a picture. */
   const draw = (steps: number, cameraMoved: boolean) => {
+    const begun = performance.now();
     // Fit the canvas to its place on the page, in physical pixels.
-    const canvasWidth = Math.round(Math.max(canvas.clientWidth, 1) * devicePixelRatio);
-    const canvasHeight = Math.round(Math.max(canvas.clientHeight, 1) * devicePixelRatio);
+    const isSlow = !resolution && defaultDetail === 'lite';
+    const pixelRatio = isSlow ? Math.min(devicePixelRatio, MOST_PIXEL_RATIO) : devicePixelRatio;
+    const canvasWidth = Math.round(Math.max(canvas.clientWidth, 1) * pixelRatio);
+    const canvasHeight = Math.round(Math.max(canvas.clientHeight, 1) * pixelRatio);
     if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) {
       canvas.width = canvasWidth;
       canvas.height = canvasHeight;
     }
-    renderer.resize(
-      Math.max(Math.round(canvasWidth * resolution), 16),
-      Math.max(Math.round(canvasHeight * resolution), 16),
-    );
+    const scale = resolution || pace.scale;
+    renderer.resize(Math.max(Math.round(canvasWidth * scale), 16), Math.max(Math.round(canvasHeight * scale), 16));
+    renderer.tileSaving = pace.tileSaving;
 
     // Each step is submitted on its own. The first one is measured.
     for (let i = 0; i < steps; i++) {
@@ -497,6 +557,7 @@ async function main(): Promise<void> {
     surfaceBuilt = true;
     const timestamps = gpu.timestamps
       ? {
+          rock: timer.writes(3) as GPURenderPassTimestampWrites,
           first: timer.writes(2, 'begin') as GPURenderPassTimestampWrites,
           last: timer.writes(2, 'end') as GPURenderPassTimestampWrites,
         }
@@ -522,6 +583,13 @@ async function main(): Promise<void> {
     // Results can only be asked for after submitting.
     timer.collect();
     readCounts?.();
+
+    // The GPU works on one frame after the other, so it began with this one when the last was done.
+    void gpu.device.queue.onSubmittedWorkDone().then(() => {
+      const done = performance.now();
+      gpuBusy = done - Math.max(begun, gpuDoneAt);
+      gpuDoneAt = done;
+    });
   };
 
   let lastFrame = performance.now();
@@ -545,6 +613,7 @@ async function main(): Promise<void> {
     }
     requestAnimationFrame(loop);
 
+    const interval = now - lastFrame;
     // After a pause, for example in a hidden tab, do not try to catch up.
     const elapsed = Math.min((now - lastFrame) / 1000, 0.1);
     lastFrame = now;
@@ -560,7 +629,13 @@ async function main(): Promise<void> {
     let steps = 0;
     if (!paused) {
       const { dt } = sim.quality;
-      pendingTime += elapsed * speed;
+      const [step, surface, picture, rock] = timer.ms as [number, number, number, number];
+      const cost = { interval, busy: gpuBusy, stepsPerSecond: speed / dt };
+      // Longer than this is a hidden tab, not a slow GPU.
+      if (interval < 1000) {
+        pace.update(gpu.timestamps ? { ...cost, gpu: { step, surface, picture, rock } } : cost, !resolution);
+      }
+      pendingTime += elapsed * speed * pace.timeScale;
       steps = Math.min(Math.floor(pendingTime / dt + 0.02), MAX_STEPS);
       pendingTime = steps === MAX_STEPS ? 0 : pendingTime - steps * dt;
     }
@@ -586,6 +661,10 @@ async function main(): Promise<void> {
   // For the console and for test/check.mjs. Not part of the published app.
 
   if (import.meta.env.MODE !== 'production') {
+    let foamDrawn = false;
+    void drawingFoam.then(() => {
+      foamDrawn = true;
+    });
     Object.assign(window, {
       app: {
         settings,
@@ -598,8 +677,9 @@ async function main(): Promise<void> {
         get sim() {
           return sim;
         },
+        /** Shown, and with foam. */
         get ready() {
-          return ready;
+          return ready && sim.hasWhitewater && foamDrawn;
         },
         /** Run the simulation ahead without drawing. */
         advance: (seconds: number) => {
@@ -612,6 +692,11 @@ async function main(): Promise<void> {
     });
   }
 
+  await choosing;
+  if (defaultDetail !== 'medium') {
+    pace.startSmall();
+    panel.showChoice(quality, solver);
+  }
   await load(quality);
 }
 

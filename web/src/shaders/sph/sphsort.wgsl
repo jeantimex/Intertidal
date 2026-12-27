@@ -24,30 +24,61 @@
 /// Stack of unused slots: the count first, then the slots.
 @group(0) @binding(8) var<storage, read_write> freeSlots: array<u32>;
 
-@compute @workgroup_size(64)
-fn group_sums(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= arrayLength(&sphGroups)) {
-    return;
+/// Sum over a workgroup.
+var<workgroup> sum: atomic<u32>;
+
+/// One invocation for each bin.
+@compute @workgroup_size(256)
+fn group_sums(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) localIndex: u32) {
+  let count = atomicLoad(&sphBins[id.x]);
+  if (count > 0u) {
+    atomicAdd(&sum, count);
   }
-  var sum = 0u;
-  for (var i = 0u; i < 256u; i++) {
-    sum += atomicLoad(&sphBins[id.x * 256u + i]);
+  workgroupBarrier();
+  if (localIndex == 0u) {
+    sphGroups[id.x / 256u] = atomicLoad(&sum);
   }
-  sphGroups[id.x] = sum;
 }
 
-@compute @workgroup_size(64)
-fn block_sums(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= arrayLength(&sphBlocks)) {
-    return;
-  }
+/// 256 numbers whose running total is wanted, and the sums of each 16 of them.
+var<workgroup> counts: array<u32, 256>;
+var<workgroup> rowSums: array<u32, 16>;
+
+/// Total of all `counts` before a place. The whole workgroup calls this together, after filling in the counts. Each
+/// invocation adds up what comes before it in its row of 16, and then the rows before that one.
+fn total_before(place: u32) -> u32 {
+  workgroupBarrier();
+  let row = place / 16u;
   var total = 0u;
-  for (var i = id.x * 256u; i < min((id.x + 1u) * 256u, arrayLength(&sphGroups)); i++) {
-    let count = sphGroups[i];
-    sphGroups[i] = total;
-    total += count;
+  for (var i = row * 16u; i < place; i++) {
+    total += counts[i];
   }
-  sphBlocks[id.x] = total;
+  if (place % 16u == 15u) {
+    rowSums[row] = total + counts[place];
+  }
+  workgroupBarrier();
+  for (var i = 0u; i < row; i++) {
+    total += rowSums[i];
+  }
+  return total;
+}
+
+/// One invocation for each group.
+@compute @workgroup_size(256)
+fn block_sums(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) localIndex: u32) {
+  let exists = id.x < arrayLength(&sphGroups);
+  var count = 0u;
+  if (exists) {
+    count = sphGroups[id.x];
+  }
+  counts[localIndex] = count;
+  let total = total_before(localIndex);
+  if (exists) {
+    sphGroups[id.x] = total;
+  }
+  if (localIndex == 255u) {
+    sphBlocks[id.x / 256u] = total + count;
+  }
 }
 
 @compute @workgroup_size(1)
@@ -60,17 +91,13 @@ fn scan() {
   }
 }
 
-@compute @workgroup_size(64)
-fn spread(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= arrayLength(&sphGroups)) {
-    return;
-  }
-  var total = sphBlocks[id.x / 256u] + sphGroups[id.x];
-  for (var i = id.x * 256u; i < (id.x + 1u) * 256u; i++) {
-    let count = atomicLoad(&sphBins[i]);
-    atomicStore(&sphBins[i], total);
-    total += count;
-  }
+/// One invocation for each bin.
+@compute @workgroup_size(256)
+fn spread(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) localIndex: u32) {
+  counts[localIndex] = atomicLoad(&sphBins[id.x]);
+  let total = total_before(localIndex);
+  let group = id.x / 256u;
+  atomicStore(&sphBins[id.x], sphBlocks[group / 256u] + sphGroups[group] + total);
 }
 
 @compute @workgroup_size(256)

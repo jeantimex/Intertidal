@@ -19,21 +19,33 @@ fn raw_fill(cell: vec3i) -> f32 {
   let inside = vec3u(clamp(cell, vec3i(0), vec3i(params.gridSize) - 1));
   let index = cell_index(inside);
   let open = openFractions[index].w;
-  return min(f32(cellCounts[index]) / PARTICLES_PER_CELL, 2.0) + select(0.0, 0.5 * (1.0 - open), open < 0.5);
+  return
+    min(f32(particle_count(cellCounts[index])) / PARTICLES_PER_CELL, 2.0) + select(0.0, 0.5 * (1.0 - open), open < 0.5);
 }
 
 /// Average over the 3 x 3 x 3 neighbours with weights 1-2-1 along each axis, which add up to 64.
 @compute @workgroup_size(4, 4, 8)
-fn main(@builtin(global_invocation_id) cell: vec3u) {
+fn main(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_id) local: vec3u) {
+  let cell = tile_cell(workgroup, local);
   if (any(cell >= params.gridSize)) {
     return;
   }
 
   var sum = 0.0;
+  var isDeep = false;
   for (var i = 0; i < 27; i++) {
     let offset = vec3i(i % 3, i / 3 % 3, i / 9) - 1;
     let weight = 2 - abs(offset);
     sum += raw_fill(vec3i(cell) + offset) * f32(weight.x * weight.y * weight.z);
+    let neighbour = vec3u(clamp(vec3i(cell) + offset, vec3i(0), vec3i(params.gridSize) - 1));
+    isDeep = isDeep || cellCounts[cell_index(neighbour)] >= HEAVY;
   }
-  fillLevels[cell_index(cell)] = sum / 64.0;
+  var fill = sum / 64.0;
+
+  // Two heavy particles more or less make a big difference to the count. But they only exist far from air, so the cells
+  // around them are full. Only clear crowding is passed on, which the pressure solve then loosens.
+  if (isDeep) {
+    fill = clamp(fill, 0.99, max(fill - 0.15, 1.0));
+  }
+  fillLevels[cell_index(cell)] = fill;
 }

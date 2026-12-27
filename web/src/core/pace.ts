@@ -1,0 +1,176 @@
+/*
+ * Keeps the app smooth on slow graphics chips.
+ *
+ * The app needs the GPU for two things: simulation steps, whose number follows from the time that has passed, and
+ * pictures. When there is too much of both, simply carrying on makes it worse: pictures take longer, so each one has to
+ * catch up with more steps, and takes longer still. This class looks at what each part has cost lately and gives way in
+ * this order:
+ *
+ *   1. a smaller picture, which is scaled up to the screen
+ *   2. fewer pictures per second, down to 30
+ *   3. slow motion
+ *
+ * Nothing changes while pictures arrive on time. Independent of that, `tileSaving` spreads the shading of the rock over
+ * more frames when it is expensive.
+ *
+ * It only calculates and touches neither the page nor the GPU, so test/pace.mjs can try it on imagined devices.
+ */
+
+/** What the last frames have cost, in milliseconds. */
+export interface Load {
+  /** Time between two pictures. */
+  interval: number;
+  /** How long the GPU was busy with the last picture and its steps, as seen from outside. */
+  busy: number;
+  /**
+   * GPU time of one step, one surface, one picture without its rock, and the rock. Undefined where the GPU cannot
+   * measure time.
+   */
+  gpu?: { step: number; surface: number; picture: number; rock: number };
+  /** Steps per second at the chosen speed. */
+  stepsPerSecond: number;
+}
+
+/** Sizes of the picture to choose from, relative to the screen. The first is the usual one. */
+export const AUTO_SCALES = [0.75, 0.65, 0.55, 0.47, 0.4, 0.34] as const;
+
+/** Share of the time that the GPU may be busy. The rest is for the browser and for surprises. */
+const BUSY_LIMIT = 0.88;
+/** A larger picture is only tried when it leaves this much room, or the size would keep changing. */
+const BUSY_COMFORTABLE = 0.7;
+const FULL_RATE = 60;
+const LOWEST_RATE = 30;
+const SLOWEST_MOTION = 0.2;
+/** Longest time for the rock in one picture, in milliseconds. */
+const ROCK_LIMIT = 4;
+const MOST_TILE_SAVING = 4;
+
+/** Milliseconds between two decisions. Averages need some time to follow a change. */
+const DECIDE_EVERY = 700;
+/** Without GPU timings: how long all has to go well before a larger picture is tried. */
+const TRY_AGAIN_AFTER = 8000;
+
+export class Pace {
+  /** Simulated time per real time, 1 unless the GPU cannot keep up. */
+  timeScale = 1;
+  /** Factor by which fewer rock tiles are shaded per frame: 1, 2 or 4. */
+  tileSaving = 1;
+
+  /** Index into AUTO_SCALES. */
+  private size = 0;
+  private interval = 1000 / FULL_RATE;
+  private busy = 0;
+  private sinceDecision = 0;
+  private goodFor = 0;
+  /** The largest picture that has not been too slow, as an index. Only used without GPU timings. */
+  private largestGood = 0;
+
+  /** Size of the picture relative to the screen. */
+  get scale(): number {
+    return AUTO_SCALES[this.size]!;
+  }
+
+  /** Forget the past, for instance after another level of detail was loaded. Keeps the size of the picture. */
+  reset(): void {
+    this.timeScale = 1;
+    this.sinceDecision = 0;
+    this.goodFor = 0;
+    this.largestGood = 0;
+    this.interval = 1000 / FULL_RATE;
+    this.busy = 0;
+  }
+
+  /** Begin with a small picture. For devices that are known to be slow, whose first seconds would stutter otherwise. */
+  startSmall(): void {
+    this.size = AUTO_SCALES.length - 2;
+    this.tileSaving = MOST_TILE_SAVING;
+  }
+
+  /**
+   * Call once per picture.
+   * @param resizable whether the size of the picture may be changed
+   */
+  update(load: Load, resizable: boolean): void {
+    this.interval += (Math.min(load.interval, 250) - this.interval) * 0.1;
+    this.busy += (Math.min(load.busy, 250) - this.busy) * 0.1;
+    this.sinceDecision += load.interval;
+    if (this.sinceDecision < DECIDE_EVERY) {
+      return;
+    }
+    const waited = this.sinceDecision;
+    this.sinceDecision = 0;
+
+    // Pictures are late, and it is the GPU that holds them up. A battery saver also lowers the picture rate, and an idle
+    // GPU slows its clock until all work seems expensive. Neither is a reason to change anything.
+    const late = this.interval > 1.15 * (1000 / FULL_RATE) && this.busy > 0.6 * this.interval;
+    if (load.gpu && load.gpu.step > 0 && load.gpu.picture > 0) {
+      this.decide(load.gpu, load.stepsPerSecond, late, resizable);
+    } else {
+      this.guess(waited, late, resizable);
+    }
+  }
+
+  private decide(gpu: NonNullable<Load['gpu']>, stepsPerSecond: number, late: boolean, resizable: boolean): void {
+    // Half the saving costs at most twice as much, so there is no going back and forth.
+    if (late && gpu.rock > ROCK_LIMIT && this.tileSaving < MOST_TILE_SAVING) {
+      this.tileSaving *= 2;
+    } else if (gpu.rock > 0 && gpu.rock < 0.4 * ROCK_LIMIT && this.tileSaving > 1) {
+      this.tileSaving /= 2;
+    }
+
+    /** Share of the time spent on steps in real time. */
+    const steps = (gpu.step * stepsPerSecond) / 1000;
+    /** Share of the time the GPU would be busy with pictures of a size, at a rate per second. */
+    const pictures = (size: number, rate: number) => {
+      const growth = (AUTO_SCALES[size]! / this.scale) ** 2;
+      // The surface is only built anew after a step.
+      return (Math.min(rate, stepsPerSecond) * gpu.surface + rate * gpu.picture * growth) / 1000;
+    };
+
+    if (resizable) {
+      let size = 0;
+      while (
+        size < AUTO_SCALES.length - 1 &&
+        steps + pictures(size, FULL_RATE) > (size < this.size ? BUSY_COMFORTABLE : BUSY_LIMIT)
+      ) {
+        size++;
+      }
+      // Slow motion follows from the present size, so take care of that in the next round.
+      if (size < this.size || (size > this.size && late)) {
+        this.size = size;
+        return;
+      }
+    }
+
+    const left = BUSY_LIMIT - pictures(this.size, LOWEST_RATE);
+    const timeScale = Math.min(1, Math.max(left / Math.max(steps, 1e-6), SLOWEST_MOTION));
+    if (late || timeScale > this.timeScale) {
+      this.timeScale = timeScale;
+    }
+  }
+
+  /** Without GPU timings it is not known what costs how much, so this feels its way. */
+  private guess(waited: number, late: boolean, resizable: boolean): void {
+    if (late) {
+      this.goodFor = 0;
+      this.tileSaving = MOST_TILE_SAVING;
+      if (resizable && this.size < AUTO_SCALES.length - 1) {
+        this.size++;
+        this.largestGood = this.size;
+      } else if (this.interval > 1.1 * (1000 / LOWEST_RATE)) {
+        this.timeScale = Math.max(this.timeScale * 0.8, SLOWEST_MOTION);
+      }
+      return;
+    }
+    this.goodFor += waited;
+    if (this.goodFor < TRY_AGAIN_AFTER) {
+      return;
+    }
+    this.goodFor = 0;
+    if (this.timeScale < 1) {
+      this.timeScale = Math.min(this.timeScale * 1.25, 1);
+    } else if (resizable && this.size > this.largestGood) {
+      this.size--;
+    }
+  }
+}

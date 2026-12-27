@@ -60,7 +60,7 @@ Here are both at work on the same block of water:
 
 ![The same dam break with both solvers, animated](docs/images/solvers-3d.svg)
 
-*Computed by [small Python versions](docs/figures3d.py) of the two solvers, with the formulas and constants of this page, but without rock, waves and whitewater.*
+*Computed by [small Python versions](docs/figures3d.py) of the two solvers, with the formulas of this page, but without rock, waves and whitewater. The grid version is simplified: a cell is either water or air, without the sub-cell surface of [section 4.6](#46-pressure), and the pressure is solved exactly instead of in sweeps.*
 
 ## 2. What each view shows
 
@@ -224,19 +224,19 @@ Almost everything that follows needs to know *how full* a cell is. The particle 
 \varphi = G_{121} * \left[\min\!\left(\frac{n}{8},\,2\right) + \begin{cases}\tfrac12(1-o) & o < \tfrac12\\ 0 & \text{else}\end{cases}\right]
 ```
 
-$`n`$ is the number of particles in the cell and $`o`$ the share of its volume that is not rock. The second term counts half of any buried volume as water, or the wall itself would look like an open surface. The water surface is where $`\varphi = 0.5`$.
+$`n`$ is the number of particles in the cell and $`o`$ the share of its volume that is not rock. In cells that are mostly rock, the second term counts half of the buried volume as water, or the wall itself would look like an open surface. The water surface is where $`\varphi = 0.5`$.
 
 ### 4.5 Forces
 
 *[`gridupdate.wgsl`](web/src/shaders/solver/gridupdate.wgsl)*
 
-Momentum is divided by mass, and gravity (9.81 m/s²) is added to the vertical faces. Incoming waves are imposed near two sides of the box ([section 5](#5-making-waves)). Stirring with the mouse pulls velocities towards the pointer's.
+Momentum is divided by mass, and gravity (9.81 m/s²) is added to the vertical faces. Incoming waves are imposed near two sides of the box ([section 5](#5-making-waves)). Stirring with the mouse pulls velocities towards the pointer's. When *Wave size* is set below 1, velocities are also damped, by up to 3 per second at 0, so that the sea comes to rest.
 
 ### 4.6 Pressure
 
 *[`matrix.wgsl`](web/src/shaders/solver/matrix.wgsl), [`sor.wgsl`](web/src/shaders/solver/sor.wgsl), [`project.wgsl`](web/src/shaders/solver/project.wgsl)*
 
-The pressure must cancel the divergence of the velocity. To keep constants out of the way, the solver works with $`q = p\,\Delta t/(\rho h)`$, which has the unit of a velocity. For a liquid cell $`c`$ with neighbours $`n`$ across faces $`f`$:
+The pressure must cancel the divergence of the velocity. To keep constants out of the way, the solver works with $`q = p\,\Delta t/(\rho h)`$, which has the unit of a velocity. A cell counts as liquid if it holds at least one particle or if $`\varphi > 0.85`$. For a liquid cell $`c`$ with neighbours $`n`$ across faces $`f`$:
 
 ```math
 \sum_{f} A_f\,\frac{q_c - q_n}{\theta_f} \;=\; -\sum_{f} A_f\, u_f\,s_f \;+\; b_c
@@ -322,7 +322,7 @@ whitewater       emit → count → cohesion → move                         (s
 
 ![Shape of a surge, and where it is imposed](docs/images/waves.svg)
 
-The solver box is about 2 × 1.7 m, far too small to grow its own swell. Waves enter through a band along two sides. In it, grid velocities are pulled towards those of an analytic sea, and particles are added or removed to match its height. Everywhere else the water is free: how a wave steepens, breaks and runs up the rock is up to the solver.
+The solver box is about 2 × 1.7 m, far too small to grow its own swell. Waves enter through a band along two sides. In it, velocities (of the grid, or of the particles with SPH) are pulled towards those of an analytic sea, and particles are added or removed to match its height. Everywhere else the water is free: how a wave steepens, breaks and runs up the rock is up to the solver.
 
 **Long waves** travel along a fixed direction $`\mathbf{d}`$ at the shallow-water speed $`c = \sqrt{g H_0}`$, with depth $`H_0 = 0.28`$ m. A surge of amplitude $`a`$ and duration $`w`$ is a steep crest with a trough before and after it. With $`t`$ the time since the crest passed:
 
@@ -338,7 +338,7 @@ u = c\,\frac{\eta}{H_0 + \eta}
 
 **Short waves** are 12 sine waves with lengths of about 0.1 to 0.6 m, in random directions within 66° of the main one. Their frequency follows the dispersion relation of gravity waves in water 0.3 m deep, $`\omega^2 = g k \tanh(0.3\,k)`$, and their motion fades with depth as $`e^{kz}`$. Two small, longer sine swells are added on top.
 
-Seven surges with different heights repeat every 9.4 s, with small variations. A very weak current, steered by the mean water level in the inlet, makes up for lost or gained water.
+Seven surges, with amplitudes from 24 to 66 mm, repeat every 9.4 s with small variations. All wave heights are then multiplied by 1.25, because the grid damps waves (by 1.6 with SPH, see [section 9.9](#99-compared)). A very weak current, steered by the mean water level in the inlet, makes up for lost or gained water.
 
 ---
 
@@ -619,7 +619,7 @@ Physics decides where foam is. Whether it *looks* like foam is decided here.
 
 Drawing whole spheres on top of the water is a common mistake: it looks like scattered pearls. A bubble at the surface is mostly under it.
 
-**Bubbles under water** are not drawn one by one. Their number per volume goes into a 3D texture. The ray through the water collects light scattered by them on top of the absorption of the water, and the result is the milky teal below a breaking wave.
+**Bubbles under water** are not drawn one by one, except that those just below the surface still add to the foam image, fading out within a few centimetres. Their number per volume goes into a 3D texture. The ray through the water collects light scattered by them on top of the absorption of the water, and the result is the milky teal below a breaking wave.
 
 **Droplets** *([`drops.wgsl`](web/src/shaders/whitewater/drops.wgsl))* are stretched along their motion as in a short camera exposure. A drop thinner than a pixel is drawn one pixel wide and fainter, so it does not flicker. Fine spray *([`mist.wgsl`](web/src/shaders/whitewater/mist.wgsl))* is drawn as faint streaks about a pixel wide, brighter when the droplets are between the camera and the sun.
 
@@ -643,7 +643,7 @@ And as a check that whitewater really comes from the motion and is not painted o
 
 *SPH on High, 6 simulated seconds after a restart.*
 
-> **Solver 2 of 2.** Everything in this section is specific to SPH, and takes the place of [section 4](#4-liquid-solver-pic-and-apic). Waves, whitewater, surface and views are the same for both.
+> **Solver 2 of 2.** Everything in this section is specific to SPH, and takes the place of [section 4](#4-liquid-solver-pic-and-apic). Waves, whitewater, surface and views use the same code for both. Wave height and the ageing of foam are set a little differently ([9.7](#97-handing-over-to-the-rest), [9.9](#99-compared)).
 
 ### 9.1 The idea: no grid, only neighbours
 
@@ -663,7 +663,7 @@ $`V_j`$ is the volume a particle stands for, and the *kernel* $`W`$ is a smooth 
 |---|---|---|
 | Advection | particles move | particles move |
 | Pressure | one equation system for the whole grid | each particle, from its own density |
-| Incompressible | yes, up to the error of the solver | nearly: water is a very stiff spring |
+| Incompressible | yes, up to the error of the solver | nearly: water is a stiff spring |
 | A push travels | through all the water in one step | from neighbour to neighbour, a short way per substep |
 | Costs time | sweeps of the pressure solver | finding and reading neighbours, several times per step |
 
@@ -784,6 +784,7 @@ repeat ⌈ c · Δt / (0.6 h) ⌉ times:
 to the grid     mass, momentum and count per cell;  velocity = momentum / mass
 gradient        each particle reads ∇v from the grid
 again           to the grid with the gradient, as in APIC;  fill fraction;  read ∇v once more
+open sea        remove surplus particles, top up missing ones
 ```
 
 ### 9.7 Handing over to the rest

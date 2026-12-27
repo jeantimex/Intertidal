@@ -1,0 +1,6 @@
+dist/
+package-lock.json
+# stored test data
+test/rock.json
+# tables and formulas are laid out by hand
+*.md

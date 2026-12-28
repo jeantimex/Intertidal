@@ -525,27 +525,37 @@ export class Sim {
    * Compile the kernels for foam, spray and bubbles. The liquid does not need them, so on the first visit the app starts
    * without them and hands them to `addKernels` when they are ready.
    */
-  static async compileWhitewater(gpu: Gpu, solver: Solver): Promise<Kernels> {
+  static async compileWhitewater(gpu: Gpu, solver: Solver, cove: boolean): Promise<Kernels> {
     const compile = compilerFor(gpu);
     const move = ['solid', 'gather', 'domesize', 'diffuse'];
+    // Shorten airborne arcs during half-speed playback without speeding up the sea.
+    const flight = { FLIGHT_RATE: cove ? 1.55 : 1 };
+    const foam = { COVE_FOAM: Number(cove) };
     return collect({
       emit: compile(['waves', 'droplet', 'threads', 'emit'], 'main', {
+        ...foam,
         CHURN_GAIN: CHURN_GAIN[solver],
         NET_RATE: NET_RATE[solver],
         NET_LIFE: solver === 'sph' ? 2 : 1,
+        CREST_GAIN: { adaptive: 1, apic: 1.42, sph: 3.0 }[solver],
+        CREST_THRESHOLD: solver === 'sph' ? 0.45 : 0,
       }),
-      moveMist: compile(['waves', 'solid', 'gather', 'droplet', 'drift']),
+      moveMist: compile(['waves', 'solid', 'gather', 'droplet', 'drift'], 'main', flight),
       countWhitewater: compile(['domesize', 'scatter']),
       foamLayers: compile(['raft']),
-      foamBlur: compile(['threads', 'cohere'], 'across'),
-      foamPotential: compile(['threads', 'cohere']),
+      foamBlur: compile(['threads', 'cohere'], 'across', foam),
+      foamPotential: compile(['threads', 'cohere'], 'main', foam),
       moveWhitewater:
         solver === 'sph'
           ? compile(move, 'main', {
-              RAFT_AGEING: 1.9,
+              ...foam,
+              ...flight,
+              // Let incoming foam reach the rock and gather on the quieter SPH surface.
+              THIN_AGEING: cove ? 1.16 : 1.9,
+              RAFT_AGEING: cove ? 0.68 : 1.9,
               WALL_ROOM: 1.5,
             })
-          : compile(move),
+          : compile(move, 'main', { ...foam, ...flight }),
       listDrops: compile(['waves', 'compact'], 'liquid'),
       listWhitewater: compile(['waves', 'compact'], 'white'),
     });

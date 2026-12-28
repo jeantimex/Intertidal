@@ -166,7 +166,7 @@ async function main(): Promise<void> {
   const compilingFoam: Partial<Record<Solver, Promise<Kernels>>> = {};
   const compileFoam = async (name: Solver) => {
     await prepared;
-    return await (compilingFoam[name] ??= Sim.compileWhitewater(gpu, name));
+    return await (compilingFoam[name] ??= Sim.compileWhitewater(gpu, name, scene === 'cove'));
   };
   const drawingFoam = prepared.then(() => {
     gpu.inBackground = true;

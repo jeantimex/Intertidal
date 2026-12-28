@@ -52,6 +52,10 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
 
   // Larger droplets show more. Old ones fade out.
   out.alpha = min(0.08 + 0.40 * diameter, 0.5) * smooth_ramp(0.0, 0.25, drop.life);
+  // Spread the same light over the whole streak.
+  if (COVE) {
+    out.alpha *= radius / (radius + stretch);
+  }
   return out;
 }
 

@@ -6,6 +6,9 @@
  * see the same net. Needs `params` and the noise of common.wgsl.
  */
 
+/// In Cove, detached foam should come from breaking threads.
+override COVE_FOAM: bool = false;
+
 /// How far a point is from the nearest thread: 0 on it, up to about 1 in the middle of a hole. One unit is about 10 cm.
 /// Some holes stay closed. Inside those the value falls below 0 instead, so that foam is thickest in their middle.
 ///
@@ -41,6 +44,9 @@ fn thread_gap(position: vec2f) -> f32 {
 ///
 /// At most one lies in each square of 4 cm. They are 10 to 28 mm wide, small ones being the most common.
 fn island(position: vec2f, gap: f32) -> f32 {
+  if (COVE_FOAM) {
+    return 0.0;
+  }
   // Not in or next to a thread, whose foam it would only make patchy.
   let open = smooth_ramp(0.10, 0.20, gap);
   if (open <= 0.0) {

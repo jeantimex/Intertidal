@@ -7,7 +7,7 @@
  * the crash, the longer its foam lasts. More foam drifts in from the open sea.
  *
  * When:   every step, after the grid has moved the liquid particles (g2p) and new ones were seeded.
- * Input:  particles, motions, fillLevels. Output: new entries in whitewater, a pool that is used in a circle.
+ * Input:  particles, motions, fillLevels and the previous foamLayers. Output: new entries in whitewater, a pool that is used in a circle.
  */
 
 /// All liquid particles.
@@ -18,6 +18,8 @@
 @group(0) @binding(3) var<storage, read_write> whitewater: array<Whitewater>;
 /// Number of slots handed out so far. Modulo the pool size it is the next slot to use.
 @group(0) @binding(4) var<storage, read_write> whitewaterHead: atomic<u32>;
+/// Surface coverage from the previous step, before emission.
+@group(0) @binding(5) var<storage, read> foamLayers: array<f32>;
 /// Velocities of the liquid particles and their gradients.
 @group(0) @binding(6) var<storage, read> motions: array<Motion>;
 /// The pool of fine droplets. It is separate, so that more spray never takes slots away from foam.
@@ -100,6 +102,11 @@ override NET_LIFE: f32 = 1.0;
 /// Makes up for solvers whose velocity gradients come out smoother than those of PIC / APIC.
 override CHURN_GAIN: f32 = 1.0;
 
+/// Calibrate crest detection separately from impacts. On SPH, discard
+/// low-level motion so that quiet water does not leave scattered specks.
+override CREST_GAIN: f32 = 1.0;
+override CREST_THRESHOLD: f32 = 0.0;
+
 /// Let one liquid particle give birth to whitewater, if it traps air.
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) invocation: vec3u) {
@@ -174,7 +181,8 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
   // Water with low waves keeps a slowly changing net of old foam, long-lived and independent of how the water moves.
   if
-    (params.calm > 0.0
+    (!COVE_FOAM
+      && params.calm > 0.0
       && fill < 0.6
       && r.x < NET_RATE
         * smooth_ramp(0.0, 0.1, waves)
@@ -224,6 +232,24 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // later. Without this, the first waves would hit the rock and leave no foam.
   let slam = 3.5 * length(squeeze) * toMedium;
   let churn = CHURN_GAIN * max(vorticity, slam);
+
+  // A folding crest can leave a film without throwing spray. The previous
+  // step's density limits replenishment where the surface is already covered.
+  if (COVE_FOAM && fill < 0.60 && waves > 0.0) {
+    let at = vec2u(particle.position.xy / params.foamMapCell);
+    let layers = foamLayers[at.y * params.foamMapSize.x + at.x];
+    let agitation =
+      smooth_ramp(1.5, 12.0, CREST_GAIN * churn / params.shearLimit) * smooth_ramp(
+        0.055,
+        0.35,
+        CREST_GAIN * speed / params.speedLimit,
+      );
+    let source = max(0.0, agitation - CREST_THRESHOLD) / (1.0 - CREST_THRESHOLD);
+    let birth = 34.0 * source * (1.0 - smooth_ramp(0.65, 2.1, layers));
+    if (r.x < birth * waves * params.dt * perParticle * params.swell.w * params.seaFoam) {
+      create_whitewater(particle.position, 0.75 + 4.2 * r.z, motion.velocity, 1u, random, 0.0);
+    }
+  }
 
   // A sea that merely sways also spins and squeezes a little along the rock, but its surface stays whole. It moves at
   // no more than 0.2 m/s.

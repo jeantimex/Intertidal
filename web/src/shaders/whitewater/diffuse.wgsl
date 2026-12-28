@@ -13,6 +13,8 @@
  * Helpers from gather.wgsl: sample_velocity, sample_solid, solid_normal.
  */
 
+override FLIGHT_RATE: f32 = 1.0;
+
 /// All whitewater particles.
 @group(0) @binding(1) var<storage, read_write> whitewater: array<Whitewater>;
 /// Velocity on the faces of the grid cells, m/s; w holds validity bits (see gather.wgsl).
@@ -30,9 +32,11 @@
 /// Foam per map cell, then bubbles per volume cell (scatter.wgsl).
 @group(0) @binding(8) var<storage, read> whitewaterCounts: array<u32>;
 
+override COVE_FOAM: bool = false;
+
 /// How fast foam ages compared to the life it was born with: scattered, in a raft, and what each layer on top of the
 /// first adds.
-const THIN_AGEING = 1.9;
+override THIN_AGEING: f32 = 1.9;
 
 override RAFT_AGEING: f32 = 0.95;
 
@@ -199,19 +203,25 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
     // Air drag, linear in the speed. The random factor stands for drop size: fine drops are slowed more than large
     // ones.
-    particle.velocity *= 1.0 - (0.9 / (0.35 + hash1(id))) * dt * 0.6 * params.sprayDrag;
-    particle.velocity.z -= 9.81 * dt;
-    particle.position += particle.velocity * dt;
+    let flightDt = dt * FLIGHT_RATE;
+    particle.velocity *= 1.0 - (0.9 / (0.35 + hash1(id))) * flightDt * 0.6 * params.sprayDrag;
+    particle.velocity.z -= 9.81 * flightDt;
+    particle.position += particle.velocity * flightDt;
 
     // Spray ages slowly, since it usually lands long before. Foam that was torn off lives for a short while only.
-    particle.life -= dt * 0.3;
+    particle.life -= flightDt * 0.3;
     if (previousKind != 0u) {
       particle.life = min(particle.life, 1.0);
     }
   } else if (kind == 1u) {
     // --- Foam: drifts on the surface ---
 
-    let flow = sample_velocity(particle.position, particle.velocity);
+    var flow = sample_velocity(particle.position, particle.velocity);
+    if (COVE_FOAM && previousKind == 1u) {
+      // Foam riding high on the surface retains more of its momentum.
+      let coupling = smooth_ramp(0.08, 0.40, fill);
+      flow = mix(flow, particle.velocity, exp(-longDt * mix(14.0, 70.0, coupling)));
+    }
 
     // Spray that has just landed leaves only a brief speck of foam.
     if (previousKind == 0u) {
@@ -264,6 +274,11 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     let layers = foamLayers[mapCell.y * params.foamMapSize.x + mapCell.x];
     let held = smooth_ramp(0.10, 0.9, layers);
 
+    // Shearing water can stretch a patch before it gathers again.
+    if (COVE_FOAM) {
+      push *= 1.0 - 0.7 * unrest;
+    }
+
     // At most 0.32 m/s.
     push *= 0.32 / max(length(push), 0.32);
 
@@ -297,7 +312,11 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
     // Foam only dies at the surface: a raft drains slowly, a thin film tears. Foam on top of foam goes first, which
     // leaves about one layer of bubbles that light gets through. The numbers are how much life is used up per second.
-    let ageing = mix(THIN_AGEING, RAFT_AGEING, held) + PILE_AGEING * (1.0 - 0.8 * params.calm) * max(layers - 1.0, 0.0);
+    var ageing = mix(THIN_AGEING, RAFT_AGEING, held) + PILE_AGEING * (1.0 - 0.8 * params.calm) * max(layers - 1.0, 0.0);
+    if (COVE_FOAM) {
+      let surface = 1.0 - smooth_ramp(0.12, 0.42, abs(fill - 0.45));
+      ageing *= mix(1.25, 0.78, surface * smooth_ramp(0.10, 0.65, layers));
+    }
     particle.life -= longDt / params.foamLife * ageing;
   } else {
     // --- Bubble: carried along and rising ---

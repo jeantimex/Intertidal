@@ -9,6 +9,8 @@
  * arc, one of 0.3 mm is slowed soon and comes down at 1 m/s. Both start out in free fall.
  */
 
+override FLIGHT_RATE: f32 = 1.0;
+
 /// Bookkeeping of the pool.
 struct MistHead {
   next: u32, // slots handed out so far (emit.wgsl)
@@ -53,14 +55,15 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // Falling speed, and the time in which a droplet adapts to the air: speed / g. That makes
   // the start of every fall a free one.
   let fall = falling_speed(droplet_diameter(drop.id)) / max(params.sprayDrag, 0.05);
+  let dt = params.dt * FLIGHT_RATE;
   let adaptTime = fall / 9.81;
 
   // Exact solution of the linear drag law for one step, which is stable for any droplet and step size.
   let settled = air_velocity(drop.position) - vec3f(0, 0, fall);
-  drop.velocity = settled + (drop.velocity - settled) * exp(-params.dt / adaptTime);
+  drop.velocity = settled + (drop.velocity - settled) * exp(-dt / adaptTime);
 
-  drop.position += drop.velocity * params.dt;
-  drop.life -= params.dt;
+  drop.position += drop.velocity * dt;
+  drop.life -= dt;
 
   // Gone when it leaves the box, touches rock, or falls into the water.
   if (any(drop.position < vec3f(1.5 * params.dx)) || any(drop.position > DOMAIN - 1.6 * params.dx)) {

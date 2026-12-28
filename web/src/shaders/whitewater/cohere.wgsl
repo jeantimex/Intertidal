@@ -18,8 +18,11 @@
 /// The result: low values attract foam, high values repel it.
 @group(0) @binding(3) var<storage, read_write> foamPotential: array<f32>;
 
-/// How far the attraction looks: REACH samples to each side, STRIDE map cells apart. Cells are 6 mm wide, so 96 mm.
-const REACH = 8;
+/// Sample every other 6 mm cell. The narrower close-up kernel reaches 72 mm instead of 96 mm.
+fn reach() -> i32 {
+  return select(8, 6, COVE_FOAM);
+}
+
 const STRIDE = 2;
 
 /// Strength of the attraction, m²/s. Every speck drifts towards the centre of the foam around it. For a Gaussian
@@ -39,14 +42,14 @@ const HOLD = 7.0e-4;
 /// How hard crowded foam on calm water spreads, m²/s. Less of it makes the ridges higher and narrower.
 const RIDGE = 4.0e-5;
 
-/// Gaussian weight for sample `i`, with a standard deviation of 3 samples (2 * 3² = 18).
-/// 7.47 is about the sum over all cells within reach, so the weights add up to one.
+/// Gaussian with a standard deviation of 3 samples (2 in close-up).
+/// Divide by the sum over the sampled interval to preserve a uniform layer.
 fn weight(i: i32) -> f32 {
-  return exp(-f32(i * i) / 18.0) / 7.47;
+  return exp(-f32(i * i) / select(18.0, 8.0, COVE_FOAM)) / select(7.47, 5.008, COVE_FOAM);
 }
 
 /// First pass: blur along x. A Gaussian blur in 2D equals one along x followed by one along y, which needs
-/// 17 + 17 samples per cell instead of 17 * 17.
+/// two short rows of samples per cell.
 @compute @workgroup_size(8, 8)
 fn across(@builtin(global_invocation_id) invocation: vec3u) {
   // Workgroups cover whole 8 x 8 tiles, so some invocations fall outside the map.
@@ -58,7 +61,7 @@ fn across(@builtin(global_invocation_id) invocation: vec3u) {
   let cell = vec2i(invocation.xy);
 
   var sum = 0.0;
-  for (var i = -REACH; i <= REACH; i++) {
+  for (var i = -reach(); i <= reach(); i++) {
     // Thickness counts up to 1.6 layers only, or a single thick pile would attract everything around it.
     // Beyond the edge the last cell is repeated.
     sum += min(foamLayers[cell.y * mapSize.x + clamp(cell.x + i * STRIDE, 0, mapSize.x - 1)], 1.6) * weight(i);
@@ -78,7 +81,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
   // Finished blur: the average amount of foam in the neighbourhood.
   var blurred = 0.0;
-  for (var i = -REACH; i <= REACH; i++) {
+  for (var i = -reach(); i <= reach(); i++) {
     blurred += foamLayersBlurred[clamp(cell.y + i * STRIDE, 0, mapSize.y - 1) * mapSize.x + cell.x] * weight(i);
   }
 
@@ -94,8 +97,20 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   let contact = 9.0e-4 * packing * packing;
 
   // Without cohesion only the push is left. On top comes the pull towards foam further away.
-  let rough =
-    mix(7.5e-4 * crowding, contact, min(params.cohesion, 1.0)) - GATHER * params.cohesion * log(blurred + 0.02);
+  // A narrower blur has steeper slopes, so reduce the pull to avoid collapsing small patches.
+  let gather = select(GATHER, 8.6e-4, COVE_FOAM);
+  // Weaken the attraction in sparse regions so remnants do not round up into dots.
+  let floorDensity = select(0.02, 0.18, COVE_FOAM);
+  var rough =
+    mix(7.5e-4 * crowding, contact, min(params.cohesion, 1.0)) - gather * params.cohesion * log(blurred + floorDensity);
+
+  if (COVE_FOAM) {
+    // A thin spot surrounded by foam attracts its neighbours. Near the
+    // outside edge the neighbourhood is mostly water, so leave it free.
+    let interior = smooth_ramp(0.18, 0.52, blurred);
+    let deficit = max(blurred - layers, 0.0);
+    rough -= 6.0e-4 * interior * deficit * min(params.cohesion, 1.0);
+  }
 
   // On calm water foam lies in threads. Everything is drawn towards the middle line of the nearest thread and pushes
   // back only where it is crowded. The two balance in a rounded ridge: thickest along the middle, thinning out to

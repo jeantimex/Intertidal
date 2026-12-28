@@ -35,9 +35,9 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   var opacity = 0.0;
   var foamNormal = normal;
   if (COVE && isNear && inside_box(position.xy)) {
-    // Keep thin channels open even in dense foam. A few isolated specks
-    // survive at the edges where the surrounding sheet has broken up.
-    let layer = mix(foamDensity, min(foamWide, 1.1), 0.41) - 0.22 * max(foamWide - 1.4, 0.0);
+    // Bridge small gaps in a patch, but cap the broad contribution so
+    // a stretched channel can still expose water.
+    let layer = mix(foamDensity, min(foamWide, 1.32), 0.49);
     let specks = smooth_ramp(0.72, 0.94, foam.a) * smooth_ramp(0.34, 0.73, foamWide);
     opacity = max(smooth_ramp(0.56, 0.76, layer), specks) * select(0.12, 1.0, isWater);
   } else if (isNear && foamDensity > 0.02) {
@@ -111,7 +111,8 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
 
   // Close up, foam is one continuous film with round edges, and bubbles are only its texture. The film is where enough
   // soft specks add up, which joins neighbours like drops of water.
-  let bubble = textureLoad(domeTexture, pixel, 0);
+  // A dome can straddle a crest. Its overhang has no water normal to shade against.
+  let bubble = select(textureLoad(domeTexture, pixel, 0), vec4f(0), COVE && !isWater);
   let resolved = smooth_ramp(0.75, 1.7, fine_radius() / (surfaceDistance * view.pixelSize));
   let isCell = select(0.0, 1.0, bubble.w < 0.0);
 

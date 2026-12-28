@@ -35,8 +35,11 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   let trueRadius = drop.radius * view.dropScale * pixelsPerMetre * (0.45 + 0.75 * random * random);
   let radius = max(trueRadius, 0.5);
 
-  // Way on the screen during an exposure of 1.4 ms (simulated time). A resting drop needs some direction too.
-  let motion = vec2f(dot(drop.velocity, view.right), -dot(drop.velocity, view.up)) * 0.0014 * pixelsPerMetre;
+  // Match the shutter to the faster flight in Cove.
+  let motion =
+    vec2f(dot(drop.velocity, view.right), -dot(drop.velocity, view.up))
+      * select(0.0014, 0.00217, COVE)
+      * pixelsPerMetre;
   let streak = length(motion);
   let axis = select(vec2f(1, 0), motion / streak, streak > 1e-3);
   let halfStreak = streak * 0.5;
@@ -125,7 +128,7 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
 
   // Clay: plain grey with one lamp from the upper left, like the rest of that view.
   if (mode == 1.0) {
-    return vec4f(vec3f(0.62 * clay_light(n)), coverage);
+    return vec4f(vec3f(0.62 * clay_light(n)), coverage * select(1.0, blur * in.dim * touch, COVE));
   }
 
   // Particles: orange when slow, pale yellow from 3 m/s on.
@@ -150,9 +153,9 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
     vec3f(0.67, 0.76, 0.82)
       * (0.38 + 0.45 * skyShare * skyShare + 0.65 * sparkle * sparkle * sparkle)
       * (0.4 * view.skyLight + 0.6 * view.sunInWater)
-      + view.sunColor * glint
+      + view.sunColor * glint * select(1.0, 0.55, COVE)
       + vec3f(0.5, 0.58, 0.66) * schlick(facing, 0.03) * 0.25 * view.skyLight;
 
   // The middle of a drop is clearer than its rim.
-  return vec4f(color, coverage * blur * in.dim * touch * (0.68 - 0.25 * facing));
+  return vec4f(color, coverage * blur * in.dim * touch * select(0.68 - 0.25 * facing, 0.54 - 0.34 * facing, COVE));
 }

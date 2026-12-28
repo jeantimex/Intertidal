@@ -210,21 +210,17 @@ export class Renderer {
 
     const whitewater = [...BASE_FILES, 'records'];
     const constants = { COVE: Number(this.terrain === 'cove') };
-    const sprite = { vs: 'vs', fs: 'fs', strip: true };
+    const sprite = { vs: 'vs', fs: 'fs', strip: true, vertexConstants: constants };
 
     const pipelines = await collect({
-      foam: gpu.render([...whitewater, 'foam'], [{ format: HDR, blend: addKeepHighest }], {
-        ...sprite,
-        vertexConstants: constants,
-      }),
+      foam: gpu.render([...whitewater, 'foam'], [{ format: HDR, blend: addKeepHighest }], sprite),
       domes: gpu.render([...whitewater, 'grid', 'domesize', 'domes'], into(HDR), {
         ...sprite,
         depth: true,
-        vertexConstants: constants,
         constants,
       }),
       mist: gpu.render([...whitewater, 'droplet', 'mist'], [{ format: HDR, blend: layer }], sprite),
-      drops: gpu.render([...whitewater, 'drops'], [{ format: HDR, blend: over }], sprite),
+      drops: gpu.render([...whitewater, 'drops'], [{ format: HDR, blend: over }], { ...sprite, constants }),
 
       // Blurs shrink the picture first, then smooth it along one axis at a time.
       shrinkFoam: gpu.render(['blur'], into('r16float'), { fs: 'down' }),

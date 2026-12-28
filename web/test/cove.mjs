@@ -1,4 +1,4 @@
-/** Snapshot the physical scene at three times. The foam moves differently on each GPU. */
+/** Snapshot the physical scene through the retreat of the wave. The foam moves differently on each GPU. */
 import assert from 'node:assert/strict';
 import { deserialize, serialize } from 'node:v8';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -9,9 +9,13 @@ const folder = join(webFolder, 'node_modules', '.visual', 'cove');
 mkdirSync(folder, { recursive: true });
 const session = await start({ baseline: null });
 const detail = process.argv.includes('--lite') ? 'lite' : 'medium';
-// --locked replays the same particle buffers across shader edits. Use
+// --locked restores one frame. --replay advances from that frame to compare
+// foam dynamics from the same starting particles across solver edits. Use
 // --refresh after changing the simulation or its buffer layout.
-const locked = process.argv.includes('--locked') || process.argv.includes('--refresh');
+const replay = process.argv.includes('--replay');
+const locked = replay || process.argv.includes('--locked') || process.argv.includes('--refresh');
+const solver = ['sph', 'apic'].find((name) => process.argv.includes('--' + name));
+const prefix = solver ? detail + '-' + solver : detail;
 const width = 1280;
 const height = 720;
 
@@ -46,9 +50,12 @@ function coverage(data, clay) {
 }
 
 try {
-  const page = await session.open('new', 'scene=cove&detail=' + detail, [width, height]);
+  const page = await session.open('new', 'scene=cove&detail=' + detail + (solver ? '&solver=' + solver : ''), [
+    width,
+    height,
+  ]);
   if (locked) {
-    const file = join(folder, detail + '.state');
+    const file = join(folder, prefix + '.state');
     let clock;
     if (!existsSync(file) || process.argv.includes('--refresh')) {
       clock = await page.evaluate(() => saveState('frame'));
@@ -64,19 +71,22 @@ try {
     session.blocks.clear();
   }
   const metrics = [];
-  for (const time of locked ? [0] : [0, 1, 2]) {
-    const name = detail + '-' + (locked ? 'locked' : time);
+  const times = replay ? [0.5, 1, 1.5] : locked ? [0] : [0, 1, 2, 4];
+  let previous = 0;
+  for (const time of times) {
+    const name = prefix + '-' + (replay ? 'replay-' + time : locked ? 'locked' : time);
     await page.evaluate(
       async ([label, advance]) => {
         app.setMode(0);
         if (advance) {
-          app.advance(1);
+          app.advance(advance);
         }
         await settle();
         await capture(label);
       },
-      [name, time > 0],
+      [name, time - previous],
     );
+    previous = time;
     await page.screenshot({ path: join(folder, name + '.png') });
     const clay = name + '-clay';
     await page.evaluate(async (label) => {
@@ -110,8 +120,8 @@ try {
     metrics.some((sample) => sample.relief > 100),
     'Missing bubble relief in Clay',
   );
-  if (!locked) {
-    assert.ok(metrics[0].foam !== metrics[2].foam, 'Frozen whitewater');
+  if (metrics.length > 1) {
+    assert.ok(metrics[0].foam !== metrics.at(-1).foam, 'Frozen whitewater');
   }
   assert.deepEqual(session.errors, []);
 } finally {

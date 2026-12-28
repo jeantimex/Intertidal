@@ -20,7 +20,7 @@ npm run lint     # look for mistakes with oxlint; lint:fix repairs what it can
 
 Every push to `main` that changes this folder is built and published to [GitHub Pages](https://jeantimex.github.io/Intertidal/) by [`deploy.yml`](../.github/workflows/deploy.yml).
 
-Needs a browser with WebGPU. It starts with the adaptive solver, **Detail** Medium and **Resolution** Auto, which shrinks the picture when frames come late. On a slow chip, choose Lite or Low in the settings (the gear at the top left). Both, the view and the solver are kept in the address: `?view=mesh&detail=high&resolution=100&solver=sph`.
+Needs a browser with WebGPU. It starts with the adaptive solver, **Detail** Lite on iPhones and Android phones or Medium elsewhere, and **Resolution** Auto, which shrinks the picture when frames come late. Choose a different preset in the settings (the gear at the top left). An explicit choice in the address overrides the device default, for example `?view=mesh&detail=high&resolution=100&solver=sph`.
 
 | Input | Action |
 |---|---|
@@ -55,6 +55,8 @@ Everything below runs in compute and fragment shaders; TypeScript only schedules
 **Loading.** Most of the first visit goes into compiling shaders. The page compiles the rock and liquid passes first. The rock bake samples the terrain heights once per column and reuses them for every slice. On a slow first visit, the camera becomes interactive once the rock and rendering passes are ready. The open-sea waves cover the inlet until the simulated surface takes over. The liquid runs its first 1.6 simulated seconds while the remaining surface passes compile (`Sim.compileSurface`). Foam, spray and glow can join after the first picture (`Sim.compileWhitewater`, `Renderer.addWhitewater`). Later visits can use the browser and graphics driver caches.
 
 **Frame rate.** The panel counts pictures submitted to the GPU. Once the rocks have settled, the canvas keeps its last picture between water steps unless the camera, lighting, view or settings change. At normal speed on Medium, a stationary view therefore draws 60 pictures per second even on a 120 Hz display. Camera controls still run on every display refresh.
+
+At normal playback speed Lite advances water 30 times per second. Camera movement and rock refinement can keep drawing even when water is paused. Add `?stats=1` and open the panel to compare submitted FPS with pictures containing water updates. Each one-second window also shows the longest gap between animation callbacks (excluding gaps of a second or more) and the longest time from starting a draw to receiving GPU queue completion (Finish). This includes CPU work and queued frames. Neither measure tells when the display presented a picture.
 
 After an intended change to the rock, store its new reference picture with `npm run check -- --update`.
 

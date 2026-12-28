@@ -41,7 +41,8 @@ const MAX_STEPS = 4;
 /** Pixels drawn per pixel of the screen, in each direction. Without a choice, pace.ts takes care of it. */
 const RESOLUTIONS = [0.5, 0.75, 1];
 /** What visitors get without a choice in the address. The resolution is left to pace.ts then. */
-const DEFAULT_DETAIL: QualityName = 'medium';
+const phone = /\biPhone\b|\bAndroid\b.*\bMobile\b/i.test(navigator.userAgent);
+const DEFAULT_DETAIL: QualityName = phone ? 'lite' : 'medium';
 const DEFAULT_SOLVER: Solver = 'adaptive';
 /** Screens of phones have three pixels per CSS pixel. On Lite, two are enough. */
 const MOST_PIXEL_RATIO = 2;
@@ -99,6 +100,7 @@ async function main(): Promise<void> {
   // left out.
 
   const query = new URLSearchParams(location.search);
+  const diagnostics = query.get('stats') === '1';
   const requestedDetail = (query.get('detail') ?? query.get('quality') ?? '').toLowerCase(); // `quality` is the old name
   let quality: QualityName = Object.hasOwn(QUALITY, requestedDetail)
     ? (requestedDetail as QualityName)
@@ -678,6 +680,9 @@ async function main(): Promise<void> {
     // The GPU works on one frame after the other, so it began with this one when the last was done.
     void gpu.device.queue.onSubmittedWorkDone().then(() => {
       const done = performance.now();
+      if (diagnostics) {
+        longestWait = Math.max(longestWait, done - begun);
+      }
       gpuBusy = done - Math.max(begun, gpuDoneAt);
       gpuDoneAt = done;
     });
@@ -686,14 +691,26 @@ async function main(): Promise<void> {
 
   let lastFrame = performance.now();
   let pictures = 0;
+  // A picture may only refine the rock or move the camera. Count distinct water updates separately.
+  let waterFrames = 0;
+  let longestInterval = 0;
+  let longestWait = 0;
   /** When the numbers in the panel were last changed. */
   let statsShownAt = 0;
 
-  const showStats = (fps: number) => {
+  const showStats = (duration: number) => {
+    const fps = (1000 * pictures) / duration;
     const [step, surface, picture] = timer.ms as [number, number, number];
     const size = `${renderer.width}×${renderer.height}`;
     const gpuTotal = gpu.timestamps ? `, GPU ${(step + surface + picture).toFixed(1)} ms` : '';
-    panel.showStats(paused && !fps ? 'Paused' : `${Math.round(fps)} fps`, size + gpuTotal);
+    let detail = size + gpuTotal;
+    if (diagnostics) {
+      const rate = Math.round((1000 * waterFrames) / duration);
+      const state = paused ? 'paused' : `${rate} updates/s`;
+      detail += `\nWater ${state} · Rock ${renderer.refiningRock ? 'refining' : 'settled'}`;
+      detail += `\nMax gap ${Math.round(longestInterval)} ms · Finish ${Math.round(longestWait)} ms`;
+    }
+    panel.showStats(paused && !fps ? 'Paused' : `${Math.round(fps)} fps`, detail);
     panel.showGpu(
       gpu.timestamps ? `Step ${step.toFixed(1)}, surface ${surface.toFixed(1)}, render ${picture.toFixed(1)} ms` : '',
     );
@@ -719,6 +736,7 @@ async function main(): Promise<void> {
       surfaceBuilt = false;
       pendingTime = 0;
       pictures = 0;
+      waterFrames = longestInterval = longestWait = 0;
       statsShownAt = now;
       return;
     }
@@ -746,18 +764,25 @@ async function main(): Promise<void> {
 
     if (draw(steps, camera.update(elapsed))) {
       pictures++;
+      if (steps > 0) {
+        waterFrames++;
+      }
+    }
+    if (diagnostics && interval < 1000) {
+      longestInterval = Math.max(longestInterval, interval);
     }
     if (preview) {
       preview.finish();
       preview = undefined;
     }
 
-    if (now - statsShownAt > 400) {
+    if (now - statsShownAt > (diagnostics ? 1000 : 400)) {
       if (renderer.drifting) {
         panel.showSun();
       }
-      showStats((1000 * pictures) / (now - statsShownAt));
+      showStats(now - statsShownAt);
       pictures = 0;
+      waterFrames = longestInterval = longestWait = 0;
       statsShownAt = now;
     }
   };

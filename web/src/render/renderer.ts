@@ -385,7 +385,7 @@ export class Renderer {
    * @param output     where to draw, usually the canvas
    * @param outputSize its size in pixels, which can be larger than that of the picture
    * @param timestamps for measuring: the rock, and from the first pass after it to the last
-   * @returns the tile saving factor used for refinement, or zero for motion or a cached picture
+   * @returns the tile saving factor for refinement, zero for motion, or undefined for a cached rock
    */
   frame(
     encoder: GPUCommandEncoder,
@@ -395,7 +395,7 @@ export class Renderer {
     output: GPUTextureView,
     outputSize: [number, number],
     timestamps?: Record<'rock' | 'first' | 'last', GPURenderPassTimestampWrites>,
-  ): number {
+  ): number | undefined {
     const { pipelines } = this;
     const preview = sim instanceof OpenSea;
     const target = (name: string) => this.targets[name]!.view;
@@ -535,6 +535,6 @@ export class Renderer {
       [output],
       { timestampWrites: timestamps?.last },
     );
-    return refining ? this.tileTurns / TURNS : 0;
+    return refining ? this.tileTurns / TURNS : drawRock ? 0 : undefined;
   }
 }

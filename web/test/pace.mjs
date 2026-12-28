@@ -26,6 +26,22 @@ const DEVICES = [
 
 let failures = 0;
 
+// Lite on a stationary phone. All four stages run together on water updates, so a
+// 50 ms update should fit about 17.6 times a second at 88% utilisation.
+const lite = new Pace();
+const phoneLoad = { interval: 50, busy: 50, stepsPerSecond: 30, waterDriven: true };
+const gpuCost = { step: 15, surface: 10, picture: 20, rock: 5 };
+for (const rock of [5, 0]) {
+  for (let i = 0; i < 100; i++) {
+    lite.update({ ...phoneLoad, gpu: { ...gpuCost, rock } }, false);
+  }
+  const rate = lite.timeScale * phoneLoad.stepsPerSecond;
+  if (Math.abs(rate - 880 / (45 + rock)) > 0.01) {
+    console.error(`FAIL stationary Lite with ${rock} ms of rock work: ${rate} updates/s`);
+    failures++;
+  }
+}
+
 // Make rock timing deterministic even on machines that cannot run the GPU tests.
 const rockPace = new Pace();
 const observe = (count, saving, rock, other, expected) => {

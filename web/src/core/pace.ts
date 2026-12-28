@@ -29,6 +29,8 @@ export interface Load {
   gpu?: { step: number; surface: number; picture: number; rock: number };
   /** Steps per second at the chosen speed. */
   stepsPerSecond: number;
+  /** Stationary playback where each new water state needs one surface and one picture. */
+  waterDriven?: boolean;
 }
 
 /** Sizes of the picture to choose from, relative to the screen. The first is the usual one. */
@@ -131,13 +133,19 @@ export class Pace {
     // GPU slows its clock until all work seems expensive. Neither is a reason to change anything.
     const late = this.interval > 1.15 * (1000 / FULL_RATE) && this.busy > 0.6 * this.interval;
     if (load.gpu && load.gpu.step > 0 && load.gpu.picture > 0) {
-      this.decide(load.gpu, load.stepsPerSecond, late, resizable);
+      this.decide(load.gpu, load.stepsPerSecond, late, resizable, !!load.waterDriven);
     } else {
       this.guess(waited, late, resizable);
     }
   }
 
-  private decide(gpu: NonNullable<Load['gpu']>, stepsPerSecond: number, late: boolean, resizable: boolean): void {
+  private decide(
+    gpu: NonNullable<Load['gpu']>,
+    stepsPerSecond: number,
+    late: boolean,
+    resizable: boolean,
+    waterDriven: boolean,
+  ): void {
     // Half the saving costs at most twice as much, so there is no going back and forth.
     if (late && gpu.rock > ROCK_LIMIT && this.tileSaving < MOST_TILE_SAVING) {
       this.tileSaving *= 2;
@@ -161,7 +169,8 @@ export class Pace {
         candidate < this.size
           ? Math.max(BUSY_COMFORTABLE - steps, PICTURE_COMFORTABLE)
           : Math.max(BUSY_LIMIT - steps, PICTURE_SHARE);
-      while (size < AUTO_SCALES.length - 1 && pictures(size, FULL_RATE) > room(size)) {
+      const rate = waterDriven ? Math.min(FULL_RATE, stepsPerSecond) : FULL_RATE;
+      while (size < AUTO_SCALES.length - 1 && pictures(size, rate) > room(size)) {
         size++;
       }
       // Slow motion follows from the present size, so take care of that in the next round.
@@ -171,8 +180,10 @@ export class Pace {
       }
     }
 
-    const left = BUSY_LIMIT - pictures(this.size, LOWEST_RATE);
-    const timeScale = Math.min(1, Math.max(left / Math.max(steps, 1e-6), SLOWEST_MOTION));
+    // When redraws follow the water, slowing playback also reduces surface and picture work.
+    const budget = waterDriven ? BUSY_LIMIT : BUSY_LIMIT - pictures(this.size, LOWEST_RATE);
+    const work = waterDriven ? steps + pictures(this.size, stepsPerSecond) + (gpu.rock * stepsPerSecond) / 1000 : steps;
+    const timeScale = Math.min(1, Math.max(budget / Math.max(work, 1e-6), SLOWEST_MOTION));
     if (late || timeScale > this.timeScale) {
       this.timeScale = timeScale;
     }

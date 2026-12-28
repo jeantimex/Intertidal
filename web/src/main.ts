@@ -522,6 +522,10 @@ async function main(): Promise<void> {
   /** How long the GPU has worked on the last finished frame, in milliseconds, and when it was done with it. */
   let gpuBusy = 0;
   let gpuDoneAt = 0;
+  let inFlight = 0;
+  // On phones, use spare redraws for refinement only while paused. During Lite playback the
+  // rock can accumulate the same samples alongside water updates.
+  const waterDriven = () => phone && quality === 'lite' && !paused && !renderer.drifting && speed <= FILM_SPEED;
 
   // Keep the preview on its own canvas so the last picture can fade over the first simulated one.
   // Pointer events go through to the usual camera controls on the canvas below.
@@ -615,10 +619,13 @@ async function main(): Promise<void> {
     // targets restarts rock refinement, which also needs frames with no simulation step.
     const look = JSON.stringify([renderer.mode, renderer.split, renderer.hasWhitewater, settings]);
     const buildSurface = steps > 0 || !surfaceBuilt;
-    const unchanged = !buildSurface && !cameraMoved && !resized && !renderer.refiningRock && look === lastLook;
+    const refineOnly = renderer.refiningRock && !waterDriven() && (!phone || inFlight === 0);
+    const unchanged = !buildSurface && !cameraMoved && !resized && !refineOnly && look === lastLook;
     countsPending ||= buildSurface;
     if (unchanged) {
-      gpuBusy = 0;
+      if (!inFlight) {
+        gpuBusy = 0;
+      }
       // During playback the next picture can carry the count. On pause, finish the last readback.
       if (!paused || !countsPending) {
         return false;
@@ -667,18 +674,27 @@ async function main(): Promise<void> {
 
     // Results can only be asked for after submitting.
     // Unwritten timestamp slots retain old values. Only charge passes submitted in this picture.
-    timer.collect(
-      refinement
-        ? ([step, surface, picture, rock]) => {
-            const water = steps * (step ?? 0) + (buildSurface ? (surface ?? 0) : 0);
-            pace.observeRefinement(refinement, rock ?? 0, water + (picture ?? 0));
-          }
-        : undefined,
-    );
+    timer.collect([steps > 0, buildSurface, true, refinement !== undefined], (durations) => {
+      if (refinement) {
+        const [step, surface, picture, rock] = durations;
+        const water = steps * (step ?? 0) + (surface ?? 0);
+        pace.observeRefinement(refinement, rock ?? 0, water + (picture ?? 0));
+      }
+      durations.forEach((ms, i) => {
+        stageTime[i] = stageTime[i]! + ms;
+        samples[i] = samples[i]! + 1;
+      });
+      if (durations[2] !== undefined) {
+        const [step, surface, picture, rock] = durations;
+        sampledGpuMs += steps * (step ?? 0) + (surface ?? 0) + picture! + (rock ?? 0);
+      }
+    });
     readCounts?.();
 
     // The GPU works on one frame after the other, so it began with this one when the last was done.
+    inFlight++;
     void gpu.device.queue.onSubmittedWorkDone().then(() => {
+      inFlight--;
       const done = performance.now();
       if (diagnostics) {
         longestWait = Math.max(longestWait, done - begun);
@@ -690,20 +706,33 @@ async function main(): Promise<void> {
   };
 
   let lastFrame = performance.now();
+  let lastTick = lastFrame;
   let pictures = 0;
   // A picture may only refine the rock or move the camera. Count distinct water updates separately.
   let waterFrames = 0;
   let longestInterval = 0;
   let longestWait = 0;
+  const stageTime = new Float64Array(4);
+  const samples = new Uint32Array(4);
+  let sampledGpuMs = 0;
   /** When the numbers in the panel were last changed. */
   let statsShownAt = 0;
 
   const showStats = (duration: number) => {
     const fps = (1000 * pictures) / duration;
-    const [step, surface, picture] = timer.ms as [number, number, number];
     const size = `${renderer.width}×${renderer.height}`;
-    const gpuTotal = gpu.timestamps ? `, GPU ${(step + surface + picture).toFixed(1)} ms` : '';
-    let detail = size + gpuTotal;
+    let detail = size;
+    let tip = '';
+    if (gpu.timestamps) {
+      // Average each stage only over frames that ran it. A step is timed once even when catching up.
+      const stage = (i: number) => (samples[i] && !(paused && i < 2) ? (stageTime[i]! / samples[i]!).toFixed(1) : '–');
+      tip = `Step ${stage(0)} · Surface ${stage(1)} ms\nRender ${stage(2)} · Rock ${stage(3)} ms`;
+      if (diagnostics) {
+        detail += '\n' + tip;
+      } else if (samples[2]) {
+        detail += `, GPU ${(sampledGpuMs / samples[2]).toFixed(1)} ms`;
+      }
+    }
     if (diagnostics) {
       const rate = Math.round((1000 * waterFrames) / duration);
       const state = paused ? 'paused' : `${rate} updates/s`;
@@ -711,9 +740,10 @@ async function main(): Promise<void> {
       detail += `\nMax gap ${Math.round(longestInterval)} ms · Finish ${Math.round(longestWait)} ms`;
     }
     panel.showStats(paused && !fps ? 'Paused' : `${Math.round(fps)} fps`, detail);
-    panel.showGpu(
-      gpu.timestamps ? `Step ${step.toFixed(1)}, surface ${surface.toFixed(1)}, render ${picture.toFixed(1)} ms` : '',
-    );
+    panel.showGpu(tip);
+    sampledGpuMs = 0;
+    stageTime.fill(0);
+    samples.fill(0);
   };
 
   const loop = (now: number) => {
@@ -722,6 +752,15 @@ async function main(): Promise<void> {
     }
     requestAnimationFrame(loop);
 
+    if (diagnostics && ready && now - lastTick < 1000) {
+      longestInterval = Math.max(longestInterval, now - lastTick);
+    }
+    lastTick = now;
+    // Keep at most two pictures queued on phones. Leave the clock and camera untouched so
+    // the next available frame uses elapsed time and the latest touch position.
+    if (phone && ready && inFlight >= 2) {
+      return;
+    }
     const interval = now - lastFrame;
     // After a pause, for example in a hidden tab, do not try to catch up.
     const elapsed = Math.min((now - lastFrame) / 1000, 0.1);
@@ -736,6 +775,9 @@ async function main(): Promise<void> {
       surfaceBuilt = false;
       pendingTime = 0;
       pictures = 0;
+      sampledGpuMs = 0;
+      stageTime.fill(0);
+      samples.fill(0);
       waterFrames = longestInterval = longestWait = 0;
       statsShownAt = now;
       return;
@@ -743,14 +785,16 @@ async function main(): Promise<void> {
 
     // How many steps is the elapsed time worth? The rest is kept for the next frame. The small constant keeps rounding
     // noise from turning a steady one step per frame into none and then two.
+    const moved = camera.update(elapsed);
     let steps = 0;
     if (!paused) {
       const { dt } = sim.quality;
       const [step, surface, picture, rock] = timer.ms as [number, number, number, number];
-      const cost = { interval, busy: gpuBusy, stepsPerSecond: speed / dt };
+      const cost = { interval, busy: gpuBusy, stepsPerSecond: speed / dt, waterDriven: waterDriven() && !moved };
       // Longer than this is a hidden tab, not a slow GPU.
       if (interval < 1000) {
-        pace.update(gpu.timestamps ? { ...cost, gpu: { step, surface, picture, rock } } : cost, !resolution);
+        const timings = { step, surface, picture, rock: renderer.refiningRock || moved ? rock : 0 };
+        pace.update(gpu.timestamps ? { ...cost, gpu: timings } : cost, !resolution);
       }
       pendingTime += elapsed * speed * pace.timeScale;
       steps = Math.min(Math.floor(pendingTime / dt + 0.02), MAX_STEPS);
@@ -762,14 +806,11 @@ async function main(): Promise<void> {
       Object.assign(settings.light, sunAt(timeOfDay));
     }
 
-    if (draw(steps, camera.update(elapsed))) {
+    if (draw(steps, moved)) {
       pictures++;
       if (steps > 0) {
         waterFrames++;
       }
-    }
-    if (diagnostics && interval < 1000) {
-      longestInterval = Math.max(longestInterval, interval);
     }
     if (preview) {
       preview.finish();

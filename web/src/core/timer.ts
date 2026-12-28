@@ -79,7 +79,7 @@ export class Timer {
   }
 
   /** Ask for the numbers. Call after submitting; `ms` changes when they arrive. */
-  collect(onSample?: (durations: number[]) => void): void {
+  collect(measured: readonly boolean[], onSample?: (durations: number[]) => void): void {
     if (!this.recorded || this.busy) {
       return;
     }
@@ -91,6 +91,10 @@ export class Timer {
         const durations = onSample ? ([] as number[]) : undefined;
         const times = new BigUint64Array(this.readback!.getMappedRange());
         for (let i = 0; i < this.pairs; i++) {
+          // Query slots keep their previous values on frames that skipped the pass.
+          if (!measured[i]) {
+            continue;
+          }
           const elapsed = Number(times[i * PAIR + 1]! - times[i * PAIR]!) / 1e6;
           // Now and then a driver returns nonsense, such as an end before the beginning. Skip those.
           if (elapsed >= 0 && elapsed < 1000) {

@@ -284,7 +284,15 @@ export class Sim {
     this.createWhitewaterBuffers();
     this.createSurfaceBuffers();
 
-    this.surfaceTexture = this.createVolume('surface', this.surfaceSize, 'r16float', GPUTextureUsage.COPY_DST);
+    this.surfaceTexture = this.createVolume(
+      'surface',
+      this.surfaceSize,
+      'r16float',
+      gpu.directSurface ? GPUTextureUsage.STORAGE_BINDING : GPUTextureUsage.COPY_DST,
+    );
+    if (gpu.directSurface) {
+      this.resources.surfaceOutput = this.view(this.surfaceTexture);
+    }
     this.occupancyTexture = this.createVolume(
       'occupancy',
       this.surfaceSize.map((n) => Math.ceil(n / 8)) as Vec3,
@@ -402,7 +410,9 @@ export class Sim {
     this.createBuffer('densitySums', voxels * 4);
     this.createBuffer('surfaceDensity', voxels * 4);
     this.createBuffer('surfaceScratch', voxels * 4);
-    this.createBuffer('packedSurface', voxels * 2); // two half floats per word, ready to be copied into the texture
+    if (!this.gpu.directSurface) {
+      this.createBuffer('packedSurface', voxels * 2); // two half floats per word for the texture copy
+    }
 
     // Only blocks near water are worked on. `blocksBefore` finds those that have just run dry and must be cleared.
     this.createBuffer('blocksNow', blocks * 4);
@@ -502,11 +512,12 @@ export class Sim {
   /** These passes are only needed after the last warmup step. */
   static compileSurface(gpu: Gpu): Promise<Kernels> {
     const compile = compilerFor(gpu);
+    const smoothing = ['block', gpu.directSurface ? 'surfstore' : 'surfpack', 'surfblur'];
     return collect({
       listBlocks: compile(['blocks']),
       resolve: compile(['block', 'resolve']),
-      smoothSurface: compile(['block', 'surfblur'], 'blur'),
-      packSurface: compile(['block', 'surfblur'], 'blur_and_pack'),
+      smoothSurface: compile(smoothing, 'blur'),
+      storeSurface: compile(smoothing, 'blur_and_store'),
       occupancy: compile(['occupancy']),
     });
   }
@@ -966,7 +977,7 @@ export class Sim {
       gpu.runIndirect(pass, kernel, bindings, resources.blockArgs as GPUBuffer);
     };
 
-    // Particles to density, then two smoothing passes. The second also packs the result for the texture.
+    // Particles to density, then two smoothing passes. The second also writes the renderer's surface.
     gpu.run(pass, kernels.splat!, resources, allParticles);
     gpu.run(pass, kernels.listBlocks!, resources, allBlocks);
     const { surfaceDensity, surfaceScratch } = resources;
@@ -976,7 +987,7 @@ export class Sim {
       densityIn: surfaceDensity!,
       densityOut: surfaceScratch!,
     });
-    runOnListedBlocks(kernels.packSurface!, {
+    runOnListedBlocks(kernels.storeSurface!, {
       ...resources,
       densityIn: surfaceScratch!,
       densityOut: surfaceDensity!,
@@ -995,6 +1006,9 @@ export class Sim {
     }
     pass.end();
 
+    if (gpu.directSurface) {
+      return;
+    }
     // Rows are padded to 128 voxels. Copy only the part that holds water, rounded up a little.
     encoder.copyBufferToTexture(
       {

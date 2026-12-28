@@ -6,6 +6,7 @@
  *
  *   npm run check -- --preview delay one pipeline and check the interactive loading screen
  *   npm run check -- --tiles   compare fixed and changing rock tile schedules on the same water
+ *   npm run check -- --packed  exercise the fallback without r16float storage support
  *   npm run check -- --sph     the same with the SPH solver; or --adaptive
  *
  * It looks at numbers, not at screenshots: is any rock floating, can rays pass through walls, does the sea keep its
@@ -75,6 +76,25 @@ try {
     }
   });
   page.on('pageerror', (error) => errors.push(String(error)));
+
+  const packed = process.argv.includes('--packed');
+  await page.evaluateOnNewDocument((forcePacked) => {
+    if (forcePacked) {
+      const request = GPUAdapter.prototype.requestDevice;
+      GPUAdapter.prototype.requestDevice = function (descriptor) {
+        const requiredFeatures = descriptor.requiredFeatures.filter((name) => name !== 'texture-formats-tier1');
+        return request.call(this, { ...descriptor, requiredFeatures });
+      };
+    }
+    // Allow the test to read the surface without changing production texture usage.
+    const create = GPUDevice.prototype.createTexture;
+    GPUDevice.prototype.createTexture = function (descriptor) {
+      if (descriptor.label === 'surface') {
+        descriptor.usage |= GPUTextureUsage.COPY_SRC;
+      }
+      return create.call(this, descriptor);
+    };
+  }, packed);
 
   const previewCheck = process.argv.includes('--preview');
   if (previewCheck) {
@@ -533,6 +553,54 @@ try {
     return results;
   });
   report(draws.join() === '0,1,1,1,1,1,0', 'Paused redraws', draws.join(', '));
+  // Both outputs must use the same block list. A second call to sim.surface() would drop the
+  // newly dry blocks, which are visited just once to clear the previous picture.
+  const surface = await page.evaluate(async () => {
+    const { sim, gpu } = app;
+    const { resources, surfaceTexture, surfaceSize } = sim;
+    if (!gpu.directSurface) {
+      return { direct: false, matches: !!resources.packedSurface };
+    }
+    const pack = await gpu.compute(['common', 'records', 'grid', 'block', 'surfpack', 'surfblur'], 'blur_and_store');
+    const [width, height, depth] = surfaceSize;
+    const packedSurface = gpu.buffer('reference surface', width * height * depth * 2);
+    const reference = gpu.device.createTexture({
+      size: surfaceSize,
+      dimension: '3d',
+      format: 'r16float',
+      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
+    });
+    const encoder = gpu.device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    gpu.runIndirect(
+      pass,
+      pack,
+      {
+        ...resources,
+        packedSurface,
+        densityIn: resources.surfaceScratch,
+        densityOut: resources.surfaceDensity,
+      },
+      resources.blockArgs,
+    );
+    pass.end();
+    encoder.copyBufferToTexture(
+      { buffer: packedSurface, bytesPerRow: width * 2, rowsPerImage: height },
+      { texture: reference },
+      [Math.min(sim.gridSize[0] * 2 + 8, width), height, depth],
+    );
+    gpu.device.queue.submit([encoder.finish()]);
+    const actual = new Uint32Array((await readTexture(surfaceTexture, 2)).bytes);
+    const expected = new Uint32Array((await readTexture(reference, 2)).bytes);
+    packedSurface.destroy();
+    reference.destroy();
+    return { direct: true, matches: !resources.packedSurface && actual.every((word, i) => word === expected[i]) };
+  });
+  report(
+    surface.matches && !(packed && surface.direct),
+    'Surface',
+    surface.direct ? 'direct vs packed' : 'packed fallback',
+  );
   report(errors.length === 0, 'Errors', errors[0] ?? 'none');
 } finally {
   await browser?.close();

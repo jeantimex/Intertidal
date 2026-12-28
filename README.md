@@ -1037,4 +1037,6 @@ If it helps your own work, a link back or a citation is very welcome. GitHub sho
 
 **SPH.** The solver follows the method of [Fluid-Sim](https://github.com/SebLague/Fluid-Sim) by Sebastian Lague (MIT license): two densities, looking ahead, and sorting by cell. The walls, the coupling to the grid and the waves were added here.
 
+**WebGPU performance.** Thanks to [Kyle McDonald](https://github.com/kylemcdonald) for suggesting and [demonstrating](https://github.com/kylemcdonald/Intertidal/tree/fast-ultra) how to write the water surface directly to a 3D texture. This saves GPU memory and speeds up surface reconstruction on supported devices.
+
 **Inspiration.** The idea for this project came from a water simulation by [@tuzuminami](https://x.com/tuzuminami), shared in [this post](https://x.com/tuzuminami/status/2136673791803543788). Thank you!

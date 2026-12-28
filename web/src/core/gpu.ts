@@ -95,6 +95,8 @@ export class Gpu {
   readonly device: GPUDevice;
   /** Whether the GPU can measure time. */
   readonly timestamps: boolean;
+  /** Whether a compute shader can write the r16float surface texture directly. */
+  readonly directSurface: boolean;
 
   /** A number for every resource, to tell bind groups apart. */
   private readonly resourceIds = new WeakMap<object, number>();
@@ -119,6 +121,7 @@ export class Gpu {
   private constructor(device: GPUDevice) {
     this.device = device;
     this.timestamps = device.features.has('timestamp-query');
+    this.directSurface = device.features.has('texture-formats-tier1');
   }
 
   /** Ask the browser for a graphics card. Throws an error that can be shown to the user when there is none. */
@@ -137,7 +140,9 @@ export class Gpu {
     const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
     return new Gpu(
       await adapter.requestDevice({
-        requiredFeatures: adapter.features.has('timestamp-query') ? ['timestamp-query'] : [],
+        requiredFeatures: (['timestamp-query', 'texture-formats-tier1'] as const).filter((feature) =>
+          adapter.features.has(feature),
+        ),
         requiredLimits: { maxBufferSize, maxStorageBufferBindingSize },
       }),
     );
@@ -219,7 +224,8 @@ export class Gpu {
       } else if (type === 'sampler') {
         entry.sampler = {};
       } else if (type!.startsWith('texture_storage_3d')) {
-        entry.storageTexture = { format: 'rgba16float', viewDimension: '3d' };
+        const format = type!.startsWith('texture_storage_3d<r16float,') ? 'r16float' : 'rgba16float';
+        entry.storageTexture = { format, viewDimension: '3d' };
       } else {
         entry.texture = {
           sampleType: UNFILTERABLE.has(name!) ? 'unfilterable-float' : 'float',

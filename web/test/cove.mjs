@@ -19,6 +19,28 @@ const prefix = solver ? detail + '-' + solver : detail;
 const width = 1280;
 const height = 720;
 
+// In black Clay, a bright core wider than a pixel marks a visible cap.
+// Check for a collar of foam seven pixels out on all sides at 720p.
+function capCoverage(clay) {
+  const reach = 7;
+  const neighbors = [4, -4, 4 * width, -4 * width];
+  const collar = neighbors.map((offset) => offset * reach);
+  let cores = 0;
+  let inside = 0;
+  for (let y = reach; y < height - reach; y++) {
+    for (let x = reach; x < width - reach; x++) {
+      const i = 4 * (y * width + x);
+      if (clay[i] > 160 && neighbors.every((offset) => clay[i + offset] > 160)) {
+        cores++;
+        if (collar.every((offset) => clay[i + offset] > 80)) {
+          inside++;
+        }
+      }
+    }
+  }
+  return { cores, inside };
+}
+
 // Count colours over the lower half of the image. The wave and individual
 // bubbles need room to move, while clear water and foam must both be present.
 function coverage(data, clay) {
@@ -46,7 +68,13 @@ function coverage(data, clay) {
       }
     }
   }
-  return { relief, black: black / water, water: (water * 2) / (width * height), foam: (foam * 2) / (width * height) };
+  return {
+    ...capCoverage(clay),
+    relief,
+    black: black / water,
+    water: (water * 2) / (width * height),
+    foam: (foam * 2) / (width * height),
+  };
 }
 
 try {
@@ -99,6 +127,9 @@ try {
     metrics.push(coverage(session.blocks.get(name), session.blocks.get(clay)));
   }
   console.table(metrics);
+  const cores = metrics.reduce((sum, m) => sum + m.cores, 0);
+  const inside = metrics.reduce((sum, m) => sum + m.inside, 0);
+  assert.ok(inside > 0.75 * cores, 'Large bubbles should sit inside the foam');
   console.log('Screenshots in ' + folder);
   assert.ok(
     metrics.every((sample) => sample.water > 0.08),

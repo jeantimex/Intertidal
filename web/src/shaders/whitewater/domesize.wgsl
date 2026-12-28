@@ -11,6 +11,12 @@
 /// so that foam can find the bubbles it touches without a search.
 const SPOTS = 3u;
 
+/// Stable relative size of a Cove cap. Its neighbours move with the same particle.
+fn cove_cap_size(id: u32) -> f32 {
+  let u = max(0.0, (hash1(id ^ 0x3cd7u) - 0.946) / 0.054);
+  return u * u * u * u * u;
+}
+
 /// Room a foam particle takes up, as a radius in metres: that of its large bubble, or half the distance between clusters
 /// in a closed layer. On calm water foam may pile up, so there it is less. More particles in the pool each stand for less
 /// foam and sit closer.

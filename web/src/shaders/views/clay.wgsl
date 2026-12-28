@@ -14,7 +14,7 @@ fn view_clay(s: Surf) -> vec3f {
       return vec3f(background);
     }
     let light = clay_light(s.foamNormal);
-    let film = 0.27 * mix(1.0, light, 0.70);
+    let film = 0.24 * mix(1.0, light, 0.94);
     let cap = 0.36 * light;
     return vec3f(mix(background, mix(film, cap, s.dome) * foam_contact(s), mask));
   }

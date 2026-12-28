@@ -42,13 +42,17 @@ fn bubble_shade(s: Surf) -> f32 {
 /// In the close view a cap reveals the water or deeper layers of foam.
 /// Its thin wall reflects the sky at grazing angles and scatters light on the far side.
 fn cove_foam(s: Surf, water: vec3f, thickness: f32, sunVisibility: f32) -> vec3f {
-  let layers = smooth_ramp(1.15, 5.4, mix(s.foamDensity, s.foamWide, 0.72));
-  let film = mix(0.29, 0.73, layers) * (0.84 + 0.20 * s.cellHeight);
-  let foamAlpha = s.sheetOpacity * film * (1.0 - s.dome * mix(0.79, 0.48, layers));
   let n = normalize(mix(s.normal, s.sheetNormal, 0.80));
-  // At a grazing angle more of the film lies along the sight line.
+  // A thin film transmits the water colour. Stacked layers and oblique
+  // views increase the distance light travels through the foam.
+  let density = mix(s.foamDensity, s.foamWide, 0.76);
   let grazing = 1.0 - smooth_ramp(0.08, 0.52, -dot(n, s.rayDirection));
-  let light = foam_light(n, sunVisibility) * (0.94 + 0.81 * grazing);
+  // A coarser grid spreads a patch over more pixels, lowering peak density.
+  let coarse = smooth_ramp(0.012, 0.020, params.dx);
+  let layers = smooth_ramp(0.94, 4.65, density * (1.0 + 0.46 * grazing) * (1.0 + 0.14 * coarse));
+  let film = mix(0.235 + 0.075 * coarse, 0.85, layers) * (0.89 + 0.11 * s.cellHeight);
+  let foamAlpha = s.sheetOpacity * film * (1.0 - s.dome * mix(0.87, 0.48, layers));
+  let light = foam_light(n, sunVisibility) * (0.92 + 0.78 * grazing + 0.28 * layers);
   let foamColor = foam_tint(0.40 + 0.91 * thickness) * light;
   let fine = mix(1.0, clamp(0.94 + 0.27 * s.bump + 0.18 * s.rim, 0.45, 1.4), s.isCell);
   let body = mix(water, foamColor * fine, foamAlpha);

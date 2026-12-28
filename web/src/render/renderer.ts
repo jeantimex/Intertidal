@@ -492,15 +492,16 @@ export class Renderer {
     const hasWhitewater = !preview && this.hasWhitewater;
     if (hasWhitewater) {
       this.pass(encoder, pipelines.foam!, sprites, ['foam'], { indirect: [drawArgs, FOAM_ARGS] });
-      this.pass(encoder, pipelines.domes!, sprites, ['domes'], {
-        depth: 'domesDepth',
-        indirect: [drawArgs, DOMES_ARGS],
-      });
 
       // A wide blur of the foam tells a single speck from the middle of a thick sheet
       this.pass(encoder, pipelines.shrinkFoam!, { ...common, src: target('foam') }, ['foamWide0']);
       this.pass(encoder, pipelines.blurFoamX!, { ...common, src: target('foamWide0') }, ['foamWide1']);
       this.pass(encoder, pipelines.blurFoamY!, { ...common, src: target('foamWide1') }, ['foamWide0']);
+
+      this.pass(encoder, pipelines.domes!, { ...sprites, foamWideTexture: target('foamWide0') }, ['domes'], {
+        depth: 'domesDepth',
+        indirect: [drawArgs, DOMES_ARGS],
+      });
     }
 
     // Everything together

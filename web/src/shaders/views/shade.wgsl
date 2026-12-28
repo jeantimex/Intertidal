@@ -37,7 +37,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   if (COVE && isNear && inside_box(position.xy)) {
     // Bridge small gaps in a patch, but cap the broad contribution so
     // a stretched channel can still expose water.
-    let layer = mix(foamDensity, min(foamWide, 1.32), 0.49);
+    let layer = mix(foamDensity, min(foamWide, 1.24), 0.43);
     let specks = smooth_ramp(0.72, 0.94, foam.a) * smooth_ramp(0.34, 0.73, foamWide);
     opacity = max(smooth_ramp(0.56, 0.76, layer), specks) * select(0.12, 1.0, isWater);
   } else if (isNear && foamDensity > 0.02) {
@@ -138,7 +138,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
 
   if (COVE) {
     let small = smooth_ramp(0.48, 1.6, -bubble.w);
-    foamNormal = normalize(mix(sheetNormal, bubble.xyz, 0.54 * small * isCell));
+    foamNormal = normalize(mix(sheetNormal, bubble.xyz, 0.78 * small * isCell));
   }
 
   // Larger bubbles fade in between a radius of 0.8 and 4 pixels.

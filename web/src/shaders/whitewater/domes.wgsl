@@ -27,6 +27,9 @@
 /// Foam per area on the flat map, 1 = one closed layer (raft.wgsl).
 @group(0) @binding(4) var<storage, read> foamLayers: array<f32>;
 
+/// Smoothed coverage of the visible film, including gaps between patches.
+@group(0) @binding(5) var foamWideTexture: texture_2d<f32>;
+
 /// Distance from the middle of a cluster to its edge, in radii of a bubble of average size.
 const CLUSTER_REACH = 3.9;
 
@@ -68,6 +71,19 @@ fn ray_offset_squared(centre: vec3f, ray: vec3f, along: f32) -> f32 {
   return select(dot(centre, centre) - along * along, dot(offset, offset), COVE);
 }
 
+// A large cap needs a collar of foam on every side. Probe beyond its rim
+// so it shrinks before it crosses the edge of a patch or a hole in the film.
+fn cap_support(projected: vec3f, radius: f32) -> f32 {
+  let reach = vec2f(1.80 * radius / (projected.z * view.pixelSize), 0);
+  let offsets = array(reach, -reach, reach.yx, -reach.yx);
+  var cover = 1.0;
+  for (var i = 0; i < 4; i++) {
+    let uv = (projected.xy + offsets[i]) / view.resolution;
+    cover = min(cover, textureSampleLevel(foamWideTexture, linearSampler, uv, 0.0).r);
+  }
+  return smooth_ramp(0.28, 1.0, cover);
+}
+
 /// One corner of the square that covers a bubble or cluster. It also seats them on the drawn surface.
 @vertex
 fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> VertexOut {
@@ -95,13 +111,14 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   let fine = fine_radius() * (0.75 + 0.45 * hash1(id ^ 0x2c1bu)) * clamp(0.4 + 1.5 * particle.life, 0.0, 1.0);
   var single = dome_radius(particle.bits, particle.life) * company;
   if (COVE) {
-    // A few millimetre-scale bubbles among many smaller ones. The radius stays
-    // attached to a particle as it moves, tapering as it drains or loses contact.
-    let pick = hash1(id ^ 0x3cd7u);
-    let u = max(0.0, (pick - 0.77) / 0.23);
-    let bead = 0.00228 * params.bubbleSize * u * u * u * u * u * smooth_ramp(0.0, 0.55, particle.life);
-    let support = smooth_ramp(0.05, 0.37, layers) * mix(1.0, 0.52, smooth_ramp(0.48, 1.27, layers));
-    single = max(single, bead) * support;
+    // Density attenuates a cap after its size is chosen. Changing the
+    // cutoff before the fifth power makes entire groups pop in and out.
+    let bead = 0.00275 * params.bubbleSize * cove_cap_size(id) * smooth_ramp(0.0, 0.55, particle.life);
+    let crowd = smooth_ramp(0.48, 1.35, layers);
+    single = max(single, bead * (1.0 - 0.44 * crowd)) * smooth_ramp(0.05, 0.32, layers);
+    if (single >= fine) {
+      single *= cap_support(projected, single);
+    }
   }
   let isCluster = single < 1.0 * fine;
   var radius = select(single, fine, isCluster);
@@ -142,6 +159,11 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
     up = normalize(normal * -sign(dot(normal, rayDir)) + 1e-12);
   }
 
+  if (COVE && !isCluster) {
+    // The group follows the mean slope, not every subpixel ripple.
+    up = normalize(mix(vec3f(0, 0, 1), up, 0.55 * smooth_ramp(0.0, 0.55, up.z)));
+  }
+
   // Sink it into the water, along that slope. Large bubbles float as flat domes, fine ones are nearly whole balls.
   let centre = surfacePoint - up * (select(dome_sink(), 0.22, isCluster) * radius);
   let projectedCentre = project_point(centre);
@@ -154,10 +176,13 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   out.fine = select(fine, radius, isCluster);
   out.turn = vec2f(cos(angle), sin(angle));
 
+  // A second cap can extend nearly three radii from the centre. Keep
+  // the slope probe local even when the quad covers a larger group.
+  let extent = select(reach, 2.90, COVE && !isCluster);
   // The square is a little larger than the ball: perspective stretches a sphere, and its edge must not be cut.
   out.position =
     vec4f(
-      (projectedCentre.xy + uv * (radiusPixels * reach * 1.08 + 1.0)) / view.resolution * vec2f(2, -2) + vec2f(-1, 1),
+      (projectedCentre.xy + uv * (radiusPixels * extent * 1.08 + 1.0)) / view.resolution * vec2f(2, -2) + vec2f(-1, 1),
       0.5,
       1.0,
     );
@@ -205,6 +230,19 @@ fn packed_bubbles(point: vec2f, inner: f32, outer: f32, seed: u32) -> Packed {
   return best;
 }
 
+// Test a cap against the water plane. A miss has zero radius.
+fn hit_cap(centre: vec3f, radius: f32, up: vec3f, ray: vec3f, surface: f32) -> Out {
+  let along = dot(centre, ray);
+  let chord = radius * radius - ray_offset_squared(centre, ray, along);
+  let distance = along - sqrt(max(chord, 0.0));
+  let offset = ray * distance - centre;
+  if (chord > 0.0 && dot(offset, up) > dome_sink() * radius && distance <= surface + 0.5 * radius) {
+    // Pull the cap forward in the depth buffer to displace the fine film.
+    return Out(vec4f(offset / radius, radius / (distance * view.pixelSize)), (distance - 1.2 * radius) / 60.0);
+  }
+  return Out(vec4f(0), 1.0);
+}
+
 /// A large bubble is intersected exactly. Around it, and in clusters, fine bubbles are packed on the plane of the water.
 @fragment
 fn fs(in: VertexOut) -> Out {
@@ -217,23 +255,29 @@ fn fs(in: VertexOut) -> Out {
   let middle = in.sphere.xyz + in.up * select(dome_sink() * radius, 0.0, isCluster);
 
   if (!isCluster) {
-    // `along` is the distance on the ray to the point nearest the centre. By Pythagoras, `halfChordSquared` is how far
-    // the surface is from there, squared. Below zero the ray misses.
-    let along = dot(in.sphere.xyz, rayDir);
-    let halfChordSquared = radius * radius - ray_offset_squared(in.sphere.xyz, rayDir, along);
-    let hitDistance = along - sqrt(max(halfChordSquared, 0.0));
-
-    // Only the part above the water shows. Ripples would let the underside through here and there, and then it would look
-    // like a ball lying on the water, so the plane of the water cuts it off as well.
-    let isAbove = dot(rayDir * hitDistance - middle, in.up) > 0.0;
-
-    // It shoulders the fine ones in front of it aside: it counts as nearer than it is. Depth is scaled to 60 m.
-    if (halfChordSquared > 0.0 && isAbove && hitDistance <= surfaceDistance + 0.5 * radius) {
-      return
-        Out(
-          vec4f((rayDir * hitDistance - in.sphere.xyz) / radius, radius / (hitDistance * view.pixelSize)),
-          (hitDistance - 1.2 * radius) / 60.0,
-        );
+    var cap = hit_cap(in.sphere.xyz, radius, in.up, rayDir, surfaceDistance);
+    if (COVE) {
+      // A few neighbours share the particle's motion. Keep their orientation
+      // in the tangent plane independent of the camera and stable for life.
+      let tangent = normalize(cross(in.up, vec3f(0, 1, 0)) + 1e-6);
+      let bitangent = cross(in.up, tangent);
+      var direction = tangent * in.turn.x + bitangent * in.turn.y;
+      let count = 1u + u32(hash1(in.seed ^ 0x81abu) * 4.0);
+      for (var i = 0u; i < count; i++) {
+        let seed = in.seed ^ (0x7f35u + i * 3u);
+        let r = radius * mix(0.52, 0.95, hash1(seed));
+        let centre = middle + direction * (radius + r) - in.up * dome_sink() * r;
+        let neighbour = hit_cap(centre, r, in.up, rayDir, surfaceDistance);
+        if (neighbour.z < cap.z) {
+          cap = neighbour;
+        }
+        // Uneven spacing keeps groups from forming regular rings.
+        let cosine = mix(-0.35, 0.48, hash1(seed + 1u));
+        direction = direction * cosine + cross(in.up, direction) * sqrt(1.0 - cosine * cosine);
+      }
+    }
+    if (cap.n.w > 0.0) {
+      return cap;
     }
   }
 
@@ -248,6 +292,11 @@ fn fs(in: VertexOut) -> Out {
   let hitDistance = -dot(middle, in.up) / facing;
   let offset = rayDir * hitDistance - middle;
   let cell = BEAD_CELL * params.bubbleSize * select(1.0, 1.66, COVE);
+  // Outside the collar, the wider quad only exists for the caps tested above.
+  let limit = COLLAR_REACH * radius + 1.04 * cell;
+  if (COVE && !isCluster && dot(offset, offset) > limit * limit) {
+    discard;
+  }
   let point = vec2f(dot(offset, axisX), dot(offset, axisY)) / cell;
 
   // A cluster is a round patch. A large bubble wears a collar: the fine bubbles touch the circle where the cap meets the film.

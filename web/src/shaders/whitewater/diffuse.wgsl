@@ -216,12 +216,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   } else if (kind == 1u) {
     // --- Foam: drifts on the surface ---
 
-    var flow = sample_velocity(particle.position, particle.velocity);
-    if (COVE_FOAM && previousKind == 1u) {
-      // Foam riding high on the surface retains more of its momentum.
-      let coupling = smooth_ramp(0.08, 0.40, fill);
-      flow = mix(flow, particle.velocity, exp(-longDt * mix(14.0, 70.0, coupling)));
-    }
+    let flow = sample_velocity(particle.position, particle.velocity);
 
     // Spray that has just landed leaves only a brief speck of foam.
     if (previousKind == 0u) {
@@ -305,10 +300,24 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     let away = elbow(particle.position, contact_radius(particle.bits, particle.life)) * 16.0;
     drift += vec3f(away * min(1.0, 0.15 / max(length(away), 1e-6)), 0.0);
 
-    // Move with the water for this step, and by the slow forces for two. Only the water's velocity is kept, because
-    // the plain steps in between must not repeat the slow forces.
-    particle.velocity = flow;
-    particle.position += flow * dt + (drift - flow) * longDt;
+    if (COVE_FOAM) {
+      // Carry the full drift through the intervening step. Applying both
+      // steps of lateral motion at once makes caps lurch every other frame.
+      if (previousKind == 1u) {
+        let coupling = smooth_ramp(0.08, 0.40, fill);
+        // Large caps average lateral impulses over a longer interval.
+        // Keep their vertical response fast enough to follow the surface.
+        let rate = mix(14.0, 70.0, coupling);
+        let inertia = smooth_ramp(0.12, 0.60, cove_cap_size(id));
+        let lateral = rate * mix(1.0, 0.42, inertia);
+        drift = mix(drift, particle.velocity, exp(-longDt * vec3f(lateral, lateral, rate)));
+      }
+      particle.velocity = drift;
+      particle.position += drift * dt;
+    } else {
+      particle.velocity = flow;
+      particle.position += flow * dt + (drift - flow) * longDt;
+    }
 
     // Foam only dies at the surface: a raft drains slowly, a thin film tears. Foam on top of foam goes first, which
     // leaves about one layer of bubbles that light gets through. The numbers are how much life is used up per second.

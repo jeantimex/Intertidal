@@ -32,6 +32,32 @@ fn pressures(density: vec2f) -> vec2f {
   return params.stiffness * params.stiffness * vec2f(max(excess, excess * PULL), density.y * NEAR_STIFFNESS);
 }
 
+struct Forces {
+  push: vec3f,
+  drag: vec3f,
+  neighbours: u32,
+}
+
+fn interact(
+  j: u32,
+  offset: vec3f,
+  distanceSquared: f32,
+  invSupport: f32,
+  velocity: vec3f,
+  pressure: vec2f,
+  forces: ptr<function, Forces>,
+) {
+  let q = sqrt(distanceSquared);
+  let direction = offset * invSupport / max(q, 1e-4);
+
+  // Both particles use the mean of their two pressures, so they push each other equally hard.
+  let other = sphDensities[j].xy;
+  let pairPressure = 0.5 * (pressure + pressures(other)) / max(other, vec2f(0.05));
+  (*forces).push += direction * dot(pairPressure, weight_slopes(q));
+  (*forces).drag += (sphSortedVelocities[j].xyz - velocity) * viscosity_weight(q);
+  (*forces).neighbours++;
+}
+
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = list_index(id);
@@ -58,9 +84,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   // ---- Neighbours ----
 
-  var push = vec3f(0);
-  var drag = vec3f(0);
-  var neighbours = 0u;
+  var forces: Forces;
   for (var y = low.y; y <= high.y; y++) {
     for (var x = low.x; x <= high.x; x++) {
       let bins = column_range(inCells, x, y);
@@ -77,43 +101,33 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         start = sphBins[first - 1u];
       }
 
-      // Where to go on searching after the particles that have a bit of their own.
-      var next = start + 31u;
-      var end = 0u;
-      if (bits >= 0x80000000u) {
-        end = min(sphBins[bin_index(vec3i(x, y, bins.y))], start + MAX_STRETCH);
-        bits &= 0x7fffffffu;
-      }
-
-      while (bits != 0u || next < end) {
-        var j = next;
-        if (bits != 0u) {
-          j = start + firstTrailingBit(bits);
-          bits &= bits - 1u;
-        } else {
-          next++;
-        }
+      // Each low bit is a distinct neighbour already verified by the density pass.
+      let overflow = bits >= 0x80000000u;
+      bits &= 0x7fffffffu;
+      while (bits != 0u) {
+        let j = start + firstTrailingBit(bits);
+        bits &= bits - 1u;
         let offset = ahead - sortedParticles[j].position;
         let distanceSquared = dot(offset, offset) * invSupport * invSupport;
-        if (distanceSquared >= 1.0 || j == i) {
-          continue;
+        interact(j, offset, distanceSquared, invSupport, velocity, pressure, &forces);
+      }
+      // The high bit covers the entire tail of a crowded column. Only here do we need to test again.
+      if (overflow) {
+        let end = min(sphBins[bin_index(vec3i(x, y, bins.y))], start + MAX_STRETCH);
+        for (var j = start + 31u; j < end; j++) {
+          let offset = ahead - sortedParticles[j].position;
+          let distanceSquared = dot(offset, offset) * invSupport * invSupport;
+          if (j != i && distanceSquared < 1.0) {
+            interact(j, offset, distanceSquared, invSupport, velocity, pressure, &forces);
+          }
         }
-        let q = sqrt(distanceSquared);
-        let direction = offset * invSupport / max(q, 1e-4);
-
-        // Both particles use the mean of their two pressures, so they push each other equally hard.
-        let other = sphDensities[j].xy;
-        let pairPressure = 0.5 * (pressure + pressures(other)) / max(other, vec2f(0.05));
-        push += direction * dot(pairPressure, weight_slopes(q));
-
-        drag += (sphSortedVelocities[j].xyz - velocity) * viscosity_weight(q);
-        neighbours++;
       }
     }
   }
 
   // ---- Wall ----
 
+  var push = forces.push;
   // Behind the wall there might as well be water of the same pressure. It only ever pushes.
   let wallQ = density.z * invSupport;
   var normal = vec3f(0);
@@ -128,10 +142,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // near that.
   var kick = push * (invSupport / max(density.x, 0.05) * dt);
   kick *= min(1.0, 1.0 / max(length(kick), 1e-6));
-  var newVelocity = velocity + kick + drag * min(params.viscosity * dt, 0.5);
+  var newVelocity = velocity + kick + forces.drag * min(params.viscosity * dt, 0.5);
 
   // Drops on their own feel the air a little.
-  if (neighbours < 8u) {
+  if (forces.neighbours < 8u) {
     newVelocity *= 1.0 - 0.75 * dt;
   }
 

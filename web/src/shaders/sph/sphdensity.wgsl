@@ -49,15 +49,20 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       let end = min(sphBins[bin_index(vec3i(x, y, bins.y))], j + MAX_STRETCH);
       let start = j;
       var bits = 0u;
-      for (; j < end; j++) {
-        let offset = sortedParticles[j].position - position;
-        let distanceSquared = dot(offset, offset) * invSupport * invSupport;
-        if (distanceSquared < 1.0) {
-          bits |= 1u << min(j - start, 31u);
-          // The particle counts itself, too.
-          let q = sqrt(distanceSquared);
-          density += density_weight(q);
-          near += near_weight(q);
+      // Four independent reads per iteration, still accumulating in particle order.
+      // Repeat the last valid read in a short group, but never count it twice.
+      for (; j < end; j += 4u) {
+        for (var lane = 0u; lane < 4u; lane++) {
+          let k = j + lane;
+          let offset = sortedParticles[min(k, end - 1u)].position - position;
+          let distanceSquared = dot(offset, offset) * invSupport * invSupport;
+          if (k < end && distanceSquared < 1.0) {
+            // A particle contributes to its own density but cannot push itself.
+            bits |= select(0u, 1u << min(k - start, 31u), k != i);
+            let q = sqrt(distanceSquared);
+            density += density_weight(q);
+            near += near_weight(q);
+          }
         }
       }
       sphNeighbours[neighbour_index(i, vec2i(x, y) - cell.xy)] = bits;

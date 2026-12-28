@@ -601,6 +601,60 @@ try {
     'Surface',
     surface.direct ? 'direct vs packed' : 'packed fallback',
   );
+  if (sph) {
+    // A short final group of four, with the only moving neighbour beyond the 31 individual bits.
+    const crowded = await page.evaluate(async () => {
+      const { gpu, sim } = app;
+      const { device } = gpu;
+      const count = 35;
+      const cell = 10;
+      const [nx, , nz] = sim.gridSize;
+      const centre = (cell + 0.5) * sim.quality.dx;
+      const positions = new Float32Array(4 * count);
+      for (let i = 0; i < count; i++) {
+        positions.set([centre, centre, centre], 4 * i);
+      }
+      const bins = new Uint32Array(sim.resources.sphBins.size / 4);
+      bins.fill(count, (cell * nx + cell) * nz + cell);
+      const buffers = {};
+      for (const name of [
+        'sortedParticles',
+        'sphSortedVelocities',
+        'sphDensities',
+        'sphNeighbours',
+        'particles',
+        'sphVelocities',
+      ]) {
+        buffers[name] = gpu.buffer(name, 128 * (name === 'sphNeighbours' ? 36 : 16));
+      }
+      buffers.sphBins = gpu.buffer('bins', bins.byteLength);
+      buffers.solidDistance = gpu.buffer('empty box', sim.resources.solidDistance.size);
+      device.queue.writeBuffer(buffers.solidDistance, 0, new Float32Array(buffers.solidDistance.size / 4).fill(1));
+      device.queue.writeBuffer(buffers.sphBins, 0, bins);
+      device.queue.writeBuffer(buffers.sortedParticles, 0, positions);
+      device.queue.writeBuffer(buffers.sphSortedVelocities, (count - 1) * 16, new Float32Array([1]));
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      for (const kernel of [sim.kernels.sphDensity, sim.kernels.sphPressure]) {
+        gpu.run(pass, kernel, { ...sim.resources, ...buffers }, [128]);
+      }
+      pass.end();
+      const result = device.createBuffer({ size: 12, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      encoder.copyBufferToBuffer(buffers.sphNeighbours, 4 * 4, result, 0, 4);
+      encoder.copyBufferToBuffer(buffers.sphDensities, 0, result, 4, 4);
+      encoder.copyBufferToBuffer(buffers.sphVelocities, 0, result, 8, 4);
+      device.queue.submit([encoder.finish()]);
+      await result.mapAsync(GPUMapMode.READ);
+      const bytes = result.getMappedRange();
+      const mask = new Uint32Array(bytes)[0];
+      const [, density, speed] = new Float32Array(bytes);
+      result.destroy();
+      Object.values(buffers).forEach((buffer) => buffer.destroy());
+      const expected = (count * 2.3873 * 0.125) / (0.8575 ** 3 * 1.06);
+      return mask === 0xfffffffe && Math.abs(density - expected) < 1e-4 && speed > 0;
+    });
+    report(crowded, 'SPH neighbours', 'self density, short group and overflow viscosity');
+  }
   report(errors.length === 0, 'Errors', errors[0] ?? 'none');
 } finally {
   await browser?.close();

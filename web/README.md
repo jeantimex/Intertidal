@@ -27,7 +27,7 @@ Needs a browser with WebGPU. It starts with the adaptive solver, **Detail** Medi
 | Drag the divider | In any view but Beauty: compare Beauty (left) with that view (right); double-click to centre |
 | Space, `R`, `C`, `S`, `H` | Pause, restart, reset camera, open or close the settings, hide everything |
 
-The panel also switches between the liquid solvers (PIC/APIC, its faster adaptive variant, and SPH) and tunes the water (color, clarity, PIC to APIC, or stiffness and viscosity with SPH), the sun (direction, height, strength, or a day cycle), and how whitewater forms and looks. **Wave size** 0 is a calm sea with drifting foam. Double-click a row to put its default back; changed values are tinted.
+The panel also switches between the liquid solvers (PIC/APIC, its faster adaptive variant, and SPH) and tunes the water (color, transparency, PIC to APIC, or stiffness and viscosity with SPH), the sun (direction, height, strength, or a day cycle), and how whitewater forms and looks. A low **Wave size** gives a calm sea with drifting foam, and 0 clear water. Double-click a row to put its default back; changed values are tinted.
 
 ## How it works
 

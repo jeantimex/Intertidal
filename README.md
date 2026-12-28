@@ -482,7 +482,7 @@ else:
 
 Every life between the shortest and 9 is equally likely. With one fixed lifetime a whole patch would vanish at once.
 
-**Foam from the open sea.** Inside the wave band of [section 5](#5-making-waves) the rule above is switched off. There a second, much simpler source lets foam drift in from outside the box, in a lacy pattern made from noise. With small waves it also lays down some old foam: threads along the borders of slowly wandering cells about 10 cm wide (Worley 1996). The smaller the waves, the fewer places have any, and without waves both sources are shut. Foam is what waves leave behind.
+**Foam from the open sea.** Inside the wave band of [section 5](#5-making-waves) the rule above is switched off. There a second, much simpler source lets foam drift in from outside the box, in a lacy pattern made from noise. With small waves it also lays down some old foam: threads along the borders of slowly wandering cells about 10 cm wide (Worley 1996), and small islands, 1 to 3 cm wide, in the open holes between them ([`threads.wgsl`](web/src/shaders/whitewater/threads.wgsl)). The smaller the waves, the fewer places have any, and without waves both sources are shut. Foam is what waves leave behind.
 
 **Storage.** New particles go into a ring buffer and replace the oldest. There is no list of free slots to manage.
 
@@ -586,9 +586,11 @@ $`G_\sigma`$ is a Gaussian blur with $`\sigma = 36`$ mm, and $`U`$ is in m²/s.
 
 The first term is *contact*. Bubbles that touch hold on to each other, so up to about half a layer the potential falls and specks close up. Beyond that it rises and pushes crowds apart. Between the two, foam separates into rafts of about one layer with open water around them, much as oil and water part, and the rafts get round, crisp edges.
 
-The second term gathers foam over a wider range: every speck drifts towards the centre of the foam within about 10 cm. For a Gaussian neighbourhood of density $`\rho`$ that centre lies at a distance of $`\sigma^2\,\nabla \ln(G_\sigma * \rho)`$, so no neighbour search is needed. Because of the logarithm only *relative* differences count, and sparse specks gather as readily as dense foam. Waves keep tearing the rafts apart, and the result is a net. On a calm sea nothing tears them, so there the pull is up to 88 % weaker, and so is the falling part of the first term by up to 70 %, or every net would shrink to round blobs.
+The second term gathers foam over a wider range: every speck drifts towards the centre of the foam within about 10 cm. For a Gaussian neighbourhood of density $`\rho`$ that centre lies at a distance of $`\sigma^2\,\nabla \ln(G_\sigma * \rho)`$, so no neighbour search is needed. Because of the logarithm only *relative* differences count, and sparse specks gather as readily as dense foam. Waves keep tearing the rafts apart, and the result is a net. On a calm sea nothing tears them, and with this potential every net would shrink to round blobs.
 
-In a wide, even area the balance tips at $`r \approx 1.1`$. The speed from both terms is limited to 0.32 m/s. Larger bubbles follow them 1.8 times as strongly as fine foam. Try the *Cohesion* slider.
+So as the waves get smaller, $`U`$ is blended into another potential. The pull is 65 % weaker in it, crowding pushes much more softly, and foam is drawn towards the middle of the nearest thread or island ([`threads.wgsl`](web/src/shaders/whitewater/threads.wgsl)). Pull and push balance in a rounded ridge: foam is thickest along the middle of a thread and thins out towards its edges.
+
+In a wide, even area the balance tips at $`r \approx 1.1`$. The speed from both terms is limited to 0.32 m/s. Try the *Cohesion* slider.
 
 **Jitter.** A small random walk. Its steps shrink with $`\sqrt{\Delta t}`$, so it spreads foam equally at any time step. In loose foam its diffusion coefficient is about $`2.5\times10^{-6}`$ m²/s.
 
@@ -600,7 +602,7 @@ In a wide, even area the balance tips at $`r \approx 1.1`$. The speed from both 
 
 So a large bubble hardly moves, and the fine ones arrange themselves in a ring around it. This is what packs foam into an even, closed sheet.
 
-**Large bubbles need rest.** One foam particle in seven may become a single larger bubble ([section 8](#8-drawing-the-whitewater)), but not at any time. Each particle remembers in six bits how long the water around it has been quiet. In churning water this *rest* falls to zero within a fraction of a second, and in quiet water it takes three seconds to fill up. The radius of a large bubble is multiplied by it. In a crash there is only fine froth, and the big bubbles appear afterwards, while the foam lies still.
+**Large bubbles need rest.** At Medium about one foam particle in twenty may become a single larger bubble ([section 8](#8-drawing-the-whitewater)), but not at any time. Each particle remembers in six bits how long the water around it has been quiet. In churning water this *rest* falls to zero within a fraction of a second, and in quiet water it takes three seconds to fill up. The radius of a large bubble is multiplied by it. In a crash there is only fine froth, and the big bubbles appear afterwards, while the foam lies still.
 
 **Rafts are calmer.** Where foam is dense it acts like a skin. With $`H = S(0.10,\,0.9;\,r)`$, swirl is reduced by up to 60 % and jitter by up to 90 %.
 
@@ -618,7 +620,7 @@ Life is a stock that is used up at a rate that depends on the state:
 | Loose foam | 1.9 | A thin film tears |
 | Every layer on top of the first | + 1.8 | What lies on top drains first |
 
-Between raft and loose, the rate is blended with $`H`$. This creates a useful feedback. Where a sheet gets thin, $`r`$ falls, foam there dies faster, and the hole grows. Sheets therefore **tear into holes and threads** and do not simply fade, which is how real foam ends. The last row keeps rafts close to a single layer, thin enough for light to pass.
+Between raft and loose, the rate is blended with $`H`$. This creates a useful feedback. Where a sheet gets thin, $`r`$ falls, foam there dies faster, and the hole grows. Sheets therefore **tear into holes and threads** and do not simply fade, which is how real foam ends. The last row keeps rafts close to a single layer, thin enough for light to pass. On a calm sea it is up to 80 % smaller, so that foam can pile up along the middle of the threads.
 
 A large bubble also shrinks as its life runs out, so it never blinks away at full size.
 
@@ -677,15 +679,15 @@ A bubble is air inside something denser. Light that meets its wall at a steep en
 
 **From afar** *([`foam.wgsl`](web/src/shaders/whitewater/foam.wgsl))* single bubbles are smaller than a pixel. Each particle adds a soft, wide and faint spot to an image of foam thickness, so neighbours melt into sheets with round edges. A second channel keeps a tiny sharp dome per particle and gives the sheet its grain.
 
-**Close up** *([`domes.wgsl`](web/src/shaders/whitewater/domes.wgsl), [`domesize.wgsl`](web/src/shaders/whitewater/domesize.wgsl))* the bubbles themselves are drawn. Most foam particles are a small patch of packed fine bubbles of many sizes, a quarter to half a millimetre in radius. Where the ray meets the water, the shader looks at the nine nearest bubbles of the patch and shows the one that reaches highest there, with the squared height $`\rho^2 - d^2`$ at a distance $`d`$ from its middle. That presses neighbours together along straight walls, as in real foam. They get no outlines, only a brighter side and a darker one. A film of foam joins the patches where they lie close together.
+**Close up** *([`domes.wgsl`](web/src/shaders/whitewater/domes.wgsl), [`domesize.wgsl`](web/src/shaders/whitewater/domesize.wgsl))* the bubbles themselves are drawn. Most foam particles are a small patch of packed fine bubbles, 0.2 to 0.3 mm in radius, with three slightly wider, clear ones among them. Where the ray meets the water, the shader looks at the nine nearest bubbles of the patch and shows the one that reaches highest there, with the squared height $`\rho^2 - d^2`$ at a distance $`d`$ from its middle. That presses neighbours together along straight walls, as in real foam. They get no outlines, only a brighter side and slightly lighter walls, so from a step away they blur into an even white. A film of foam joins the patches where they lie close together.
 
-The rest are single, larger bubbles: at Medium about one particle in eight is a bubble of 0.5 to 1.4 mm, and one in a hundred is a big one of 1.4 to 2.8 mm. Lower levels have fewer particles and draw a larger share of them as single bubbles, so their number stays about the same. A large bubble is a sphere that sits deep in the water, so only a flat dome looks out. It is clear, with a narrow band of light along its far edge that mirrors the sky, and it wears a collar of slightly larger fine bubbles.
+The rest are single, larger bubbles: at Medium about one particle in thirty is a bubble of 0.4 to 1.2 mm in radius, and one in a hundred is a big one of 1.2 to 2.4 mm. In both groups the small sizes are the most common. Lower levels have fewer particles and draw a larger share of them as single bubbles, so their number stays about the same. A large bubble is a sphere that sits deep in the water, so only a flat dome looks out. It is clear, with a narrow band of light along its far edge that mirrors the sky, and it wears a collar of fine bubbles.
 
 A large bubble needs rest, as explained in [section 6.5](#65-foam), and company: its radius is also multiplied by $`S(0.25,\,0.70;\,r)`$. Outside a raft it is one more fine patch. Otherwise big clear balls would drift about on open water, which looks wrong at once.
 
 ![Quiet foam, close up](docs/images/foam-bubbles.jpg)
 
-*Quiet water, close up: rafts of fine bubbles, with a few large ones pressed in between.*
+*Quiet water, close up, at a wave size of 0.15: threads of fine bubbles, thickest along the middle, with a few large ones pressed in between and small islands in the holes.*
 
 **Colour comes from thickness and light.** Foam itself has next to none. A thin film lets the water through, a thicker one is a cool blue-grey, and only a pile gets close to white. On top of that, slopes that face the sun are lit warmly, while the others only get the dim, bluish light of the sky. Without these differences foam looks like paint.
 
@@ -703,7 +705,7 @@ Drawing whole spheres on top of the water is a common mistake: it looks like sca
 
 On the left, sheets of packed fine bubbles after a crash, and thin foam breaking into small clusters. On the right, mint foam gathers in the same bands, while blue bubbles below it follow eddies you cannot see from above.
 
-With *Wave size* turned down, the crash is gone and some old foam is left: small rafts and threads that drift, tear and close again. At 0 the water is almost clear.
+With *Wave size* turned down, the crash is gone and some old foam is left: a net of threads and small islands that drifts, tears and closes again. Here it is at 0.3. At 0 the water is almost clear.
 
 ![A calm sea](docs/images/calm-sea.jpg)
 
@@ -886,7 +888,7 @@ Foam needs a few adjustments. Water moved by SPH comes to rest between waves, an
 
 ### 9.8 What it looks like
 
-All pictures were taken on High, in two runs with the same settings. Half a second before the picture at the top of this section, two streams meet between the rocks and throw up foam and spray:
+All pictures are from one run on High. Half a second before the picture at the top of this section, two streams meet between the rocks and throw up foam and spray:
 
 ![Two streams colliding](docs/images/sph-crash.jpg)
 

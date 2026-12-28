@@ -72,7 +72,14 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   // A patch shrinks as its foam runs out of life. Whether it shows at all is up to the film of foam (shade.wgsl).
   // A large bubble grows with its company. While it is small it is a cluster like the others.
   let fine = fine_radius() * (0.75 + 0.45 * hash1(id ^ 0x2c1bu)) * clamp(0.4 + 1.5 * particle.life, 0.0, 1.0);
-  let single = dome_radius(particle.bits, particle.life) * company;
+  var single = dome_radius(particle.bits, particle.life) * company;
+  if (COVE) {
+    // More of the small clusters resolve into transparent cells in this close view.
+    // Keep the choice attached to each particle as the raft stretches.
+    let pick = hash1(id ^ 0x3cd7u);
+    let bead = 0.0025 * params.bubbleSize * smooth_ramp(0.948, 1.0, pick) * smooth_ramp(0.0, 0.7, particle.life);
+    single = max(single * 1.52, bead * company);
+  }
   let isCluster = single < 1.0 * fine;
   var radius = select(single, fine, isCluster);
 

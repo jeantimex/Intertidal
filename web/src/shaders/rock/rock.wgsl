@@ -260,7 +260,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
 
       // Close by, include the relief. Within about a third of a pixel counts as a hit. Half steps, because relief
       // makes the distance less reliable.
-      let fineDistance = coarseDistance - rock_detail(p, roughness);
+      let fineDistance = coarseDistance - rock_detail(p, roughness) * select(1.0, 0.25, COVE);
       if (fineDistance < 0.35 * view.pixelSize * travelled) {
         rayDistance = travelled;
         break;
@@ -349,7 +349,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
       }
 
       // What the sample is for.
-      let relief = rock_detail(samplePoint, roughness);
+      let relief = rock_detail(samplePoint, roughness) * select(1.0, 0.25, COVE);
       if (i < 4) {
         gradient += TETRAHEDRON[i] * (rock_distance_smooth(samplePoint) - relief);
       } else if (i == 4) {
@@ -409,6 +409,23 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
         * smooth_ramp(-0.25, 0.35, dot(reflected, normal))
         * 0.6);
 
+    if (COVE) {
+      // Pale granite on the exposed facet. Wet stone at the waterline stays dark.
+      let granite = smooth_ramp(0.99, 1.065, p.x) * smooth_ramp(1.36, 1.32, p.x) * smooth_ramp(1.31, 1.22, p.y);
+      let fissure = smooth_ramp(0.47, 0.48, p.z - 0.56 * (p.x - 1.3) + 0.007 * noise(p * 35.0));
+      let vein = mix(1.0, fissure, smooth_ramp(1.16, 1.23, p.x));
+      let speckle = 0.89 + 0.83 * noise(p * vec3f(490, 350, 209));
+      let mineral = vec3f(0.21, 0.20, 0.19) * granite * smooth_ramp(0.36, 0.535, p.z) * speckle * vein;
+      let sheen =
+        view.sunColor * (granite
+          * vein
+          * smooth_ramp(0.355, 0.51, p.z)
+          * sunVisibility
+          * 0.061
+          * ggx(grainNormal, toEye, view.sunDirection, 0.19));
+      dry += mineral * diffuseLight * 0.79 + sheen;
+      wet += mineral * diffuseLight * 0.34 + sheen * 0.7;
+    }
     // Glints: divide space into cells of about 2 mm with warped borders, and give each one a facet with a random
     // tilt. Those that happen to mirror the sun into the eye light up.
     let facetPosition = p * 430.0 + vec3f(noise(p * 300.0), noise(p * 300.0 + 9.0), noise(p * 300.0 + 19.0)) * 0.9;
@@ -426,6 +443,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     wet +=
       min(
         view.sunColor * (max(sunVisibility, 0.55)
+          * select(1.0, 0.31, COVE)
           * smooth_ramp(-0.25, 0.35, noise(p * 21.0))
           * (ggx(facetNormal, toEye, view.sunDirection, 0.05) * 0.9 + ggx(
             filmNormal,
@@ -436,6 +454,12 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
           * fresnel),
         vec3f(9),
       );
+    if (COVE) {
+      let shade = 1.0 - smooth_ramp(0.95, 1.09, p.x) * smooth_ramp(1.36, 1.30, p.x);
+      let fill = vec3f(0.012, 0.019, 0.029) * view.skyLight * shade * (0.28 + 0.72 * occlusion);
+      wet = wet * (1.0 - 0.88 * shade) + fill;
+      dry += fill;
+    }
     wetnessOffset = 0.22 * noise(p * 38.0) + 0.10 * noise(p * 120.0);
 
     // Clay view: a plain grey material, lit softly from above and from a lamp at the upper left.

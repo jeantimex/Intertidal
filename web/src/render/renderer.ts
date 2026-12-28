@@ -21,6 +21,7 @@ import type { Camera } from './camera';
 import type { Draw, Gpu, Resources } from '../core/gpu';
 import { MAX_MIST, OpenSea, type Sim } from '../sim/sim';
 import { lightBlock, lookBlock, settings } from '../settings';
+import type { Scene } from '../scene';
 import { RockVolume } from './rock';
 
 /** The views, in the order of their numbers. The shaders use the same numbers. */
@@ -144,10 +145,11 @@ export class Renderer {
   constructor(
     private readonly gpu: Gpu,
     format: GPUTextureFormat,
+    private readonly terrain: Scene['terrain'],
   ) {
     // Shaders compile in the order in which they are asked for, and the rock is needed first.
-    this.rock = new RockVolume(gpu);
-    this.compiled = Renderer.compile(gpu, format).then((pipelines) => {
+    this.rock = new RockVolume(gpu, terrain);
+    this.compiled = Renderer.compile(gpu, format, terrain).then((pipelines) => {
       this.pipelines = pipelines;
     });
     this.viewUniform = gpu.uniform('view', VIEW_BYTES);
@@ -162,15 +164,20 @@ export class Renderer {
   }
 
   /** Pipelines for rock and water, which the first picture needs. */
-  private static compile(gpu: Gpu, screenFormat: GPUTextureFormat): Promise<Record<string, Draw>> {
+  private static compile(
+    gpu: Gpu,
+    screenFormat: GPUTextureFormat,
+    terrain: Scene['terrain'],
+  ): Promise<Record<string, Draw>> {
+    const constants = { COVE: Number(terrain === 'cove') };
     const rock = ['rockbox', 'rockfield'];
     const water = [...BASE_FILES, 'grid', 'waves', ...rock, 'water'];
     const views = ['beauty', 'clay', 'particles', 'wetness', 'mesh'];
 
     return collect({
       // Takes longest, so it goes first.
-      shade: gpu.render([...water, 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR)),
-      rock: gpu.render([...BASE_FILES, ...rock, 'terrain', 'rock'], into(HDR, HDR, HDR, DISTANCE)),
+      shade: gpu.render([...water, 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR), { constants }),
+      rock: gpu.render([...BASE_FILES, ...rock, 'terrain', 'rock'], into(HDR, HDR, HDR, DISTANCE), { constants }),
       water: gpu.render([...water, 'waterg'], into(HDR, DISTANCE)),
       post: gpu.render(['post'], into(screenFormat)),
     });
@@ -206,7 +213,11 @@ export class Renderer {
 
     const pipelines = await collect({
       foam: gpu.render([...whitewater, 'foam'], [{ format: HDR, blend: addKeepHighest }], sprite),
-      domes: gpu.render([...whitewater, 'grid', 'domesize', 'domes'], into(HDR), { ...sprite, depth: true }),
+      domes: gpu.render([...whitewater, 'grid', 'domesize', 'domes'], into(HDR), {
+        ...sprite,
+        depth: true,
+        vertexConstants: { COVE: Number(this.terrain === 'cove') },
+      }),
       mist: gpu.render([...whitewater, 'droplet', 'mist'], [{ format: HDR, blend: layer }], sprite),
       drops: gpu.render([...whitewater, 'drops'], [{ format: HDR, blend: over }], sprite),
 

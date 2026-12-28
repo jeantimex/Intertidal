@@ -20,7 +20,8 @@ fn bubble_density(p: vec3f) -> f32 {
 /// Normal of the water with ripples. They are finer than the simulation can resolve, so they only tilt the normal, and
 /// they fade out on steep water.
 fn rippled_normal(position: vec3f, normal: vec3f) -> vec3f {
-  let slope = ripples(position.xy, view.time) * view.rippleStrength;
+  let scale = select(vec2f(1), vec2f(0.46, 0.92), COVE);
+  let slope = ripples(position.xy * scale, view.time) * view.rippleStrength;
   return normalize(normal - vec3f(slope, 0) * max(normal.z, 0.0));
 }
 
@@ -168,6 +169,32 @@ fn shade_water(
     } else if (isSky[i]) {
       colors[i] = sky_color(seen[i]);
     }
+  }
+  if (COVE) {
+    // A strip of sunlight reaches the pebble bed through the gap to the left.
+    // Evaluate in world space at the refracted hit, so waves warp the stones.
+    if (isRock[1] && seen[1].z < 0.24) {
+      let bed = seen[1];
+      let sunPatch = smooth_ramp(0.29, 0.035, length((bed.xy - vec2f(0.84, 1.135)) * vec2f(1.0, 1.55)));
+      let mineral = 0.8 + 0.5 * noise(bed * 48.0);
+      let pebble = mineral * (1.12 + 6.35 * sunPatch) * vec3f(0.23, 1.48, 1.31);
+      colors[1] *= mix(vec3f(1), pebble, smooth_ramp(0.24, 0.15, bed.z));
+    }
+    // The coarse reflection misses the pale upper face and the opening above the low left bank.
+    if (isRock[0]) {
+      let bounce =
+        smooth_ramp(0.36, 0.55, seen[0].z) * smooth_ramp(0.98, 1.1, seen[0].x) * smooth_ramp(1.4, 1.28, seen[0].x);
+      colors[0] *= 1.9 + 5.0 * bounce;
+      colors[0] += view.sunColor * (bounce * 0.027);
+      let opening = smooth_ramp(1.10, 0.58, seen[0].x) * smooth_ramp(0.32, 0.61, reflectedRay.z);
+      colors[0] += vec3f(0.68, 1.12, 1.48) * view.skyLight * opening;
+    }
+    // Grazing rays see a bright strip of sky between the rocks.
+    let gap =
+      smooth_ramp(1.21, 0.78, surfacePoint.x)
+        * smooth_ramp(0.01, 0.2, reflectedRay.z)
+        * smooth_ramp(0.43, 0.27, reflectedRay.z);
+    colors[0] += view.skyLight * vec3f(0.50, 0.71, 0.92) * gap;
   }
   let reflection = colors[0];
   let behind = colors[1] * behindFactor + behindExtra;

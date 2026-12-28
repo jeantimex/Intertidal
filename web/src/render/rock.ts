@@ -1,7 +1,7 @@
 /*
  * The rock as a volume of distances, computed once on the GPU when the page loads.
  *
- * The formula for the rock (shaders/rock/terrain.wgsl) is far too slow to evaluate along every ray of every picture.
+ * The rock formula (terrain.wgsl or cove.wgsl) is far too slow to evaluate along every ray of every picture.
  * It is therefore sampled into a 3D texture. Each voxel holds the distance to the nearest rock surface, negative inside
  * rock, which lets a ray take large steps through empty space without ever passing through a wall.
  *
@@ -11,6 +11,7 @@
  *   inside     the same for the inside of the rock
  */
 
+import type { Scene } from '../scene';
 import type { Gpu } from '../core/gpu';
 
 /** Region covered by the volume, in metres. Keep in step with shaders/rock/rockbox.wgsl. */
@@ -40,12 +41,15 @@ export class RockVolume {
   private readonly kernels: ReturnType<typeof RockVolume.compile>;
 
   /** Starts compiling right away. `bake` waits for it. */
-  constructor(private readonly gpu: Gpu) {
-    this.kernels = RockVolume.compile(gpu);
+  constructor(
+    private readonly gpu: Gpu,
+    terrain: Scene['terrain'],
+  ) {
+    this.kernels = RockVolume.compile(gpu, terrain);
   }
 
-  private static async compile(gpu: Gpu) {
-    const shape = ['common', 'terrain', 'slab', 'bake'];
+  private static async compile(gpu: Gpu, terrain: Scene['terrain']) {
+    const shape = ['common', terrain, 'slab', 'bake'];
     const clearance = ['slab', 'clearance'];
     // A small one goes first: Gpu.enqueue judges the driver by it.
     const [seed, ground, field, settle, spread, limit] = await Promise.all([

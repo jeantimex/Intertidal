@@ -8,6 +8,9 @@
  * where there is one to store, and padding otherwise.
  */
 
+// Fixed when the pipelines are built, so the inlet skips the close-up shading.
+override COVE: bool = false;
+
 struct View {
   // ---- Camera ----
 

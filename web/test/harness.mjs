@@ -220,7 +220,8 @@ export async function start({ baseline = readBaseline(), self = false } = {}) {
   };
 
   try {
-    const oldBuild = await buildCommit(baseline);
+    // A single-scene check only needs the working copy.
+    const oldBuild = baseline ? await buildCommit(baseline) : temporary;
     if (!self) {
       await build({ ...config(webFolder), build: { outDir: temporary, emptyOutDir: true } });
     }

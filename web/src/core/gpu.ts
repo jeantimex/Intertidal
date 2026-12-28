@@ -76,7 +76,8 @@ interface RenderOptions {
   vs?: string;
   /** Fragment entry point, `main` by default. */
   fs?: string;
-  /** Values for `override` constants. */
+  /** Values for vertex and fragment shader overrides. */
+  vertexConstants?: Record<string, number>;
   constants?: Record<string, number>;
   /** Draw triangle strips: four vertices make a sprite. */
   strip?: boolean;
@@ -287,7 +288,7 @@ export class Gpu {
     const pipeline = await this.device.createRenderPipelineAsync({
       label: shaders.at(-1)!,
       layout: program.layout,
-      vertex: { module: program.module, entryPoint: vs ?? 'vs' },
+      vertex: { module: program.module, entryPoint: vs ?? 'vs', constants: options.vertexConstants },
       fragment: { module: program.module, entryPoint: fs ?? 'main', constants, targets },
       primitive: { topology: strip ? 'triangle-strip' : 'triangle-list' },
       depthStencil: depth ? { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' } : undefined,

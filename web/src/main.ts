@@ -3,7 +3,7 @@
  *
  * On a first visit, compiling the shaders takes longest; later they come from a cache. They compile a few at a time,
  * so that the browser stays responsive (see Gpu.enqueue). Meanwhile the app bakes the rock volume, and then it runs the
- * first 1.6 simulated seconds, so that the first surge is already on its way.
+ * first few simulated seconds, so the scene opens with a wave already on its way.
  *
  * After that, every frame of the browser does this:
  *   1. work out how many simulation steps the elapsed time is worth, and run them
@@ -11,6 +11,7 @@
  *   3. draw if the scene changed or the rock still needs samples
  */
 
+import { SCENES } from './scene';
 import { Camera } from './render/camera';
 import { Census, type Counts } from './sim/census';
 import { Gpu } from './core/gpu';
@@ -24,8 +25,6 @@ import { createPanel } from './ui/panel';
 // ---------------------------------------------------------------------------------------------------------------------
 // Constants
 
-/** Simulated seconds run before the picture appears, so the first surge is already on its way in. */
-const WARMUP = 1.6;
 /** Steps sent to the GPU at once while filling. The progress shown moves after each batch. */
 const WARMUP_BATCH = 12;
 /** Share of the loading ring that stands for compiling the shaders, when they are not ready yet. */
@@ -100,6 +99,9 @@ async function main(): Promise<void> {
   // left out.
 
   const query = new URLSearchParams(location.search);
+  const scene = query.get('scene') === 'cove' ? 'cove' : 'inlet';
+  const preset = SCENES[scene];
+  preset.tune?.(settings);
   const diagnostics = query.get('stats') === '1';
   const requestedDetail = (query.get('detail') ?? query.get('quality') ?? '').toLowerCase(); // `quality` is the old name
   let quality: QualityName = Object.hasOwn(QUALITY, requestedDetail)
@@ -124,12 +126,12 @@ async function main(): Promise<void> {
   // -------------------------------------------------------------------------------------------------------------------
   // The parts of the app, and its state
 
-  const camera = new Camera();
+  const camera = new Camera(preset.framing);
   const timer = new Timer(gpu, 4); // simulation step, surface, picture without its rock, rock
   const pace = new Pace();
   const census = new Census(gpu);
   // Both queue their shaders here and are waited for only where they are needed.
-  const renderer = new Renderer(gpu, format);
+  const renderer = new Renderer(gpu, format, preset.terrain);
   const compilingSim = Sim.compile(gpu);
   /** Shaders of each solver, from the moment it is first chosen. */
   const compilingSolvers: Partial<Record<Solver, Promise<Kernels>>> = {};
@@ -195,13 +197,16 @@ async function main(): Promise<void> {
 
   /** Run the simulation up to the first surge, then show it. `progressFrom` is what the ring already shows. */
   const fillInlet = async (id: number, progressFrom = 0) => {
-    const totalSteps = Math.round(WARMUP / sim.quality.dt);
+    const totalSteps = Math.round(preset.warmup / sim.quality.dt);
     while (sim.steps < totalSteps && id === loadId) {
       for (let i = 0; i < WARMUP_BATCH; i++) {
         sim.step();
       }
       if (!preparing) {
-        showLoading('Filling the inlet', progressFrom + ((1 - progressFrom) * sim.steps) / totalSteps);
+        showLoading(
+          scene === 'cove' ? 'Filling the cove' : 'Filling the inlet',
+          progressFrom + ((1 - progressFrom) * sim.steps) / totalSteps,
+        );
       }
       // Queue completion already yields to the browser. Waiting for a repaint as well costs up to a frame per batch.
       await gpu.device.queue.onSubmittedWorkDone();
@@ -250,9 +255,13 @@ async function main(): Promise<void> {
     sim?.destroy();
     sim = Sim.create(gpu, kernels, QUALITY[name], renderer.rock.view, renderer.linearSampler, chosen);
     const created = sim;
-    compileFoam(chosen)
-      .then((foam) => created.addKernels(foam))
-      .catch(showError);
+    const foamReady = compileFoam(chosen).then((foam) => created.addKernels(foam));
+    // Cove opens mid-surge. Let the foam accumulate during the fill, even on a cold shader cache.
+    if (scene === 'cove') {
+      await foamReady;
+    } else {
+      foamReady.catch(showError);
+    }
     await fillInlet(id, compiling ? COMPILE_SHARE : 0.5);
   };
 
@@ -271,6 +280,11 @@ async function main(): Promise<void> {
 
   const panel = createPanel({
     views: MODES,
+    scene,
+    setScene: (value) => {
+      rememberInAddress('scene', value, 'inlet');
+      location.reload();
+    },
     detail: quality,
     resolution,
     solver,

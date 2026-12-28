@@ -27,23 +27,19 @@ const YAW_LIMIT = 0.75;
 const PITCH_LIMITS = [0.24, 1.35] as const;
 const DISTANCE_LIMITS = [0.55, 1.75] as const;
 
-/** Orbit camera around the inlet; the default framing is the film's. Angles are in radians, lengths in metres. */
-export class Camera {
-  private static readonly HOME = {
-    /** Turn around the vertical axis; 0 looks straight into the inlet. */
-    yaw: 0,
-    /** Angle looking down. */
-    pitch: 28 * DEGREE,
-    /** From the eye to the target. */
-    distance: 1.36,
-    /** The point the camera looks at. */
-    target: [0.95, 0.851, 0.3615] as Vec3,
-  };
+/** Orbit angles in radians, distance and target in metres. Positive pitch looks down. */
+export interface Framing {
+  yaw: number;
+  pitch: number;
+  distance: number;
+  target: Vec3;
+}
 
+export class Camera {
   /** Where the camera is going. Change this to move it. */
-  goal = structuredClone(Camera.HOME);
+  goal: Framing;
   /** Where it is now. */
-  private current = structuredClone(Camera.HOME);
+  private current: Framing;
 
   /** Vertical field of view. */
   fov = 25 * DEGREE;
@@ -54,13 +50,15 @@ export class Camera {
   right!: Vec3;
   up!: Vec3;
 
-  constructor() {
+  constructor(private readonly framing: Framing) {
+    this.current = structuredClone(this.framing);
+    this.goal = structuredClone(this.framing);
     this.updateAxes();
   }
 
   /** Go back to the default framing. */
   home(): void {
-    this.goal = structuredClone(Camera.HOME);
+    this.goal = structuredClone(this.framing);
   }
 
   /** Turn by a drag of so many pixels. */

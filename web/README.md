@@ -11,6 +11,7 @@ npm run check    # regression check in headless Chrome, about a minute
 npm run check -- --preview  # exercise the loading screen and camera handoff
 npm run check -- --tiles    # compare rock refinement schedules on identical water
 npm run check -- --packed   # force the surface buffer fallback
+npm run check:cove  # capture the cove and check water and foam coverage (also accepts -- --lite)
 npm run visual   # compare simulation and pictures with an earlier commit, a few minutes
 npm run bench    # compare the speed with that commit
 npm run pace     # try the automatic slow-down on imagined devices
@@ -21,6 +22,10 @@ npm run lint     # look for mistakes with oxlint; lint:fix repairs what it can
 Every push to `main` that changes this folder is built and published to [GitHub Pages](https://jeantimex.github.io/Intertidal/) by [`deploy.yml`](../.github/workflows/deploy.yml).
 
 Needs a browser with WebGPU. It starts with the adaptive solver, **Detail** Lite on iPhones and Android phones or Medium elsewhere, and **Resolution** Auto, which shrinks the picture when frames come late. Choose a different preset in the settings (the gear at the top left). An explicit choice in the address overrides the device default, for example `?view=mesh&detail=high&resolution=100&solver=sph`.
+
+In **Simulation**, set **Scene** to **Cove** or open `?scene=cove` for a closer view of a wave washing across a pebble bed. **Inlet** is the original scene and remains the default. Switching scenes reloads the page and starts a fresh simulation. Cove spends longer filling the pool so foam is already present in the opening frame. Press **C** to return to the selected camera and **H** to hide the controls.
+
+The Cove screenshot check saves three frames in `node_modules/.visual/cove/`. It checks the share of the foreground covered by teal water and foam over two simulated seconds.
 
 | Input | Action |
 |---|---|

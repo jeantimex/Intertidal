@@ -15,6 +15,8 @@ import { settings, type Settings } from '../settings';
 export interface Hooks {
   /** Names of the views, in order. */
   views: readonly string[];
+  scene: string;
+  setScene(value: string): void;
   /** Level of detail and resolution to start with. A resolution of 0 is automatic. */
   detail: string;
   resolution: number;
@@ -228,7 +230,22 @@ export function createPanel(hooks: Hooks): Panel {
   // Controls. `appValues` holds the ones that are not part of `settings`, because lil-gui needs an object to write to.
 
   const simulation = addFolder('Simulation', gui);
-  const appValues = { speed: 1, detail: hooks.detail, resolution: hooks.resolution, solver: hooks.solver };
+  const appValues = {
+    scene: hooks.scene,
+    speed: 1,
+    detail: hooks.detail,
+    resolution: hooks.resolution,
+    solver: hooks.solver,
+  };
+  addChoice(
+    simulation,
+    appValues,
+    'scene',
+    'Scene',
+    'Reload with a different shoreline and camera.',
+    { Inlet: 'inlet', Cove: 'cove' },
+    hooks.setScene,
+  );
   addChoice(
     simulation,
     appValues,
@@ -369,7 +386,7 @@ export function createPanel(hooks: Hooks): Panel {
   // changes the speed.
   const actions = {
     reset() {
-      const kept = ['solver', 'detail', 'resolution', 'reset'];
+      const kept = ['scene', 'solver', 'detail', 'resolution', 'reset'];
       for (const control of gui.controllersRecursive()) {
         if (!kept.includes(control.property)) {
           control.reset();

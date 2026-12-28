@@ -75,6 +75,15 @@ fn view_beauty(s: Surf) -> vec3f {
   let cellAlpha = s.film * clamp(mix(0.36, 0.92, depthOfFoam) * mix(0.85, 1.0, s.isCell) * walls * tops, 0.0, 1.0);
   foamAlpha = mix(foamAlpha, cellAlpha, s.resolved) * (1.0 - 0.9 * window);
 
+  if (COVE) {
+    // The close shot resolves thin films. Use local density for their contour
+    // and the wider footprint to separate isolated spray from connected foam.
+    let raft = smooth_ramp(0.37, 1.3, s.foamWide);
+    let edge = smooth_ramp(0.48, 0.85, s.foamDensity);
+    let film = 0.32 + 0.18 * s.cellHeight + 0.19 * depthOfFoam;
+    foamAlpha = mix(foamAlpha * 0.08, film, raft * edge) * (1.0 - 0.96 * window);
+  }
+
   // ---- What lies below: water or rock ----
 
   if (s.isWater) {
@@ -152,7 +161,7 @@ fn view_beauty(s: Surf) -> vec3f {
       let foot = 1.0 - smooth_ramp(DOME_SINK, DOME_SINK + 0.12, dot(s.foamNormal, s.normal));
       let crowd = smooth_ramp(0.05, 0.85, 1.0 - exp(-s.foamWide * 0.8));
       let milk = mix(0.02, 0.07, crowd);
-      let wall = milk + (1.0 - milk) * max(0.8 * band, 0.25 * foot);
+      let wall = (milk + (1.0 - milk) * max(0.8 * band, 0.25 * foot)) * select(1.0, 0.5, COVE);
       color =
         mix(
           color * mix(1.0, 0.68, crowd * s.dome),
@@ -163,7 +172,11 @@ fn view_beauty(s: Surf) -> vec3f {
         );
 
       // Add the reflection of the sky. The sun itself is left out: its glint would sit in the middle of every bubble.
-      color += sky_color(reflect(s.rayDirection, s.foamNormal)) * (0.8 * schlick(facing, 0.04) * (1.0 - wall) * s.dome);
+      color +=
+        sky_color(reflect(s.rayDirection, s.foamNormal)) * (select(0.8, 0.34, COVE)
+          * schlick(facing, 0.04)
+          * (1.0 - wall)
+          * s.dome);
     }
   }
 

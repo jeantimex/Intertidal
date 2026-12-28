@@ -87,23 +87,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var forces: Forces;
   for (var y = low.y; y <= high.y; y++) {
     for (var x = low.x; x <= high.x; x++) {
-      let bins = column_range(inCells, x, y);
-      if (bins.x > bins.y) {
-        continue;
-      }
       var bits = sphNeighbours[neighbour_index(i, vec2i(x, y) - cell.xy)];
-      if (bits == 0u) {
+      if ((bits & ~START_BELOW) == 0u) {
         continue;
       }
-      let first = bin_index(vec3i(x, y, bins.x));
+      let first = bin_index(vec3i(x, y, cell.z - i32(bits >> 31u)));
       var start = 0u;
       if (first > 0u) {
         start = sphBins[first - 1u];
       }
 
       // Each low bit is a distinct neighbour already verified by the density pass.
-      let overflow = bits >= 0x80000000u;
-      bits &= 0x7fffffffu;
+      let overflow = (bits & OVERFLOW_BIT) != 0u;
+      bits &= OVERFLOW_BIT - 1u;
       while (bits != 0u) {
         let j = start + firstTrailingBit(bits);
         bits &= bits - 1u;
@@ -113,8 +109,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       }
       // The high bit covers the entire tail of a crowded column. Only here do we need to test again.
       if (overflow) {
+        let bins = column_range(inCells, x, y);
         let end = min(sphBins[bin_index(vec3i(x, y, bins.y))], start + MAX_STRETCH);
-        for (var j = start + 31u; j < end; j++) {
+        for (var j = start + INDIVIDUAL_BITS; j < end; j++) {
           let offset = ahead - sortedParticles[j].position;
           let distanceSquared = dot(offset, offset) * invSupport * invSupport;
           if (j != i && distanceSquared < 1.0) {

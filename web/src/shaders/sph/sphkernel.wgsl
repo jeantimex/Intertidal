@@ -82,9 +82,12 @@ fn column_range(position: vec3f, x: i32, y: i32) -> vec2i {
 
 // ---- Neighbours ----------------------------------------------------------------------------------------------------
 // Only one in four particles that sphdensity.wgsl looks at is within reach. It notes which, so that sphpressure.wgsl need
-// not look at the others again. There is one number for each of the nine columns around a particle. Its lowest bit
-// stands for the first particle of the column, and so on. A set bit 31 says that there are more within reach from the
-// 32nd on. That is rare, and those are searched again.
+// not look at the others again. Each column has one word. The low 30 bits identify individual neighbours and bit 30
+// flags any neighbours beyond them. Since SUPPORT is less than one cell, the stretch starts at the particle's z or
+// one bin below. Bit 31 records which, so only a crowded column needs another column_range() call to find its end.
+const INDIVIDUAL_BITS = 30u;
+const OVERFLOW_BIT = 1u << INDIVIDUAL_BITS;
+const START_BELOW = 1u << 31u;
 
 /// Place of the number for a column. `column` is counted from that of the particle, -1 to 1 along x and y.
 fn neighbour_index(particle: u32, column: vec2i) -> u32 {

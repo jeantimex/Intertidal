@@ -36,9 +36,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var near = 0.0;
   for (var y = low.y; y <= high.y; y++) {
     for (var x = low.x; x <= high.x; x++) {
+      let column = neighbour_index(i, vec2i(x, y) - cell.xy);
       let bins = column_range(inCells, x, y);
       if (bins.x > bins.y) {
-        continue; // sphpressure.wgsl skips it in the same way
+        // Pressure reads the mask even for columns that are now out of reach.
+        sphNeighbours[column] = 0u;
+        continue;
       }
       // Bins on top of each other are one stretch. The end of the bin before is where it starts.
       let first = bin_index(vec3i(x, y, bins.x));
@@ -58,14 +61,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
           let distanceSquared = dot(offset, offset) * invSupport * invSupport;
           if (k < end && distanceSquared < 1.0) {
             // A particle contributes to its own density but cannot push itself.
-            bits |= select(0u, 1u << min(k - start, 31u), k != i);
+            bits |= select(0u, 1u << min(k - start, INDIVIDUAL_BITS), k != i);
             let q = sqrt(distanceSquared);
             density += density_weight(q);
             near += near_weight(q);
           }
         }
       }
-      sphNeighbours[neighbour_index(i, vec2i(x, y) - cell.xy)] = bits;
+      sphNeighbours[column] = bits | select(0u, START_BELOW, bins.x < cell.z);
     }
   }
 

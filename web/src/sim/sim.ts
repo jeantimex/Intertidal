@@ -352,10 +352,9 @@ export class Sim {
     this.createBuffer('sweepArgs', 32, GPUBufferUsage.INDIRECT);
     this.createBuffer('waterLevel', 16);
     if (this.solver === 'adaptive') {
-      const blocks = cellCount(this.gridSize.map((n) => Math.ceil(n / 2)));
+      const blocks = cellCount(this.volumeSize);
       this.createBuffer('coarseMatrix', 16 + (blocks + 1) * MATRIX_ROW_BYTES);
       this.createBuffer('coarsePressure', blocks * 4);
-      this.createBuffer('coarseSweepArgs', 32, GPUBufferUsage.INDIRECT);
     }
     // Only the adaptive solver writes to it, but the kernel of the sweeps declares it.
     this.createBuffer('cellErrors', this.solver === 'adaptive' ? cells * 8 : 16);
@@ -569,7 +568,6 @@ export class Sim {
             split: compile(['waves', 'deep', 'split']),
             pressureErrors: compile(['matrixlists', 'sor'], 'residual'),
             coarsen: compile(['tile', 'matrixlists', 'coarsen'], 'main', { COARSE: 1 }),
-            coarseSweepArgs: compile(['matrixlists', 'args'], 'main', { COARSE: 1 }),
             coarseSweep: compile(['matrixlists', 'sor'], 'main', { COARSE: 1 }),
             refine: compile(['tile', 'matrixlists', 'refine'], 'main', { COARSE: 1 }),
           }
@@ -774,9 +772,16 @@ export class Sim {
       this.halfSweeps.set(relaxation, uniforms);
     }
     const halves = uniforms.map((sweep) => ({ ...bindings, sweep }));
+    // The coarse grid has only full rows. Each colour occupies at most half the blocks (rounded up).
+    // Dispatch that bound directly and let excess lanes exit in sor.wgsl, avoiding an indirect launch per half sweep.
+    const blocks = kernel === 'coarseSweep' ? [Math.ceil(cellCount(this.volumeSize) / 2)] : undefined;
     for (let i = 0; i < count; i++) {
       halves.forEach((half, color) => {
-        this.gpu.runIndirect(pass, this.kernels[kernel]!, half, bindings.sweepArgs as GPUBuffer, color * 16);
+        if (blocks) {
+          this.gpu.run(pass, this.kernels[kernel]!, half, blocks);
+        } else {
+          this.gpu.runIndirect(pass, this.kernels[kernel]!, half, bindings.sweepArgs as GPUBuffer, color * 16);
+        }
       });
     }
   }
@@ -786,7 +791,7 @@ export class Sim {
    * were found by solving recorded equations in many ways. The work is about a third of that of plain sweeps.
    */
   private solveOnTwoGrids(pass: GPUComputePassEncoder): void {
-    const { gpu, kernels, resources } = this;
+    const { resources } = this;
     this.sweep(pass, 2, 1.5);
 
     this.sweep(pass, 1, 1.5, 'pressureErrors');
@@ -795,9 +800,7 @@ export class Sim {
       ...resources,
       matrix: resources.coarseMatrix!,
       pressure: resources.coarsePressure!,
-      sweepArgs: resources.coarseSweepArgs!,
     };
-    gpu.run(pass, kernels.coarseSweepArgs!, coarse, [1]);
     this.sweep(pass, Math.round(this.quality.sweeps / 2), OVER_RELAXATION, 'coarseSweep', coarse);
     this.runOnTiles(pass, 'refine');
 
@@ -829,7 +832,7 @@ export class Sim {
     run('waterLevel', [60]); // 60 sample columns
     this.runOnTiles(pass, 'gridForces');
 
-    // Pressure. The number of rows is only known on the GPU, so the sweeps are dispatched indirectly.
+    // Only the GPU knows the number of rows. Use indirect dispatch for the larger fine grid.
     this.runOnTiles(pass, 'pressureRows');
     run('sweepArgs', [1]);
     if (this.solver === 'adaptive') {

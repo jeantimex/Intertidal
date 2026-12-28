@@ -59,11 +59,12 @@ fn is_inner_cell(cell: vec3u) -> bool {
 /// What a cell is made of: 0 air, 1 water, 2 rock or wall.
 /// A cell without particles still counts as water when its surroundings are nearly full. Such a gap is chance, and
 /// calling it air would let the water collapse into it.
-fn cell_kind(cell: vec3u, index: u32, strides: vec3u) -> u32 {
+fn cell_kind(cell: vec3u, index: u32, strides: vec3u, sharedOpen: f32) -> u32 {
   if (!is_inner_cell(cell)) {
     return 2u;
   }
-  if (open_face_sum(index, strides) == 0.0) {
+  // An open shared face already proves the neighbour isn't sealed. Only check all six faces otherwise.
+  if (sharedOpen == 0.0 && open_face_sum(index, strides) == 0.0) {
     return 2u;
   }
   return select(0u, 1u, cellCounts[index] > 0u || fillLevels[index] > 0.85);
@@ -87,7 +88,7 @@ fn build_row(cell: vec3u) -> bool {
   pressure[index] = 0.0;
 
   // Most cells are plain air. The first test repeats part of cell_kind(), to be done with them quickly.
-  if ((cellCounts[index] == 0u && fillLevels[index] <= 0.85) || cell_kind(cell, index, strides) != 1u) {
+  if ((cellCounts[index] == 0u && fillLevels[index] <= 0.85) || cell_kind(cell, index, strides, 0.0) != 1u) {
     return false;
   }
 
@@ -110,8 +111,8 @@ fn build_row(cell: vec3u) -> bool {
     let upperOpen = openFractions[index + stride][axis];
     divergence += upperOpen * gridVelocity[index + stride][axis] - lowerOpen * gridVelocity[index][axis];
 
-    let lowerKind = cell_kind(cell - unit, index - stride, strides);
-    let upperKind = cell_kind(cell + unit, index + stride, strides);
+    let lowerKind = cell_kind(cell - unit, index - stride, strides, lowerOpen);
+    let upperKind = cell_kind(cell + unit, index + stride, strides, upperOpen);
 
     // Next to air, pressure drops to zero at the surface, which is closer than the next centre. So the face counts for
     // more: open / distance.
@@ -190,7 +191,7 @@ fn store_row(color: u32, isFull: bool, i: u32) {
 /// Number of rows this workgroup has built for each list.
 var<workgroup> found: array<atomic<u32>, 4>;
 /// Where they start in the lists.
-var<workgroup> first: vec4u;
+var<workgroup> first: array<u32, 4>;
 
 /// Rows of one workgroup go into the lists together: cells that are close in space stay close in memory.
 @compute @workgroup_size(4, 4, 8)
@@ -215,15 +216,16 @@ fn main(
   }
   workgroupBarrier();
 
-  // One invocation reserves space in the lists for all of them.
-  if (localIndex == 0u) {
-    for (var n = 0u; n < 4u; n++) {
-      first[n] = atomicAdd(&matrix.counts[n], atomicLoad(&found[n]));
+  // Reserve space in parallel, skipping the global atomic for empty lists.
+  if (localIndex < 4u) {
+    let count = atomicLoad(&found[localIndex]);
+    if (count > 0u) {
+      first[localIndex] = atomicAdd(&matrix.counts[localIndex], count);
     }
   }
 
-  let start = workgroupUniformLoad(&first);
-  let i = start[list] + slot;
+  workgroupBarrier();
+  let i = first[list] + slot;
   if (isActive && i < list_capacity()) {
     store_row(color, isFull, i);
   }

@@ -49,7 +49,8 @@ struct Equation {
 /// the full ones (args.wgsl), so all invocations of a workgroup have the same kind. Without a row, `inverseDiagonal` is
 /// 0.
 fn evaluate(invocation: u32) -> Equation {
-  let plainCount = matrix.counts[list_of(sweep.color, false)];
+  // Coarsening emits full rows only. Fold away the plain-row offsets and branch for this pipeline.
+  let plainCount = select(matrix.counts[list_of(sweep.color, false)], 0u, COARSE);
   let plainEnd = (plainCount + 63u) / 64u * 64u;
   let isFull = invocation >= plainEnd;
   let i = select(invocation, invocation - plainEnd, isFull);
@@ -90,7 +91,7 @@ fn evaluate(invocation: u32) -> Equation {
   return Equation(index, rhs + neighbours, inverseDiagonal);
 }
 
-/// Update one cell. Dispatched indirectly.
+/// Update one cell.
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let equation = evaluate(id.x);

@@ -12,7 +12,8 @@
 const SPOTS = 3u;
 
 /// Room a foam particle takes up, as a radius in metres: that of its large bubble, or half the distance between clusters
-/// in a closed layer. On calm water foam may pile up, so there it is less. More particles in the pool each stand for less foam and sit closer.
+/// in a closed layer. On calm water foam may pile up, so there it is less. More particles in the pool each stand for less
+/// foam and sit closer.
 fn contact_radius(bits: u32, life: f32) -> f32 {
   let fine = 0.78e-3 * sqrt(1.4e6 / f32(params.maxWhitewater)) * (1.0 - 0.7 * params.calm);
   return max(fine, dome_radius(bits, life));
@@ -37,14 +38,14 @@ fn dome_radius(bits: u32, life: f32) -> f32 {
   }
 
   // Within its share the same number is evenly spread from 0 to 1 once more, and chooses the size. The powers keep the
-  // largest ones rare: 1.4 to 2.8 mm for big bubbles, 0.5 to 1.4 mm for the others.
+  // largest ones rare: 1.2 to 2.4 mm for big bubbles, 0.4 to 1.2 mm for the others.
   var radius = 0.0;
   if (pick < bigShare) {
     let u = pick / bigShare;
-    radius = 1.4e-3 + 1.4e-3 * u * u;
+    radius = 1.2e-3 + 1.2e-3 * u * u * u;
   } else {
     let u = (pick - bigShare) / middleShare;
-    radius = 0.5e-3 + 0.9e-3 * u * u;
+    radius = 0.4e-3 + 0.8e-3 * u * u;
   }
   return params.bubbleSize * radius * whitewater_rest(bits) * clamp(0.15 + 0.7 * life, 0.0, 1.0);
 }

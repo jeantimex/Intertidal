@@ -125,15 +125,20 @@ fn shade_water(
       isSky[1] = true;
       seen[1] = reflect(rayDirection, farNormal);
       behindFactor = vec3f(schlick(max(-dot(farNormal, rayDirection), 0.25), 0.02));
+      // Right behind a small ripple this is still the same water, so it must not be brighter than what is around it. The
+      // glow is for the gap behind a tall wave.
+      let glow = mix(0.25, 1.0, smooth_ramp(0.04, 0.25, farWater));
       behindExtra =
-        max(
-          mix(
-            vec3f(0.030, 0.050, 0.045) + view.paleTint * 0.12,
-            vec3f(0.008, 0.045, 0.058) + view.paleTint * 0.2,
-            smooth_ramp(0.0, 0.25, farDepth),
-          ),
-          vec3f(0.002),
-        ) * (0.3 * view.skyLight + 0.7 * view.sunInWater) + (vec3f(0.16, 0.26, 0.28) + view.paleTint * 0.3)
+        glow
+          * max(
+            mix(
+              vec3f(0.030, 0.050, 0.045) + view.paleTint * 0.12,
+              vec3f(0.008, 0.045, 0.058) + view.paleTint * 0.2,
+              smooth_ramp(0.0, 0.25, farDepth),
+            ),
+            vec3f(0.002),
+          )
+          * (0.3 * view.skyLight + 0.7 * view.sunInWater) + (vec3f(0.16, 0.26, 0.28) + view.paleTint * 0.3)
           * (farBubbles / (farBubbles + 40.0))
           * (0.25 * view.skyLight + 0.9 * max(dot(farNormal, view.sunDirection), 0.0) * view.sunInWater);
     } else if (farRock < 1.5) {

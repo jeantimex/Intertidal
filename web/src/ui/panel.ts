@@ -294,7 +294,7 @@ export function createPanel(hooks: Hooks): Panel {
 
   const water = addFolder('Water', gui);
   describe(water.addColor(settings.water, 'color'), 'Base color', 'Color of deep water.');
-  addSlider(water, 'water', 'clarity', 'Clarity', 4, 'How far you can see into the water.', 0.25);
+  addSlider(water, 'water', 'transparency', 'Transparency', 2, 'Low is solid color, high is clear like glass.');
   addSlider(water, 'water', 'reflections', 'Reflections', 3, 'Strength of sky and rock reflections.');
   addSlider(water, 'water', 'ripples', 'Ripples', 3, 'Fine ripples on the surface.');
 

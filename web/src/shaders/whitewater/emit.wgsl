@@ -65,21 +65,27 @@ fn lace(position: vec2f, random: f32) -> bool {
     );
 }
 
-/// Leftover foam on calm water: a net of threads around open holes, as foam leaves behind when its film tears. True with
-/// a probability that follows this pattern; `random` is evenly spread from 0 to 1. The smaller the `waves` (0 to 1), the
-/// fewer places have any.
-fn net(position: vec2f, random: f32, waves: f32) -> bool {
+/// Leftover foam on calm water: a net of threads around open holes, as foam leaves behind when its film tears, and
+/// small islands inside the holes. The result scales the chance of a birth: 0 for none, 1 in a thread. The smaller the
+/// `waves` (0 to 1), the fewer places have any.
+fn net(position: vec2f, waves: f32) -> f32 {
   let p = vec3f(position, params.time * 0.02);
 
   // Very broad noise: where foam is common at all. There threads are wide and holes few.
   let plenty = noise(p * 2.6 + 31.0) + 0.5 * noise(p * 6.0 + 3.0);
-  if (plenty < mix(0.55, -1.6, waves)) {
-    return false;
+
+  // Small islands float in the holes, and a little way beyond the net.
+  // Being so small they lose more foam than threads do, so they get more.
+  let excess = plenty - mix(0.55, -1.6, waves);
+  let gap = thread_gap(position);
+  let islands = select(0.0, 5.0 * min(2.0 * island(position, gap), 1.0), excess > -0.75);
+  if (excess < 0.0) {
+    return islands;
   }
 
   // The middle of a hole stays clear. Threads swell and thin out along their way.
   let width = clamp(0.20 + 0.16 * plenty + 0.16 * noise(p * 23.0 + 17.0), 0.05, 0.40);
-  return random < 1.0 - smooth_ramp(0.55 * width, width, thread_gap(position));
+  return max(islands, 1.0 - smooth_ramp(0.55 * width, width, gap));
 }
 
 /// Births per second and water particle where the water tumbles most.
@@ -177,7 +183,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         * perParticle
         * params.swell.w
         * params.seaFoam
-      && net(particle.position.xy, r.y, waves))
+        * net(particle.position.xy, waves))
   {
     // Born anywhere within a cell or so: still water can stand in rows, above all with SPH, and foam must not show them.
     let aside = vec2f(hash1(random + 4u), hash1(random + 5u)) * 2.4 - 1.2;

@@ -11,7 +11,7 @@
 import { clamp, DEGREE } from './core/math';
 
 export const DEFAULTS = {
-  water: { color: '#1a8d9a', clarity: 1, ripples: 1, reflections: 1 },
+  water: { color: '#1a8d9a', transparency: 1, ripples: 1, reflections: 1 },
   light: { direction: -25.8, height: 51.3, sun: 1, sky: 1 },
   motion: { waves: 1, apic: 1, stiffness: 5, viscosity: 3 },
   emission: { amount: 1, openSea: 1, shear: 1, speed: 1 },
@@ -55,11 +55,15 @@ export function lookBlock({ water, foam, bubbles }: Settings): number[] {
   // a little, away from the picked colour, so rock seen through the water takes on the same tint.
   const picked = colorRatio(water.color, DEFAULTS.water.color);
   const mean = Math.max((picked[0]! + picked[1]! + picked[2]!) / 3, 1e-3);
+  // Transparency: 1 is natural. Towards 0 light gets ten times less far, and waves look like solid colour. Towards 2 it
+  // gets ten times further, and the colour of the water itself fades as well, or deep water would never turn clear.
+  const thinning = 10 ** (1 - water.transparency);
+  const colorLeft = 1 - 0.85 * smoothstep(1, 2, water.transparency);
   const absorb = ABSORB.map((usual, i) => {
     const shift = clamp(Math.max(picked[i]! / mean, 1e-3) ** -0.5, 0.4, 2.5);
-    return (usual * shift) / water.clarity;
+    return usual * shift * thinning;
   });
-  const scatter = SCATTER.map((usual, i) => usual * picked[i]! * (absorb[i]! / ABSORB[i]!));
+  const scatter = SCATTER.map((usual, i) => usual * picked[i]! * (absorb[i]! / ABSORB[i]!) * colorLeft);
 
   // How far that moves the colour of deep water, enlarged to suit pale things such as foam. It is added, not multiplied:
   // the default has so little red that a red pick is many times it, which would make patches of thin water glow. Zero at

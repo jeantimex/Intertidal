@@ -32,6 +32,10 @@ const GATHER = 1.2e-3;
 /// centimetres per second. Waves are far stronger and wipe this out.
 const TEAR = 2.0e-3;
 
+/// How hard the small islands in the holes of the net hold on to their foam, m²/s. Over their few millimetres this is
+/// steeper than the slope towards the threads.
+const HOLD = 7.0e-4;
+
 /// How hard crowded foam on calm water spreads, m²/s. Less of it makes the ridges higher and narrower.
 const RIDGE = 4.0e-5;
 
@@ -97,9 +101,12 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // back only where it is crowded. The two balance in a rounded ridge: thickest along the middle, thinning out to
   // nothing at the edge. The square root rounds off the bottom of the valley.
   // Where a hole is closed the valley goes on falling towards its middle.
-  let gap = min(thread_gap((vec2f(cell) + 0.5) * params.foamMapCell), 0.8);
+  let place = (vec2f(cell) + 0.5) * params.foamMapCell;
+  let gap = min(thread_gap(place), 0.8);
+  let hold = HOLD * island(place, gap);
   let still =
     RIDGE * min(layers, 9.0) * min(layers, 9.0)
+      - hold
       + TEAR * select(gap, sqrt(gap * gap + 0.004) - 0.0632, gap > 0.0)
       - 0.35 * GATHER * params.cohesion * log(blurred + 0.02);
 

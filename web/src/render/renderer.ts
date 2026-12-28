@@ -209,14 +209,19 @@ export class Renderer {
     };
 
     const whitewater = [...BASE_FILES, 'records'];
+    const constants = { COVE: Number(this.terrain === 'cove') };
     const sprite = { vs: 'vs', fs: 'fs', strip: true };
 
     const pipelines = await collect({
-      foam: gpu.render([...whitewater, 'foam'], [{ format: HDR, blend: addKeepHighest }], sprite),
+      foam: gpu.render([...whitewater, 'foam'], [{ format: HDR, blend: addKeepHighest }], {
+        ...sprite,
+        vertexConstants: constants,
+      }),
       domes: gpu.render([...whitewater, 'grid', 'domesize', 'domes'], into(HDR), {
         ...sprite,
         depth: true,
-        vertexConstants: { COVE: Number(this.terrain === 'cove') },
+        vertexConstants: constants,
+        constants,
       }),
       mist: gpu.render([...whitewater, 'droplet', 'mist'], [{ format: HDR, blend: layer }], sprite),
       drops: gpu.render([...whitewater, 'drops'], [{ format: HDR, blend: over }], sprite),

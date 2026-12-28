@@ -116,3 +116,23 @@ fn foam_height(pixel: vec2i) -> f32 {
       + 0.0011 * foam.a
       + 0.0075 * (1.0 - exp(-textureSampleLevel(foamWideTexture, linearSampler, uv, 0.0).r * 0.30));
 }
+
+// How much light is lost where a raised cap meets the film. Four nearby
+// samples look for a higher neighbour. The footprint is in millimetres.
+fn foam_contact(s: Surf) -> f32 {
+  if (!s.isWater || s.foamWide < 0.04 || !s.isNear) {
+    return 1.0;
+  }
+  let offset = clamp(i32(0.0016 / (view.pixelSize * s.distance)), 1, 5);
+  let dx = vec2i(offset, 0);
+  let steps = array(dx, -dx, dx.yx, -dx.yx);
+  var shade = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let q = clamp(s.pixel + steps[i], vec2i(0), vec2i(view.resolution) - 1);
+    let cap = textureLoad(domeTexture, q, 0);
+    let height = max(0.0, dot(cap.xyz, s.normal) - dome_sink()) * max(cap.w, 0.0);
+    shade += smooth_ramp(0.0, 1.4 * f32(offset), height);
+  }
+  let lip = s.dome * smooth_ramp(0.78, dome_sink(), dot(s.normal, s.foamNormal));
+  return (1.0 - 0.12 * shade * (1.0 - s.dome)) * (1.0 - 0.45 * lip);
+}

@@ -215,8 +215,10 @@ fn safe_inverse(d: vec3f) -> vec3f {
   return 1.0 / select(d, vec3f(1e-6), abs(d) < vec3f(1e-6));
 }
 
-/// How deep a large bubble sits in the water, as a share of its radius: only a flat dome looks out.
-const DOME_SINK = 0.60;
+/// Fraction of the radius below the surface. Cove shows taller caps in a thinner film.
+fn dome_sink() -> f32 {
+  return select(0.60, 0.39, COVE);
+}
 
 /// Radius in metres of the fine bubbles that foam is made of. A cluster of seven covers as much as a speck of foam.
 fn fine_radius() -> f32 {

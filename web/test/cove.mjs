@@ -1,6 +1,7 @@
 /** Snapshot the physical scene at three times. The foam moves differently on each GPU. */
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { deserialize, serialize } from 'node:v8';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { start, webFolder } from './harness.mjs';
 
@@ -8,36 +9,66 @@ const folder = join(webFolder, 'node_modules', '.visual', 'cove');
 mkdirSync(folder, { recursive: true });
 const session = await start({ baseline: null });
 const detail = process.argv.includes('--lite') ? 'lite' : 'medium';
+// --locked replays the same particle buffers across shader edits. Use
+// --refresh after changing the simulation or its buffer layout.
+const locked = process.argv.includes('--locked') || process.argv.includes('--refresh');
 const width = 1280;
 const height = 720;
 
 // Count colours over the lower half of the image. The wave and individual
 // bubbles need room to move, while clear water and foam must both be present.
-function coverage(data) {
+function coverage(data, clay) {
   assert.equal(data.length, width * height * 4);
   let water = 0,
-    foam = 0;
+    foam = 0,
+    relief = 0,
+    black = 0;
   for (let i = width * height * 2; i < data.length; i += 4) {
     const r = data[i],
       g = data[i + 1],
       b = data[i + 2];
     if (g - r > 27 && b - r > 24 && r < 80) {
       water++;
+      if (clay[i] < 8) {
+        black++;
+      }
     }
     if (r > 125 && g > 140 && b > 155) {
       foam++;
+      // On a bright patch of foam, look for small shadows in the same
+      // position in Clay. A flat white overlay would pass colour alone.
+      if (i % (4 * width) >= 16 && clay[i] > 155 && clay[i - 16] > 80 && clay[i] - clay[i - 16] > 20) {
+        relief++;
+      }
     }
   }
-  return { water: (water * 2) / (width * height), foam: (foam * 2) / (width * height) };
+  return { relief, black: black / water, water: (water * 2) / (width * height), foam: (foam * 2) / (width * height) };
 }
 
 try {
   const page = await session.open('new', 'scene=cove&detail=' + detail, [width, height]);
+  if (locked) {
+    const file = join(folder, detail + '.state');
+    let clock;
+    if (!existsSync(file) || process.argv.includes('--refresh')) {
+      clock = await page.evaluate(() => saveState('frame'));
+      writeFileSync(file, serialize({ clock, buffers: session.blocks }));
+    } else {
+      const frame = deserialize(readFileSync(file));
+      clock = frame.clock;
+      for (const [key, data] of frame.buffers) {
+        session.blocks.set(key, data);
+      }
+    }
+    await page.evaluate((state) => loadState('frame', state), clock);
+    session.blocks.clear();
+  }
   const metrics = [];
-  for (const time of [0, 1, 2]) {
-    const name = detail + '-' + time;
+  for (const time of locked ? [0] : [0, 1, 2]) {
+    const name = detail + '-' + (locked ? 'locked' : time);
     await page.evaluate(
       async ([label, advance]) => {
+        app.setMode(0);
         if (advance) {
           app.advance(1);
         }
@@ -47,7 +78,15 @@ try {
       [name, time > 0],
     );
     await page.screenshot({ path: join(folder, name + '.png') });
-    metrics.push(coverage(session.blocks.get(name)));
+    const clay = name + '-clay';
+    await page.evaluate(async (label) => {
+      app.setMode(1);
+      app.renderer.split = 0;
+      await settle();
+      await capture(label);
+    }, clay);
+    await page.screenshot({ path: join(folder, clay + '.png') });
+    metrics.push(coverage(session.blocks.get(name), session.blocks.get(clay)));
   }
   console.table(metrics);
   console.log('Screenshots in ' + folder);
@@ -63,7 +102,17 @@ try {
     metrics.every((sample) => sample.foam < 0.65),
     'Foam obscures the pool',
   );
-  assert.ok(metrics[0].foam !== metrics[2].foam, 'Frozen whitewater');
+  assert.ok(
+    metrics.every((sample) => sample.black > 0.7),
+    'Clear water should be black in Cove Clay',
+  );
+  assert.ok(
+    metrics.some((sample) => sample.relief > 100),
+    'Missing bubble relief in Clay',
+  );
+  if (!locked) {
+    assert.ok(metrics[0].foam !== metrics[2].foam, 'Frozen whitewater');
+  }
   assert.deepEqual(session.errors, []);
 } finally {
   await session.close();

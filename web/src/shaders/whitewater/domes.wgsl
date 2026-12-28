@@ -50,6 +50,24 @@ struct VertexOut {
   @location(4) @interpolate(flat) fine: f32, // size of the fine bubbles; for a cluster the same as the radius
 }
 
+// Interpolate across map cells so caps do not jump in size as a raft drifts.
+fn local_layers(position: vec2f) -> f32 {
+  let size = params.foamMapSize;
+  let p = clamp(position / params.foamMapCell - 0.5, vec2f(0), vec2f(size - 1u));
+  let cell = min(vec2u(p), size - 2u);
+  let t = p - vec2f(cell);
+  let i = cell.y * size.x + cell.x;
+  let j = i + size.x;
+  return mix(mix(foamLayers[i], foamLayers[i + 1u], t.x), mix(foamLayers[j], foamLayers[j + 1u], t.x), t.y);
+}
+
+// For submillimetre bubbles the difference of two squared distances
+// can round to zero. In close-up measure from the ray directly.
+fn ray_offset_squared(centre: vec3f, ray: vec3f, along: f32) -> f32 {
+  let offset = centre - ray * along;
+  return select(dot(centre, centre) - along * along, dot(offset, offset), COVE);
+}
+
 /// One corner of the square that covers a bubble or cluster. It also seats them on the drawn surface.
 @vertex
 fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> VertexOut {
@@ -66,7 +84,10 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
 
   // How much foam is around: 0 for none, 1 inside a raft.
   let mapCell = min(vec2u(max(particle.position.xy, vec2f(0)) / params.foamMapCell), params.foamMapSize - 1u);
-  let layers = foamLayers[mapCell.y * params.foamMapSize.x + mapCell.x];
+  var layers = foamLayers[mapCell.y * params.foamMapSize.x + mapCell.x];
+  if (COVE) {
+    layers = local_layers(particle.position.xy);
+  }
   let company = smooth_ramp(0.25, 0.70, layers);
 
   // A patch shrinks as its foam runs out of life. Whether it shows at all is up to the film of foam (shade.wgsl).
@@ -74,11 +95,13 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   let fine = fine_radius() * (0.75 + 0.45 * hash1(id ^ 0x2c1bu)) * clamp(0.4 + 1.5 * particle.life, 0.0, 1.0);
   var single = dome_radius(particle.bits, particle.life) * company;
   if (COVE) {
-    // More of the small clusters resolve into transparent cells in this close view.
-    // Keep the choice attached to each particle as the raft stretches.
+    // A few millimetre-scale bubbles among many smaller ones. The radius stays
+    // attached to a particle as it moves, tapering as it drains or loses contact.
     let pick = hash1(id ^ 0x3cd7u);
-    let bead = 0.0025 * params.bubbleSize * smooth_ramp(0.948, 1.0, pick) * smooth_ramp(0.0, 0.7, particle.life);
-    single = max(single * 1.52, bead * company);
+    let u = max(0.0, (pick - 0.77) / 0.23);
+    let bead = 0.00228 * params.bubbleSize * u * u * u * u * u * smooth_ramp(0.0, 0.55, particle.life);
+    let support = smooth_ramp(0.05, 0.37, layers) * mix(1.0, 0.52, smooth_ramp(0.48, 1.27, layers));
+    single = max(single, bead) * support;
   }
   let isCluster = single < 1.0 * fine;
   var radius = select(single, fine, isCluster);
@@ -120,7 +143,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   }
 
   // Sink it into the water, along that slope. Large bubbles float as flat domes, fine ones are nearly whole balls.
-  let centre = surfacePoint - up * (select(DOME_SINK, 0.22, isCluster) * radius);
+  let centre = surfacePoint - up * (select(dome_sink(), 0.22, isCluster) * radius);
   let projectedCentre = project_point(centre);
 
   let uv = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
@@ -191,13 +214,13 @@ fn fs(in: VertexOut) -> Out {
   let isCluster = in.fine == radius;
 
   // The centre of a large bubble lies below the water, so this is the point of the water above it.
-  let middle = in.sphere.xyz + in.up * select(DOME_SINK * radius, 0.0, isCluster);
+  let middle = in.sphere.xyz + in.up * select(dome_sink() * radius, 0.0, isCluster);
 
   if (!isCluster) {
     // `along` is the distance on the ray to the point nearest the centre. By Pythagoras, `halfChordSquared` is how far
     // the surface is from there, squared. Below zero the ray misses.
     let along = dot(in.sphere.xyz, rayDir);
-    let halfChordSquared = radius * radius - (dot(in.sphere.xyz, in.sphere.xyz) - along * along);
+    let halfChordSquared = radius * radius - ray_offset_squared(in.sphere.xyz, rayDir, along);
     let hitDistance = along - sqrt(max(halfChordSquared, 0.0));
 
     // Only the part above the water shows. Ripples would let the underside through here and there, and then it would look
@@ -224,15 +247,14 @@ fn fs(in: VertexOut) -> Out {
   let facing = max(-dot(rayDir, in.up), 0.05);
   let hitDistance = -dot(middle, in.up) / facing;
   let offset = rayDir * hitDistance - middle;
-  let cell = BEAD_CELL * params.bubbleSize;
+  let cell = BEAD_CELL * params.bubbleSize * select(1.0, 1.66, COVE);
   let point = vec2f(dot(offset, axisX), dot(offset, axisY)) / cell;
 
-  // A cluster is a round patch. A large bubble wears a collar: its foot has 0.75 of its radius, and the bubbles there
-  // stand right against it.
+  // A cluster is a round patch. A large bubble wears a collar: the fine bubbles touch the circle where the cap meets the film.
   let packed =
     packed_bubbles(
       point,
-      select(0.80 * radius / cell, 0.0, isCluster),
+      select(sqrt(1.0 - dome_sink() * dome_sink()) * radius / cell, 0.0, isCluster),
       select(COLLAR_REACH * radius, CLUSTER_REACH * radius, isCluster) / cell,
       in.seed,
     );
@@ -251,7 +273,7 @@ fn fs(in: VertexOut) -> Out {
     let away = (CLUSTER_REACH * radius - dotRadius) * sqrt(hash1(random + 2u)) * 0.9;
     let centre = middle + (axisX * cos(angle) + axisY * sin(angle)) * away + in.up * 0.15 * dotRadius;
     let along = dot(centre, rayDir);
-    let halfChordSquared = dotRadius * dotRadius - (dot(centre, centre) - along * along);
+    let halfChordSquared = dotRadius * dotRadius - ray_offset_squared(centre, rayDir, along);
     let dotDistance = along - sqrt(max(halfChordSquared, 0.0));
     if (halfChordSquared > 0.0 && (!isCovered || dotDistance < depth)) {
       normal = (rayDir * dotDistance - centre) / dotRadius;

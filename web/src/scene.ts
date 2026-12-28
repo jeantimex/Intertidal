@@ -24,16 +24,16 @@ export const SCENES: Record<'inlet' | 'cove', Scene> = {
       settings.water = { color: '#15939e', transparency: 1.34, ripples: 0.28, reflections: 1.1 };
       settings.light = { direction: -115, height: 48, sun: 1.2, sky: 0.79 };
       settings.motion.waves = 0.72;
-      settings.emission.openSea = 0.38;
+      settings.emission.openSea = 0.62;
       settings.bubbles.brightness = 0.55;
       settings.foam = {
         color: '#d1dce2',
-        size: 1.21,
-        bubbles: 2.1,
+        size: 1.01,
+        bubbles: 2.0,
         coverage: 1.05,
-        lifetime: 1.08,
-        cohesion: 1.05,
-        spread: 1.7,
+        lifetime: 0.88,
+        cohesion: 1.54,
+        spread: 1.47,
       };
     },
   },

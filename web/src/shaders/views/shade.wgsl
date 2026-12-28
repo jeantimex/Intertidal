@@ -34,7 +34,13 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   let foamWide = textureSampleLevel(foamWideTexture, linearSampler, fragCoord.xy / view.resolution, 0.0).r;
   var opacity = 0.0;
   var foamNormal = normal;
-  if (isNear && foamDensity > 0.02) {
+  if (COVE && isNear && inside_box(position.xy)) {
+    // Keep thin channels open even in dense foam. A few isolated specks
+    // survive at the edges where the surrounding sheet has broken up.
+    let layer = mix(foamDensity, min(foamWide, 1.1), 0.41) - 0.22 * max(foamWide - 1.4, 0.0);
+    let specks = smooth_ramp(0.72, 0.94, foam.a) * smooth_ramp(0.34, 0.73, foamWide);
+    opacity = max(smooth_ramp(0.56, 0.76, layer), specks) * select(0.12, 1.0, isWater);
+  } else if (isNear && foamDensity > 0.02) {
     // One sheet where foam is dense. As it thins, holes open where the specks have drifted apart, and the last of it
     // is a faint film. The noise makes the edges of the holes irregular.
     let edgeNoise = 1.0 + 0.22 * noise(position * 210.0) + 0.12 * noise(position * 520.0);
@@ -90,7 +96,11 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
 
     // Tilt the normal of the water, or straight up for foam on rock. The limit avoids normals that lie flat.
     let tilt = clamp(heightSlope + bumpSlope, vec2f(-1.6), vec2f(1.6));
-    foamNormal = normalize(select(vec3f(0, 0, 1), normal, isWater) - view.right * tilt.x - view.up * tilt.y);
+    let base = select(vec3f(0, 0, 1), normal, isWater);
+    foamNormal = normalize(base - view.right * tilt.x - view.up * tilt.y);
+    if (COVE) {
+      foamNormal = normalize(mix(base, foamNormal, 0.60));
+    }
   }
 
   // Remember the fine foam by itself before visible bubbles are added.
@@ -115,7 +125,9 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   // fall apart into lobes. But soft specks reach a little further than bubbles do. Out there the film ends too, or a
   // glassy skin without bubbles would surround all foam.
   let film = isCell * smooth_ramp(0.55, 0.80, foamDensity + 0.16 - 0.45 * rim);
-  sheetOpacity = mix(sheetOpacity, film, resolved);
+  if (!COVE || !inside_box(position.xy)) {
+    sheetOpacity = mix(sheetOpacity, film, resolved);
+  }
   opacity = sheetOpacity;
 
   // The film lies nearly flat on the water. Its bubbles are clear, so light does not shade them like little white balls.
@@ -123,8 +135,16 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   sheetNormal = normalize(mix(sheetNormal, mix(flat, bubble.xyz, 0.25 * isCell), resolved));
   foamNormal = sheetNormal;
 
+  if (COVE) {
+    let small = smooth_ramp(0.48, 1.6, -bubble.w);
+    foamNormal = normalize(mix(sheetNormal, bubble.xyz, 0.54 * small * isCell));
+  }
+
   // Larger bubbles fade in between a radius of 0.8 and 4 pixels.
-  let dome = smooth_ramp(0.8, 4.0, bubble.w);
+  var dome = smooth_ramp(0.8, 4.0, bubble.w);
+  if (COVE) {
+    dome *= smooth_ramp(0.08, 0.50, foamWide);
+  }
   if (bubble.w > 0.0) {
     // A bubble is a thin shell. Towards its rim the ray passes through more of it, so it looks denser there.
     let rim = 1.0 - max(dot(bubble.xyz, -rayDirection), 0.0);
@@ -185,5 +205,5 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
 
   // The cap keeps extreme highlights from flooding the bloom. Alpha tells post.wgsl how much foam there is to
   // sharpen.
-  return vec4f(min(color, vec3f(14)), min(surf.foamOpacity, 1.0));
+  return vec4f(min(color, vec3f(14)), min(surf.foamOpacity, 1.0) * select(1.0, 0.24, COVE));
 }

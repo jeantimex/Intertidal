@@ -39,6 +39,33 @@ fn bubble_shade(s: Surf) -> f32 {
   return clamp(mix(fabric, shell, s.clear), 0.35, 1.7);
 }
 
+/// In the close view a cap reveals the water or deeper layers of foam.
+/// Its thin wall reflects the sky at grazing angles and scatters light on the far side.
+fn cove_foam(s: Surf, water: vec3f, thickness: f32, sunVisibility: f32) -> vec3f {
+  let layers = smooth_ramp(1.15, 5.4, mix(s.foamDensity, s.foamWide, 0.72));
+  let film = mix(0.29, 0.73, layers) * (0.84 + 0.20 * s.cellHeight);
+  let foamAlpha = s.sheetOpacity * film * (1.0 - s.dome * mix(0.79, 0.48, layers));
+  let n = normalize(mix(s.normal, s.sheetNormal, 0.80));
+  // At a grazing angle more of the film lies along the sight line.
+  let grazing = 1.0 - smooth_ramp(0.08, 0.52, -dot(n, s.rayDirection));
+  let light = foam_light(n, sunVisibility) * (0.94 + 0.81 * grazing);
+  let foamColor = foam_tint(0.40 + 0.91 * thickness) * light;
+  let fine = mix(1.0, clamp(0.94 + 0.27 * s.bump + 0.18 * s.rim, 0.45, 1.4), s.isCell);
+  let body = mix(water, foamColor * fine, foamAlpha);
+  var color = body * foam_contact(s);
+  if (s.dome > 0.0) {
+    let facing = clamp(dot(s.foamNormal, -s.rayDirection), 0.0, 1.0);
+    let rim = schlick(facing, 0.025);
+    let reflected = reflect(s.rayDirection, s.foamNormal);
+    let sky = sky_color(reflected);
+    let glint = pow(max(dot(reflected, view.sunDirection), 0.0), 12.0);
+    let froth =
+      foamColor * (0.012 + 0.76 * pow(max(dot(s.foamNormal, normalize(view.up - view.right * 0.52)), 0.0), 5.0));
+    color += s.dome * (sky * rim * 0.86 + froth + view.sunColor * (glint * sunVisibility * 0.026));
+  }
+  return color;
+}
+
 /// Colour of a pixel in the Beauty view, built up from back to front: water or rock, fine foam, bubbles, haze.
 fn view_beauty(s: Surf) -> vec3f {
   var color = vec3f(0);
@@ -75,21 +102,15 @@ fn view_beauty(s: Surf) -> vec3f {
   let cellAlpha = s.film * clamp(mix(0.36, 0.92, depthOfFoam) * mix(0.85, 1.0, s.isCell) * walls * tops, 0.0, 1.0);
   foamAlpha = mix(foamAlpha, cellAlpha, s.resolved) * (1.0 - 0.9 * window);
 
-  if (COVE) {
-    // The close shot resolves thin films. Use local density for their contour
-    // and the wider footprint to separate isolated spray from connected foam.
-    let raft = smooth_ramp(0.37, 1.3, s.foamWide);
-    let edge = smooth_ramp(0.48, 0.85, s.foamDensity);
-    let film = 0.32 + 0.18 * s.cellHeight + 0.19 * depthOfFoam;
-    foamAlpha = mix(foamAlpha * 0.08, film, raft * edge) * (1.0 - 0.96 * window);
-  }
+  // A thin film always transmits some light, even under dense foam.
+  let closeFilm = COVE && s.isWater && inside_box(s.position.xy);
 
   // ---- What lies below: water or rock ----
 
   if (s.isWater) {
     // Water is dear to shade, so leave it out below foam that hides it. The last argument is a pattern that differs
     // from pixel to pixel (interleaved gradient noise) and hides the few steps taken through the water.
-    if (foamAlpha < 0.98) {
+    if (closeFilm || foamAlpha < 0.98) {
       color =
         shade_water(
           s.position,
@@ -110,6 +131,12 @@ fn view_beauty(s: Surf) -> vec3f {
     color = mix(dry, wet.rgb, wetness);
   }
 
+  // A narrow wet line clings to the rock even between patches of foam.
+  if (closeFilm && s.isNear) {
+    let line = 1.0 - smooth_ramp(0.001, 0.005, rock_distance(s.position));
+    color = mix(color, vec3f(0.61, 0.69, 0.76) * view.skyLight, line * 0.7);
+  }
+
   // ---- Foam ----
 
   if (s.foamOpacity > 0.0) {
@@ -121,6 +148,10 @@ fn view_beauty(s: Surf) -> vec3f {
         mix(0.18, 1.0, rock_shadow(s.position + select(vec3f(0, 0, 1), s.normal, s.isWater) * 0.008)),
         s.isNear,
       );
+
+    if (closeFilm) {
+      return cove_foam(s, color, thickness, sunVisibility);
+    }
 
     // Low spots between higher foam get less light.
     let cavity = clamp(0.45 + 0.80 * (foam_height(s.pixel) - 0.0022) / 0.0060, 0.40, 1.0);
@@ -158,7 +189,7 @@ fn view_beauty(s: Surf) -> vec3f {
 
       // The wall itself is a little milky, more so among other bubbles, and there is a faint line around the foot, where
       // the film is thick.
-      let foot = 1.0 - smooth_ramp(DOME_SINK, DOME_SINK + 0.12, dot(s.foamNormal, s.normal));
+      let foot = 1.0 - smooth_ramp(dome_sink(), dome_sink() + 0.12, dot(s.foamNormal, s.normal));
       let crowd = smooth_ramp(0.05, 0.85, 1.0 - exp(-s.foamWide * 0.8));
       let milk = mix(0.02, 0.07, crowd);
       let wall = (milk + (1.0 - milk) * max(0.8 * band, 0.25 * foot)) * select(1.0, 0.5, COVE);

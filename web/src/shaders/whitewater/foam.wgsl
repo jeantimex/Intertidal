@@ -60,8 +60,19 @@ fn sprite(vertex: u32, instance: u32, points: bool) -> VertexOut {
   // Radius in pixels, varied by 0.7 to 1.3, and at least one pixel. Dots are drawn at about a third of the true size.
   let softRadius = max(view.foamRadius * SOFT * (0.7 + 0.6 * random) / (projected.z * view.pixelSize), 1.0);
   let radius = select(softRadius, max(softRadius * 0.35 / SOFT, 0.8), points);
+  // In close-up, project the patch onto the water and stretch moving
+  // foam along its flow. Keep the soft footprint round at rest overhead.
+  var offset = uv;
+  if (COVE && !points) {
+    let flow = vec2f(dot(particle.velocity, view.right), -dot(particle.velocity, view.up));
+    let speed2 = dot(flow, flow);
+    let stretch = 1.0 + 0.86 * smooth_ramp(0.0, 0.38, speed2);
+    let along = flow * dot(uv, flow) / max(speed2, 1e-6);
+    offset = along * stretch + (uv - along) / stretch;
+    offset.y *= mix(0.2, 1.0, abs(pixel_ray(projected.xy).z));
+  }
   out.uv = uv;
-  out.position = vec4f((projected.xy + uv * radius) / view.resolution * vec2f(2, -2) + vec2f(-1, 1), 0.5, 1.0);
+  out.position = vec4f((projected.xy + offset * radius) / view.resolution * vec2f(2, -2) + vec2f(-1, 1), 0.5, 1.0);
 
   // Specks fade out as the last 0.48 of their life runs down. Bubbles under water show less.
   let alpha = 0.62 * view.foamCover * min(particle.life * 2.1, 1.0) * select(1.0, 0.55, isBubble);

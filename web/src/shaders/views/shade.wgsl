@@ -109,7 +109,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   // the near one. Drawing the bright walls themselves would give every bubble an outline, like scales.
   let bump = isCell * dot(bubble.xyz - normal, normalize(view.up + view.sunDirection * 0.7));
   let rim = isCell * clamp(1.0 - dot(bubble.xyz, normal), 0.0, 1.0);
-  let clear = smooth_ramp(0.24e-3, 0.42e-3, -bubble.w * surfaceDistance * view.pixelSize);
+  let clear = smooth_ramp(0.375e-3, 0.43e-3, -bubble.w * surfaceDistance * view.pixelSize);
 
   // The bubbles themselves only roughen the edge of the film. Were each patch of them drawn to its own edge, foam would
   // fall apart into lobes. But soft specks reach a little further than bubbles do. Out there the film ends too, or a

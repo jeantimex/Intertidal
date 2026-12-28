@@ -31,10 +31,10 @@ fn foam_light(normal: vec3f, sunVisibility: f32) -> vec3f {
 
 /// How bright a bubble of the close-up foam is at this pixel, where 1 is the mean of white foam.
 ///
-/// All of them are clear shells that shine where the ray grazes their wall. The finest are so small that this averages
-/// out to an even white. A wider one shows as a grey dot with a bright far edge.
+/// All of them are clear shells. The finest are so small that they look like soft white beads: lighter on the side of the
+/// light, darker below and in the gaps between them. A wider one shows as a grey dot with a bright far edge.
 fn bubble_shade(s: Surf) -> f32 {
-  let fabric = 0.74 + 0.55 * s.bump + 0.48 * smooth_ramp(0.05, 0.55, s.rim);
+  let fabric = 0.80 + 0.75 * s.bump - 0.46 * s.rim;
   let shell = 0.46 + 0.50 * smooth_ramp(0.25, 0.85, s.rim) + 0.95 * smooth_ramp(0.30, 0.95, s.bump);
   return clamp(mix(fabric, shell, s.clear), 0.35, 1.7);
 }
@@ -70,7 +70,7 @@ fn view_beauty(s: Surf) -> vec3f {
   let depthOfFoam = smooth_ramp(0.8, 10.0, mix(s.foamDensity, s.foamWide, 0.88));
   // The finest ones are too small and too many to look through. A wider one is clear on top and dense at its wall.
   let clearTop = s.clear * (1.0 - smooth_ramp(0.10, 0.60, s.rim));
-  let walls = 1.0 + mix(1.1, 0.1, depthOfFoam) * (s.rim - 0.2);
+  let walls = 1.0 + mix(1.1, 0.1, depthOfFoam) * (s.rim - 0.2) * s.clear;
   let tops = 1.0 - mix(0.65, 0.35, depthOfFoam) * clearTop;
   let cellAlpha = s.film * clamp(mix(0.36, 0.92, depthOfFoam) * mix(0.85, 1.0, s.isCell) * walls * tops, 0.0, 1.0);
   foamAlpha = mix(foamAlpha, cellAlpha, s.resolved) * (1.0 - 0.9 * window);
@@ -147,18 +147,16 @@ fn view_beauty(s: Surf) -> vec3f {
       let farSide = smooth_ramp(-0.15, 0.65, dot(s.foamNormal, view.up));
       let band = graze * mix(0.15, 1.0, farSide);
 
-      // The wall itself is a little milky, more so among other bubbles, and there is a faint line around the foot, where
-      // the film is thick.
-      let foot = 1.0 - smooth_ramp(DOME_SINK, DOME_SINK + 0.12, dot(s.foamNormal, s.normal));
+      // The wall itself is a little milky, more so among other bubbles.
       let crowd = smooth_ramp(0.05, 0.85, 1.0 - exp(-s.foamWide * 0.8));
       let milk = mix(0.02, 0.07, crowd);
-      let wall = milk + (1.0 - milk) * max(0.8 * band, 0.25 * foot);
+      let wall = milk + (1.0 - milk) * 0.9 * band;
       color =
         mix(
           color * mix(1.0, 0.68, crowd * s.dome),
           foam_tint(0.45 + 0.55 * crowd)
             * foam_light(normalize(s.foamNormal + s.normal), sunVisibility)
-            * (1.0 + 1.5 * band),
+            * (1.0 + 1.8 * band),
           wall * mix(0.6, 1.0, crowd),
         );
 

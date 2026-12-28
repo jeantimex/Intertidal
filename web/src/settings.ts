@@ -44,6 +44,12 @@ const colorRatio = (hex: string, defaultHex: string) => {
   return toLinear(hex).map((value, i) => value / usual[i]!);
 };
 
+/** A colour without its brightness: the strongest of red, green and blue becomes 1. */
+const hue = (hex: string) => {
+  const linear = toLinear(hex);
+  return linear.map((value) => value / Math.max(...linear, 1e-6));
+};
+
 /** Optical properties of the default water, for red, green and blue. Red is absorbed most, so deep water is teal. */
 const SCATTER = [0.03, 0.31, 0.335];
 /** Per metre. */
@@ -54,21 +60,23 @@ export function lookBlock({ water, foam, bubbles }: Settings): number[] {
   // Deep water shows scattered light over absorption, so the picked colour scales that quotient. Absorption also shifts
   // a little, away from the picked colour, so rock seen through the water takes on the same tint.
   const picked = colorRatio(water.color, DEFAULTS.water.color);
-  const mean = Math.max((picked[0]! + picked[1]! + picked[2]!) / 3, 1e-3);
+  // The power is the one that links the default color to its own absorption, so a grey pick absorbs all colors alike.
+  const middle = Math.cbrt(picked.reduce((product, ratio) => product * Math.max(ratio, 1e-3), 1));
   // Transparency: 1 is natural. Towards 0 light gets ten times less far, and waves look like solid colour. Towards 2 it
   // gets ten times further, and the colour of the water itself fades as well, or deep water would never turn clear.
   const thinning = 10 ** (1 - water.transparency);
   const colorLeft = 1 - 0.85 * smoothstep(1, 2, water.transparency);
   const absorb = ABSORB.map((usual, i) => {
-    const shift = clamp(Math.max(picked[i]! / mean, 1e-3) ** -0.5, 0.4, 2.5);
+    const shift = clamp((Math.max(picked[i]!, 1e-3) / middle) ** -0.293, 0.4, 2.5);
     return usual * shift * thinning;
   });
   const scatter = SCATTER.map((usual, i) => usual * picked[i]! * (absorb[i]! / ABSORB[i]!) * colorLeft);
 
-  // How far that moves the colour of deep water, enlarged to suit pale things such as foam. It is added, not multiplied:
-  // the default has so little red that a red pick is many times it, which would make patches of thin water glow. Zero at
-  // the default colour.
-  const paleTint = picked.map((ratio, i) => clamp(((5 * SCATTER[i]! * 0.75) / ABSORB[i]!) * (ratio - 1), -0.3, 0.35));
+  // What the picked colour adds to pale things such as foam: the difference in hue, not in brightness. A grey pick has
+  // hardly any hue of its own, so it adds little, or foam on grey water would turn pink: the default has next to no red.
+  // It is added, not multiplied, for the same reason. Zero at the default colour.
+  const usualHue = hue(DEFAULTS.water.color);
+  const paleTint = hue(water.color).map((value, i, all) => 0.27 * (1 - Math.min(...all)) * (value - usualHue[i]!));
 
   return [
     ...scatter,

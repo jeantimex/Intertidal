@@ -5,7 +5,7 @@
  * (domesize.wgsl). Patches overlap, and the depth buffer keeps the nearest bubble at each pixel, so foam looks like what
  * it is: bubbles pressed together, each cutting into its neighbours. The water in front hides what is below the waterline.
  *
- * The fine bubbles are only about 0.25 mm in radius. They blur into an even white, in which wider, clear ones stand out. Where
+ * The fine bubbles are only 0.2 mm in radius. They blur into an even white, in which wider, clear ones stand out. Where
  * the foam ends is not decided here but by the soft film of foam in shade.wgsl.
  *
  * A large bubble needs other foam around it. On its own it is drawn as a patch too, and it grows as foam gathers, so
@@ -33,9 +33,9 @@ const CLUSTER_REACH = 3.9;
 /// Distance from the middle of a large bubble to the edge of the collar of finer ones around it, in its radii.
 const COLLAR_REACH = 1.9;
 
-/// Side of the square that each fine bubble of a patch has to itself, in metres. Their radius is about 0.25 mm. That is
+/// Side of the square that each fine bubble of a patch has to itself, in metres. Their radius is about 0.2 mm. That is
 /// too small to see them one by one from a step away, and it is what makes foam look like foam and not like beads.
-const BEAD_CELL = 0.36e-3;
+const BEAD_CELL = 0.30e-3;
 
 /// Clear bubbles of middling size in each patch.
 const DOTS = 3u;
@@ -239,7 +239,7 @@ fn fs(in: VertexOut) -> Out {
   for (var i = 0u; isCluster && i < DOTS; i++) {
     let random = hash3(i32(in.seed & 0xffffffu), i32(i), 7);
     let size = hash1(random);
-    let dotRadius = min((1.15 + 1.45 * size * size * size) * cell, 0.8 * radius);
+    let dotRadius = min((0.9 + 1.7 * size * size * size) * cell, 0.8 * radius);
     let angle = 6.2832 * hash1(random + 1u);
     let away = (CLUSTER_REACH * radius - dotRadius) * sqrt(hash1(random + 2u)) * 0.9;
     let centre = middle + (axisX * cos(angle) + axisY * sin(angle)) * away + in.up * 0.15 * dotRadius;

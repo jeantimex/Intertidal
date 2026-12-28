@@ -25,8 +25,15 @@ const STRIDE = 2;
 /// Strength of the attraction, m²/s. Every speck drifts towards the centre of the foam around it. For a Gaussian
 /// neighbourhood that centre lies along the slope of the logarithm of the amount of foam, so sparse foam gathers as
 /// readily as dense foam does, and scattered specks draw together into threads and a net. On a calm sea nothing tears
-/// foam apart again, so it is weaker there, or every net would shrink to round blobs.
+/// foam apart again, so it is much weaker there, or every net would shrink to round blobs.
 const GATHER = 1.2e-3;
+
+/// How hard foam on calm water is drawn onto the threads of the net (threads.wgsl), m²/s. It opens round holes, at a few
+/// centimetres per second. Waves are far stronger and wipe this out.
+const TEAR = 2.0e-3;
+
+/// How hard crowded foam on calm water spreads, m²/s. Less of it makes the ridges higher and narrower.
+const RIDGE = 4.0e-5;
 
 /// Gaussian weight for sample `i`, with a standard deviation of 3 samples (2 * 3² = 18).
 /// 7.47 is about the sum over all cells within reach, so the weights add up to one.
@@ -80,13 +87,21 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // draws specks together, and beyond that it rises, which pushes crowds apart. Between the two, foam settles into rafts
   // of about one layer with open water around them, much as oil and water part. The strengths were tuned by eye.
   let packing = min(layers, 3.0) - 0.55;
-  let grip = select(1.0, 1.0 - 0.70 * params.calm, packing < 0.0);
-  let contact = 9.0e-4 * packing * packing * grip;
+  let contact = 9.0e-4 * packing * packing;
 
   // Without cohesion only the push is left. On top comes the pull towards foam further away.
-  foamPotential[cell.y * mapSize.x + cell.x] =
-    mix(7.5e-4 * crowding, contact, min(params.cohesion, 1.0)) - GATHER
-      * params.cohesion
-      * (1.0 - 0.88 * params.calm)
-      * log(blurred + 0.02);
+  let rough =
+    mix(7.5e-4 * crowding, contact, min(params.cohesion, 1.0)) - GATHER * params.cohesion * log(blurred + 0.02);
+
+  // On calm water foam lies in threads. Everything is drawn towards the middle line of the nearest thread and pushes
+  // back only where it is crowded. The two balance in a rounded ridge: thickest along the middle, thinning out to
+  // nothing at the edge. The square root rounds off the bottom of the valley.
+  // Where a hole is closed the valley goes on falling towards its middle.
+  let gap = min(thread_gap((vec2f(cell) + 0.5) * params.foamMapCell), 0.8);
+  let still =
+    RIDGE * min(layers, 9.0) * min(layers, 9.0)
+      + TEAR * select(gap, sqrt(gap * gap + 0.004) - 0.0632, gap > 0.0)
+      - 0.35 * GATHER * params.cohesion * log(blurred + 0.02);
+
+  foamPotential[cell.y * mapSize.x + cell.x] = mix(rough, still, smooth_ramp(0.2, 0.9, params.calm));
 }

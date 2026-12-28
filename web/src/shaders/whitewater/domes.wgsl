@@ -5,6 +5,9 @@
  * (domesize.wgsl). Patches overlap, and the depth buffer keeps the nearest bubble at each pixel, so foam looks like what
  * it is: bubbles pressed together, each cutting into its neighbours. The water in front hides what is below the waterline.
  *
+ * The fine bubbles are only 0.2 mm in radius. They blur into an even white, in which wider, clear ones stand out. Where
+ * the foam ends is not decided here but by the soft film of foam in shade.wgsl.
+ *
  * A large bubble needs other foam around it. On its own it is drawn as a patch too, and it grows as foam gathers, so
  * no big clear balls drift about on open water. It needs quiet water as well: a crash breaks it up.
  *
@@ -25,13 +28,17 @@
 @group(0) @binding(4) var<storage, read> foamLayers: array<f32>;
 
 /// Distance from the middle of a cluster to its edge, in radii of a bubble of average size.
-const CLUSTER_REACH = 2.95;
+const CLUSTER_REACH = 3.9;
 
 /// Distance from the middle of a large bubble to the edge of the collar of finer ones around it, in its radii.
 const COLLAR_REACH = 1.9;
 
-/// Fine bubbles across the square grid that a cluster is made of, per the same unit.
-const PACKING = 1.15;
+/// Side of the square that each fine bubble of a patch has to itself, in metres. Their radius is about 0.2 mm. That is
+/// too small to see them one by one from a step away, and it is what makes foam look like foam and not like beads.
+const BEAD_CELL = 0.30e-3;
+
+/// Clear bubbles of middling size in each patch.
+const DOTS = 3u;
 
 /// What the vertex shader hands to the fragment shader.
 struct VertexOut {
@@ -62,13 +69,9 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   let layers = foamLayers[mapCell.y * params.foamMapSize.x + mapCell.x];
   let company = smooth_ramp(0.25, 0.70, layers);
 
-  // Bubbles on their own drain and shrink, so that no sharp little groups are strewn over open water.
+  // A patch shrinks as its foam runs out of life. Whether it shows at all is up to the film of foam (shade.wgsl).
   // A large bubble grows with its company. While it is small it is a cluster like the others.
-  let fine =
-    fine_radius()
-      * (0.75 + 0.45 * hash1(id ^ 0x2c1bu))
-      * clamp(0.4 + 1.5 * particle.life, 0.0, 1.0)
-      * smooth_ramp(0.03, 0.30, layers);
+  let fine = fine_radius() * (0.75 + 0.45 * hash1(id ^ 0x2c1bu)) * clamp(0.4 + 1.5 * particle.life, 0.0, 1.0);
   let single = dome_radius(particle.bits, particle.life) * company;
   let isCluster = single < 1.0 * fine;
   var radius = select(single, fine, isCluster);
@@ -118,7 +121,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   out.sphere = vec4f(centre - view.eye, radius);
   out.up = up;
   out.seed = id;
-  out.fine = select(max(fine, 0.30 * radius), radius, isCluster);
+  out.fine = select(fine, radius, isCluster);
   out.turn = vec2f(cos(angle), sin(angle));
 
   // The square is a little larger than the ball: perspective stretches a sphere, and its edge must not be cut.
@@ -137,17 +140,18 @@ struct Out {
   @builtin(frag_depth) z: f32, // depth, so that the nearer of two bubbles wins
 }
 
-/// The bubble of a patch that is seen at a point.
+/// The bubble of a patch that is seen at a point. Lengths are in cells of the grid.
 struct Packed {
-  height: f32, // above the plane, in cells of the grid; 0 where there is none
+  height: f32, // above the plane; 0 where there is none
+  radius: f32, // of the bubble
   slope: vec2f, // sideways part of its normal
 }
 
-/// Packed bubbles of many sizes around the origin. One bubble per square of a grid, out of place at random. Its square
-/// height above the plane is r² - d², and the highest wins, which presses neighbours together along straight walls, as
-/// in real foam. Only bubbles whose middle lies between `inner` and `outer` count.
+/// Packed bubbles around the origin. One fine bubble per square of a grid, out of place at random, all of nearly one
+/// size. Its square height above the plane is r² - d², and the highest wins, which presses neighbours together along
+/// straight walls, as in real foam. Only bubbles whose middle lies between `inner` and `outer` count.
 fn packed_bubbles(point: vec2f, inner: f32, outer: f32, seed: u32) -> Packed {
-  var best = Packed(0.0, vec2f(0));
+  var best = Packed(0.0, 1.0, vec2f(0));
   let square = vec2i(floor(point));
   for (var i = 0; i < 9; i++) {
     let cell = square + vec2i(i % 3, i / 3) - 1;
@@ -160,11 +164,11 @@ fn packed_bubbles(point: vec2f, inner: f32, outer: f32, seed: u32) -> Packed {
     if (place < inner || place > outer * (1.0 - 0.3 * hash1(random + 3u))) {
       continue;
     }
-    let radius = 0.60 + 0.60 * size * size;
+    let radius = 0.62 + 0.42 * size * size;
     let away = point - centre;
     let height = radius * radius - dot(away, away);
     if (height > best.height) {
-      best = Packed(height, away / radius);
+      best = Packed(height, radius, away / radius);
     }
   }
   best.height = sqrt(best.height);
@@ -179,6 +183,9 @@ fn fs(in: VertexOut) -> Out {
   let radius = in.sphere.w;
   let isCluster = in.fine == radius;
 
+  // The centre of a large bubble lies below the water, so this is the point of the water above it.
+  let middle = in.sphere.xyz + in.up * select(DOME_SINK * radius, 0.0, isCluster);
+
   if (!isCluster) {
     // `along` is the distance on the ray to the point nearest the centre. By Pythagoras, `halfChordSquared` is how far
     // the surface is from there, squared. Below zero the ray misses.
@@ -186,8 +193,12 @@ fn fs(in: VertexOut) -> Out {
     let halfChordSquared = radius * radius - (dot(in.sphere.xyz, in.sphere.xyz) - along * along);
     let hitDistance = along - sqrt(max(halfChordSquared, 0.0));
 
+    // Only the part above the water shows. Ripples would let the underside through here and there, and then it would look
+    // like a ball lying on the water, so the plane of the water cuts it off as well.
+    let isAbove = dot(rayDir * hitDistance - middle, in.up) > 0.0;
+
     // It shoulders the fine ones in front of it aside: it counts as nearer than it is. Depth is scaled to 60 m.
-    if (halfChordSquared > 0.0 && hitDistance <= surfaceDistance) {
+    if (halfChordSquared > 0.0 && isAbove && hitDistance <= surfaceDistance + 0.5 * radius) {
       return
         Out(
           vec4f((rayDir * hitDistance - in.sphere.xyz) / radius, radius / (hitDistance * view.pixelSize)),
@@ -202,11 +213,11 @@ fn fs(in: VertexOut) -> Out {
   let axisX = side * in.turn.x + ahead * in.turn.y;
   let axisY = ahead * in.turn.x - side * in.turn.y;
 
-  // Where the ray meets the plane of the water. The centre of a large bubble lies below it.
-  let middle = in.sphere.xyz + in.up * select(DOME_SINK * radius, 0.0, isCluster);
-  let hitDistance = dot(middle, in.up) / min(dot(rayDir, in.up), -0.05);
+  // Where the ray meets the plane of the water.
+  let facing = max(-dot(rayDir, in.up), 0.05);
+  let hitDistance = -dot(middle, in.up) / facing;
   let offset = rayDir * hitDistance - middle;
-  let cell = in.fine / PACKING;
+  let cell = BEAD_CELL * params.bubbleSize;
   let point = vec2f(dot(offset, axisX), dot(offset, axisY)) / cell;
 
   // A cluster is a round patch. A large bubble wears a collar: its foot has 0.75 of its radius, and the bubbles there
@@ -215,20 +226,38 @@ fn fs(in: VertexOut) -> Out {
     packed_bubbles(
       point,
       select(0.80 * radius / cell, 0.0, isCluster),
-      select(COLLAR_REACH * radius / cell, CLUSTER_REACH * PACKING, isCluster),
+      select(COLLAR_REACH * radius, CLUSTER_REACH * radius, isCluster) / cell,
       in.seed,
     );
-  if (packed.height <= 0.0 || hitDistance > surfaceDistance + 2.0 * in.fine) {
-    discard;
+  let flatness = sqrt(max(1.0 - dot(packed.slope, packed.slope), 0.0));
+  var normal = axisX * packed.slope.x + axisY * packed.slope.y + in.up * flatness;
+  var bubbleRadius = packed.radius * cell;
+  var depth = hitDistance - packed.height * cell * select(1.5, 1.0, isCluster);
+  var isCovered = packed.height > 0.0;
+
+  // Among them sit a few clear bubbles, up to three times as wide and half buried. Small ones are the most common.
+  for (var i = 0u; isCluster && i < DOTS; i++) {
+    let random = hash3(i32(in.seed & 0xffffffu), i32(i), 7);
+    let size = hash1(random);
+    let dotRadius = min((0.9 + 1.7 * size * size * size) * cell, 0.8 * radius);
+    let angle = 6.2832 * hash1(random + 1u);
+    let away = (CLUSTER_REACH * radius - dotRadius) * sqrt(hash1(random + 2u)) * 0.9;
+    let centre = middle + (axisX * cos(angle) + axisY * sin(angle)) * away + in.up * 0.15 * dotRadius;
+    let along = dot(centre, rayDir);
+    let halfChordSquared = dotRadius * dotRadius - (dot(centre, centre) - along * along);
+    let dotDistance = along - sqrt(max(halfChordSquared, 0.0));
+    if (halfChordSquared > 0.0 && (!isCovered || dotDistance < depth)) {
+      normal = (rayDir * dotDistance - centre) / dotRadius;
+      bubbleRadius = dotRadius;
+      depth = dotDistance;
+      isCovered = true;
+    }
   }
 
-  let flatness = sqrt(max(1.0 - dot(packed.slope, packed.slope), 0.0));
-  return
-    Out(
-      vec4f(
-        axisX * packed.slope.x + axisY * packed.slope.y + in.up * flatness,
-        -in.fine / (hitDistance * view.pixelSize),
-      ),
-      (hitDistance - packed.height * cell * select(1.5, 1.0, isCluster)) / 60.0,
-    );
+  // Hidden behind a wave? The water is not quite flat, and at a low angle a ripple of a millimetre already shifts the
+  // point where the ray meets it by a lot.
+  if (!isCovered || hitDistance > surfaceDistance + 2.0 * in.fine / max(facing, 0.12)) {
+    discard;
+  }
+  return Out(vec4f(normal, -bubbleRadius / (hitDistance * view.pixelSize)), depth / 60.0);
 }

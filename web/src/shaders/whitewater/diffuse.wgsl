@@ -297,7 +297,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
     // Foam only dies at the surface: a raft drains slowly, a thin film tears. Foam on top of foam goes first, which
     // leaves about one layer of bubbles that light gets through. The numbers are how much life is used up per second.
-    let ageing = mix(THIN_AGEING, RAFT_AGEING, held) + PILE_AGEING * max(layers - 1.0, 0.0);
+    let ageing = mix(THIN_AGEING, RAFT_AGEING, held) + PILE_AGEING * (1.0 - 0.8 * params.calm) * max(layers - 1.0, 0.0);
     particle.life -= longDt / params.foamLife * ageing;
   } else {
     // --- Bubble: carried along and rising ---

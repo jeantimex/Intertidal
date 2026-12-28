@@ -120,9 +120,11 @@ fn shade_water(
       let farNormal = rippled_normal(farPoint, water_normal(farPoint));
       let farDepth = rock_hit_coarse(farPoint, normalize(rayDirection * 0.75 - farNormal * 0.35), 0.004, 0.5);
       let farBubbles = bubble_density(farPoint - farNormal * 0.01);
+      // Seen from behind or edge-on, the surface would count as a perfect mirror and flash in bright cyan. The lower
+      // limit for the angle prevents that.
       isSky[1] = true;
       seen[1] = reflect(rayDirection, farNormal);
-      behindFactor = vec3f(schlick(-dot(farNormal, rayDirection), 0.02));
+      behindFactor = vec3f(schlick(max(-dot(farNormal, rayDirection), 0.25), 0.02));
       behindExtra =
         max(
           mix(

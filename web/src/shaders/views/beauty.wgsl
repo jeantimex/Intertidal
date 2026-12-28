@@ -29,6 +29,16 @@ fn foam_light(normal: vec3f, sunVisibility: f32) -> vec3f {
       * sunVisibility);
 }
 
+/// How bright a bubble of the close-up foam is at this pixel, where 1 is the mean of white foam.
+///
+/// All of them are clear shells that shine where the ray grazes their wall. The finest are so small that this averages
+/// out to an even white. A wider one shows as a grey dot with a bright far edge.
+fn bubble_shade(s: Surf) -> f32 {
+  let fabric = 0.74 + 0.55 * s.bump + 0.48 * smooth_ramp(0.05, 0.55, s.rim);
+  let shell = 0.46 + 0.50 * smooth_ramp(0.25, 0.85, s.rim) + 0.95 * smooth_ramp(0.30, 0.95, s.bump);
+  return clamp(mix(fabric, shell, s.clear), 0.35, 1.7);
+}
+
 /// Colour of a pixel in the Beauty view, built up from back to front: water or rock, fine foam, bubbles, haze.
 fn view_beauty(s: Surf) -> vec3f {
   var color = vec3f(0);
@@ -57,10 +67,12 @@ fn view_beauty(s: Surf) -> vec3f {
 
   // Close up, foam is a film of clear bubbles. Through their middles the water shows, or in thicker foam the bubbles
   // below, which hide it.
-  let depthOfFoam = smooth_ramp(0.5, 4.2, s.foamDensity);
-  let gapAlpha = mix(0.10, 0.62, depthOfFoam);
-  let bubbleAlpha = clamp(mix(0.42, 0.90, depthOfFoam) + 0.22 * s.bump, 0.0, 1.0);
-  let cellAlpha = mix(gapAlpha * s.film, bubbleAlpha, s.isCell);
+  let depthOfFoam = smooth_ramp(0.8, 10.0, mix(s.foamDensity, s.foamWide, 0.88));
+  // The finest ones are too small and too many to look through. A wider one is clear on top and dense at its wall.
+  let clearTop = s.clear * (1.0 - smooth_ramp(0.10, 0.60, s.rim));
+  let walls = 1.0 + mix(1.1, 0.1, depthOfFoam) * (s.rim - 0.2);
+  let tops = 1.0 - mix(0.65, 0.35, depthOfFoam) * clearTop;
+  let cellAlpha = s.film * clamp(mix(0.36, 0.92, depthOfFoam) * mix(0.85, 1.0, s.isCell) * walls * tops, 0.0, 1.0);
   foamAlpha = mix(foamAlpha, cellAlpha, s.resolved) * (1.0 - 0.9 * window);
 
   // ---- What lies below: water or rock ----
@@ -108,12 +120,12 @@ fn view_beauty(s: Surf) -> vec3f {
     color =
       mix(
         color,
-        foam_tint(mix(thickness, 0.10 + 0.95 * thickness, s.resolved))
+        foam_tint(mix(thickness, 0.05 + 0.80 * thickness * mix(0.75, 1.15, depthOfFoam), s.resolved))
           * foam_light(s.sheetNormal, sunVisibility)
           * mix(cavity, 1.0, 0.6 * s.resolved)
           * mix(
             mix(mix(0.52, 0.72, smooth_ramp(0.3, 1.5, s.foamWide)), 0.90, s.cellHeight),
-            clamp(0.92 + 0.75 * s.bump, 0.45, 1.45),
+            bubble_shade(s),
             s.resolved,
           ),
         foamAlpha,

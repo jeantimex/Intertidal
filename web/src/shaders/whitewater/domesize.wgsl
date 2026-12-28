@@ -3,7 +3,7 @@
  * them agree about every single bubble. Needs `params`.
  *
  * Foam is made of bubbles of nearly one size, with a few larger ones pressed in between. A foam particle normally
- * stands for a small cluster of those fine bubbles. About one in eight is a single, larger bubble instead, and one
+ * stands for a small cluster of those fine bubbles. About one in thirty is a single, larger bubble instead, and one
  * in a hundred is a big one.
  */
 
@@ -12,9 +12,10 @@
 const SPOTS = 3u;
 
 /// Room a foam particle takes up, as a radius in metres: that of its large bubble, or half the distance between clusters
-/// in a closed layer. More particles in the pool each stand for less foam and sit closer.
+/// in a closed layer. On calm water foam may pile up, so there it is less. More particles in the pool each stand for less foam and sit closer.
 fn contact_radius(bits: u32, life: f32) -> f32 {
-  return max(0.78e-3 * sqrt(1.4e6 / f32(params.maxWhitewater)), dome_radius(bits, life));
+  let fine = 0.78e-3 * sqrt(1.4e6 / f32(params.maxWhitewater)) * (1.0 - 0.7 * params.calm);
+  return max(fine, dome_radius(bits, life));
 }
 
 /// Radius in metres of a foam particle that is one larger bubble, when it sits in dense foam; 0 for a cluster of fine
@@ -27,7 +28,7 @@ fn dome_radius(bits: u32, life: f32) -> f32 {
   // With fewer particles in the pool the shares are higher, so every quality level shows about as many bubbles.
   let poolScale = 1.4e6 / f32(params.maxWhitewater);
   let bigShare = 0.010 * poolScale;
-  let middleShare = 0.13 * poolScale;
+  let middleShare = 0.035 * poolScale;
 
   // The constant only makes this random number independent of others drawn from the same id.
   let pick = hash1(id ^ 0x5bd1u);

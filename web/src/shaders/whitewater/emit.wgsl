@@ -73,28 +73,13 @@ fn net(position: vec2f, random: f32, waves: f32) -> bool {
 
   // Very broad noise: where foam is common at all. There threads are wide and holes few.
   let plenty = noise(p * 2.6 + 31.0) + 0.5 * noise(p * 6.0 + 3.0);
-  if (plenty < mix(0.55, -0.75, waves)) {
+  if (plenty < mix(0.55, -1.6, waves)) {
     return false;
   }
 
-  // Scatter one point per square of 10 cm. Threads run where the two nearest points are equally far away (Worley 1996).
-  let bent = position * 10.0 + vec2f(noise(p * 14.0 + 5.0), noise(p * 14.0 + 9.0)) * 0.55;
-  let square = vec2i(floor(bent));
-  var nearest = 9.0;
-  var second = 9.0;
-  for (var i = 0; i < 9; i++) {
-    let corner = square + vec2i(i % 3, i / 3) - 1;
-    let seed = hash3(corner.x, corner.y, 71);
-    // The points wander, so that holes open and close over time.
-    let sway = 0.5 + 0.45 * sin(vec2f(hash1(seed), hash1(seed + 1u)) * 6.2832 + params.time * 0.12);
-    let gap = distance(bent, vec2f(corner) + sway);
-    second = min(second, max(nearest, gap));
-    nearest = min(nearest, gap);
-  }
-
   // The middle of a hole stays clear. Threads swell and thin out along their way.
-  let width = clamp(0.17 + 0.20 * plenty + 0.16 * noise(p * 23.0 + 17.0), 0.05, 0.40);
-  return random < 1.0 - smooth_ramp(0.55 * width, width, second - nearest);
+  let width = clamp(0.20 + 0.16 * plenty + 0.16 * noise(p * 23.0 + 17.0), 0.05, 0.40);
+  return random < 1.0 - smooth_ramp(0.55 * width, width, thread_gap(position));
 }
 
 /// Births per second and water particle where the water tumbles most.

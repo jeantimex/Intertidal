@@ -92,6 +92,10 @@ struct Surf {
   isCell: f32,
   /// Of that bubble: above 0 on its lit side, below 0 on the other, 0 on top and without one.
   bump: f32,
+  /// Of that bubble: 0 on top, growing towards 1 where its wall stands upright.
+  rim: f32,
+  /// Of that bubble: 0 for the finest ones, which are only seen as white foam, to 1 for one wide enough to look into.
+  clear: f32,
   /// Close up: 1 on the closed film of a raft, falling to 0 across its edge.
   film: f32,
   /// Height of the tiny bubble of fine foam at this pixel, 0 in the gaps between them.

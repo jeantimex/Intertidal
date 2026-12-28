@@ -104,17 +104,23 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   let bubble = textureLoad(domeTexture, pixel, 0);
   let resolved = smooth_ramp(0.75, 1.7, fine_radius() / (surfaceDistance * view.pixelSize));
   let isCell = select(0.0, 1.0, bubble.w < 0.0);
-  let film = smooth_ramp(1.20, 1.60, foamDensity);
 
   // Light comes mostly from the sky behind the foam, so each bubble is a little brighter on its far side and darker on
   // the near one. Drawing the bright walls themselves would give every bubble an outline, like scales.
   let bump = isCell * dot(bubble.xyz - normal, normalize(view.up + view.sunDirection * 0.7));
-  sheetOpacity = mix(sheetOpacity, max(film, isCell), resolved);
+  let rim = isCell * clamp(1.0 - dot(bubble.xyz, normal), 0.0, 1.0);
+  let clear = smooth_ramp(0.24e-3, 0.42e-3, -bubble.w * surfaceDistance * view.pixelSize);
+
+  // The bubbles themselves only roughen the edge of the film. Were each patch of them drawn to its own edge, foam would
+  // fall apart into lobes. But soft specks reach a little further than bubbles do. Out there the film ends too, or a
+  // glassy skin without bubbles would surround all foam.
+  let film = isCell * smooth_ramp(0.55, 0.80, foamDensity + 0.16 - 0.45 * rim);
+  sheetOpacity = mix(sheetOpacity, film, resolved);
   opacity = sheetOpacity;
 
   // The film lies nearly flat on the water. Its bubbles are clear, so light does not shade them like little white balls.
   let flat = normalize(mix(select(vec3f(0, 0, 1), normal, isWater), sheetNormal, 0.3));
-  sheetNormal = normalize(mix(sheetNormal, mix(flat, bubble.xyz, 0.40 * isCell), resolved));
+  sheetNormal = normalize(mix(sheetNormal, mix(flat, bubble.xyz, 0.25 * isCell), resolved));
   foamNormal = sheetNormal;
 
   // Larger bubbles fade in between a radius of 0.8 and 4 pixels.
@@ -153,6 +159,8 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
       resolved,
       isCell,
       bump,
+      rim,
+      clear,
       film,
       foam.a,
     );

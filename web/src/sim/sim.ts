@@ -470,7 +470,7 @@ export class Sim {
     const compile = compilerFor(gpu);
     const move = ['solid', 'gather', 'domesize', 'diffuse'];
     return collect({
-      emit: compile(['waves', 'droplet', 'emit'], 'main', {
+      emit: compile(['waves', 'droplet', 'threads', 'emit'], 'main', {
         CHURN_GAIN: CHURN_GAIN[solver],
         NET_RATE: NET_RATE[solver],
         NET_LIFE: solver === 'sph' ? 2 : 1,
@@ -478,8 +478,8 @@ export class Sim {
       moveMist: compile(['waves', 'solid', 'gather', 'droplet', 'drift']),
       countWhitewater: compile(['domesize', 'scatter']),
       foamLayers: compile(['raft']),
-      foamBlur: compile(['cohere'], 'across'),
-      foamPotential: compile(['cohere']),
+      foamBlur: compile(['threads', 'cohere'], 'across'),
+      foamPotential: compile(['threads', 'cohere']),
       moveWhitewater:
         solver === 'sph'
           ? compile(move, 'main', {

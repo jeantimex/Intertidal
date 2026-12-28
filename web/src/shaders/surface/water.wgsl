@@ -153,6 +153,15 @@ fn open_sea_hit(origin: vec3f, direction: vec3f, maxDistance: f32) -> f32 {
     return maxDistance;
   }
 
+  // Every hit inside the solver rectangle is discarded below. Skip the wave search when the entire
+  // segment lies inside it, including the step back for a crossing at the very first sample.
+  // Pad by 0.1 mm for rounding as the loop adds stepLength up to 14 times.
+  let first = origin.xy + direction.xy * (t - stepLength);
+  let last = origin.xy + direction.xy * end;
+  if (inside_box(min(first, last) - 0.0001) && inside_box(max(first, last) + 0.0001)) {
+    return maxDistance;
+  }
+
   for (var i = 0; i < 15; i++) {
     let position = origin + direction * t;
     if (position.z < wave_height(position.xy)) {

@@ -29,6 +29,7 @@
 
 /// Smoothed coverage of the visible film, including gaps between patches.
 @group(0) @binding(5) var foamWideTexture: texture_2d<f32>;
+@group(0) @binding(6) var normalTexture: texture_2d<f32>;
 
 /// Distance from the middle of a cluster to its edge, in radii of a bubble of average size.
 const CLUSTER_REACH = 3.9;
@@ -125,7 +126,18 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
 
   // Seat it on the surface that is drawn, which the particle itself only follows to within a cell or so.
   let rayDir = pixel_ray(projected.xy);
-  let surfaceDistance = textureLoad(depthTexture, vec2i(projected.xy), 0).r;
+  var surfaceDistance = textureLoad(depthTexture, vec2i(projected.xy), 0).r;
+  var up = vec3f(0, 0, 1);
+  if (COVE && !isCluster) {
+    // A depth texel lies on the pixel-centre ray. Move to the cap's
+    // subpixel ray along the local tangent plane, except at silhouettes.
+    let n = textureSampleLevel(normalTexture, linearSampler, projected.xy / view.resolution, 0.0).xyz;
+    let facing = -dot(n, rayDir);
+    let centreRay = pixel_ray(floor(projected.xy) + 0.5);
+    let correction = dot(n, rayDir - centreRay) / max(facing, 0.12);
+    surfaceDistance *= 1.0 + correction * smooth_ramp(0.10, 0.32, facing);
+    up = normalize(mix(up, n, 0.55 * smooth_ramp(0.0, 0.55, n.z)));
+  }
   let surfacePoint = view.eye + rayDir * surfaceDistance;
 
   // Shrink it to nothing where the drawn surface is far from the particle: then something else is in front of it.
@@ -143,25 +155,23 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   }
   let reach = select(COLLAR_REACH, CLUSTER_REACH, isCluster);
 
-  // Slope of the water around it: two surface points next to the bubble, to the right and below on the screen.
-  let probe = vec2f(max(radiusPixels * reach, 2.0), 0);
-  let lastPixel = vec2f(view.resolution) - 1.0;
-  let pixelRight = clamp(projected.xy + probe.xy, vec2f(0), lastPixel);
-  let pixelBelow = clamp(projected.xy + probe.yx, vec2f(0), lastPixel);
-  let edgeRight = pixel_ray(pixelRight) * textureLoad(depthTexture, vec2i(pixelRight), 0).r - rayDir * surfaceDistance;
-  let edgeBelow = pixel_ray(pixelBelow) * textureLoad(depthTexture, vec2i(pixelBelow), 0).r - rayDir * surfaceDistance;
+  if (!COVE || isCluster) {
+    // Slope of the water around it: two surface points next to the bubble, to the right and below on the screen.
+    let probe = vec2f(max(radiusPixels * reach, 2.0), 0);
+    let lastPixel = vec2f(view.resolution) - 1.0;
+    let pixelRight = clamp(projected.xy + probe.xy, vec2f(0), lastPixel);
+    let pixelBelow = clamp(projected.xy + probe.yx, vec2f(0), lastPixel);
+    let edgeRight =
+      pixel_ray(pixelRight) * textureLoad(depthTexture, vec2i(pixelRight), 0).r - rayDir * surfaceDistance;
+    let edgeBelow =
+      pixel_ray(pixelBelow) * textureLoad(depthTexture, vec2i(pixelBelow), 0).r - rayDir * surfaceDistance;
 
-  // Their cross product is the normal, turned towards the eye. If one of the points lies on another surface further
-  // back, the slope would be nonsense, and straight up is used instead.
-  var up = vec3f(0, 0, 1);
-  if (max(length(edgeRight), length(edgeBelow)) < 6.0 * radius * reach) {
-    let normal = cross(edgeRight, edgeBelow);
-    up = normalize(normal * -sign(dot(normal, rayDir)) + 1e-12);
-  }
-
-  if (COVE && !isCluster) {
-    // The group follows the mean slope, not every subpixel ripple.
-    up = normalize(mix(vec3f(0, 0, 1), up, 0.55 * smooth_ramp(0.0, 0.55, up.z)));
+    // Their cross product is the normal, turned towards the eye. If one of the points lies on another surface further
+    // back, the slope would be nonsense, and straight up is used instead.
+    if (max(length(edgeRight), length(edgeBelow)) < 6.0 * radius * reach) {
+      let normal = cross(edgeRight, edgeBelow);
+      up = normalize(normal * -sign(dot(normal, rayDir)) + 1e-12);
+    }
   }
 
   // Sink it into the water, along that slope. Large bubbles float as flat domes, fine ones are nearly whole balls.

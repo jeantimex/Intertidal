@@ -498,10 +498,16 @@ export class Renderer {
       this.pass(encoder, pipelines.blurFoamX!, { ...common, src: target('foamWide0') }, ['foamWide1']);
       this.pass(encoder, pipelines.blurFoamY!, { ...common, src: target('foamWide1') }, ['foamWide0']);
 
-      this.pass(encoder, pipelines.domes!, { ...sprites, foamWideTexture: target('foamWide0') }, ['domes'], {
-        depth: 'domesDepth',
-        indirect: [drawArgs, DOMES_ARGS],
-      });
+      this.pass(
+        encoder,
+        pipelines.domes!,
+        { ...sprites, normalTexture: target('normals'), foamWideTexture: target('foamWide0') },
+        ['domes'],
+        {
+          depth: 'domesDepth',
+          indirect: [drawArgs, DOMES_ARGS],
+        },
+      );
     }
 
     // Everything together

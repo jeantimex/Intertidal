@@ -7,8 +7,8 @@
  *
  * After that, every frame of the browser does this:
  *   1. work out how many simulation steps the elapsed time is worth, and run them
- *   2. build the water surface from the particles
- *   3. draw the picture
+ *   2. rebuild the surface if the particles changed
+ *   3. draw if the scene changed or the rock still needs samples
  */
 
 import { Camera } from './render/camera';
@@ -207,6 +207,7 @@ async function main(): Promise<void> {
     const [, surface] = await Promise.all([renderer.compiled, compilingSurface]);
     if (id === loadId) {
       sim.addKernels(surface);
+      surfaceBuilt = false;
       document.body.classList.remove('loading');
       pace.reset();
       ready = true;
@@ -505,6 +506,7 @@ async function main(): Promise<void> {
   const shortNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 });
   /** When particles were last counted. */
   let countedAt = 0;
+  let countsPending = false;
   const showCounts = ({ water, foam, spray }: Counts) => {
     $('total').textContent = fullNumber.format(water + foam + spray);
     $('n-water').textContent = shortNumber.format(water);
@@ -577,7 +579,10 @@ async function main(): Promise<void> {
   };
   let preview: ReturnType<typeof startPreview> | undefined;
 
-  /** Run some simulation steps and draw a picture. */
+  // The canvas keeps its last presented picture as long as we don't acquire a new texture or resize it.
+  let lastLook = '';
+
+  /** Run any steps due. Return whether a new picture was submitted. */
   const draw = (steps: number, cameraMoved: boolean) => {
     const begun = performance.now();
     // Fit the canvas to its place on the page, in physical pixels.
@@ -585,7 +590,8 @@ async function main(): Promise<void> {
     const pixelRatio = isSlow ? Math.min(devicePixelRatio, MOST_PIXEL_RATIO) : devicePixelRatio;
     const canvasWidth = Math.round(Math.max(canvas.clientWidth, 1) * pixelRatio);
     const canvasHeight = Math.round(Math.max(canvas.clientHeight, 1) * pixelRatio);
-    if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) {
+    const resized = canvas.width !== canvasWidth || canvas.height !== canvasHeight;
+    if (resized) {
       canvas.width = canvasWidth;
       canvas.height = canvasHeight;
     }
@@ -597,16 +603,45 @@ async function main(): Promise<void> {
     for (let i = 0; i < steps; i++) {
       sim.step(i === 0 ? timer.writes(0) : undefined);
     }
-    // The push fades while the pointer rests.
+    // Keep the push fading at the same rate on display ticks without a simulation step.
     if (stirring) {
       sim.stir.strength *= 0.85;
     }
 
-    const encoder = gpu.device.createCommandEncoder();
-    if (steps || !surfaceBuilt) {
-      sim.surface(encoder, timer.writes(1));
+    // Controls and lighting can change between steps, even while paused. Resizing the internal
+    // targets restarts rock refinement, which also needs frames with no simulation step.
+    const look = JSON.stringify([renderer.mode, renderer.split, renderer.hasWhitewater, settings]);
+    const buildSurface = steps > 0 || !surfaceBuilt;
+    const unchanged = !buildSurface && !cameraMoved && !resized && !renderer.refiningRock && look === lastLook;
+    countsPending ||= buildSurface;
+    if (unchanged) {
+      gpuBusy = 0;
+      // During playback the next picture can carry the count. On pause, finish the last readback.
+      if (!paused || !countsPending) {
+        return false;
+      }
     }
-    surfaceBuilt = true;
+
+    const encoder = gpu.device.createCommandEncoder();
+    if (buildSurface) {
+      sim.surface(encoder, timer.writes(1));
+      surfaceBuilt = true;
+    }
+
+    const countDue = countsPending && (paused || begun - countedAt > 150);
+    const readCounts = countDue ? census.take(encoder, sim, showCounts) : undefined;
+    if (readCounts) {
+      countsPending = false;
+      countedAt = begun;
+    }
+    if (unchanged) {
+      if (readCounts) {
+        gpu.device.queue.submit([encoder.finish()]);
+        readCounts();
+      }
+      return false;
+    }
+    lastLook = look;
     const timestamps = gpu.timestamps
       ? {
           rock: timer.writes(3) as GPURenderPassTimestampWrites,
@@ -624,11 +659,6 @@ async function main(): Promise<void> {
       timestamps,
     );
 
-    const now = performance.now();
-    const readCounts = now - countedAt > 150 ? census.take(encoder, sim, showCounts) : undefined;
-    if (readCounts) {
-      countedAt = now;
-    }
     timer.resolve(encoder);
     gpu.device.queue.submit([encoder.finish()]);
 
@@ -642,18 +672,19 @@ async function main(): Promise<void> {
       gpuBusy = done - Math.max(begun, gpuDoneAt);
       gpuDoneAt = done;
     });
+    return true;
   };
 
   let lastFrame = performance.now();
-  let fps = 60;
+  let pictures = 0;
   /** When the numbers in the panel were last changed. */
   let statsShownAt = 0;
 
-  const showStats = () => {
+  const showStats = (fps: number) => {
     const [step, surface, picture] = timer.ms as [number, number, number];
     const size = `${renderer.width}×${renderer.height}`;
     const gpuTotal = gpu.timestamps ? `, GPU ${(step + surface + picture).toFixed(1)} ms` : '';
-    panel.showStats(`${Math.round(fps)} fps`, size + gpuTotal);
+    panel.showStats(paused && !fps ? 'Paused' : `${Math.round(fps)} fps`, size + gpuTotal);
     panel.showGpu(
       gpu.timestamps ? `Step ${step.toFixed(1)}, surface ${surface.toFixed(1)}, render ${picture.toFixed(1)} ms` : '',
     );
@@ -678,9 +709,10 @@ async function main(): Promise<void> {
       }
       surfaceBuilt = false;
       pendingTime = 0;
+      pictures = 0;
+      statsShownAt = now;
       return;
     }
-    fps += (1 / Math.max(elapsed, 1e-3) - fps) * 0.05; // running average
 
     // How many steps is the elapsed time worth? The rest is kept for the next frame. The small constant keeps rounding
     // noise from turning a steady one step per frame into none and then two.
@@ -703,18 +735,21 @@ async function main(): Promise<void> {
       Object.assign(settings.light, sunAt(timeOfDay));
     }
 
-    draw(steps, camera.update(elapsed));
+    if (draw(steps, camera.update(elapsed))) {
+      pictures++;
+    }
     if (preview) {
       preview.finish();
       preview = undefined;
     }
 
     if (now - statsShownAt > 400) {
-      statsShownAt = now;
       if (renderer.drifting) {
         panel.showSun();
       }
-      showStats();
+      showStats((1000 * pictures) / (now - statsShownAt));
+      pictures = 0;
+      statsShownAt = now;
     }
   };
   requestAnimationFrame(loop);
@@ -723,10 +758,6 @@ async function main(): Promise<void> {
   // For the console and for test/check.mjs. Not part of the published app.
 
   if (import.meta.env.MODE !== 'production') {
-    let foamDrawn = false;
-    void drawingFoam.then(() => {
-      foamDrawn = true;
-    });
     Object.assign(window, {
       app: {
         settings,
@@ -736,12 +767,16 @@ async function main(): Promise<void> {
         timer,
         setPaused,
         setMode,
+        /** A canvas readback needs a freshly acquired WebGPU texture, even for a still picture. */
+        requestDraw: () => {
+          lastLook = '';
+        },
         get sim() {
           return sim;
         },
         /** Shown, and with foam. */
         get ready() {
-          return ready && sim.hasWhitewater && foamDrawn;
+          return ready && sim.hasWhitewater && renderer.hasWhitewater;
         },
         /** Run the simulation ahead without drawing. */
         advance: (seconds: number) => {

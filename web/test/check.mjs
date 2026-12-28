@@ -459,6 +459,37 @@ try {
     views.map((view) => view.mean.map((value) => value.toFixed(3)).join('/')).join('  '),
   );
 
+  // With the camera settled and playback paused, only a visible change should submit a picture.
+  await page.waitForFunction(() => !app.renderer.refiningRock, { timeout: 60000 });
+  const draws = await page.evaluate(async () => {
+    const { renderer, settings } = app;
+    const frame = renderer.frame;
+    let pictures = 0;
+    renderer.frame = function (...args) {
+      pictures++;
+      return frame.apply(this, args);
+    };
+    const tick = () => new Promise(requestAnimationFrame);
+    const sample = async (change) => {
+      pictures = 0;
+      change?.();
+      await tick();
+      await tick();
+      return pictures;
+    };
+    const results = [
+      await sample(),
+      await sample(() => app.setMode(0)),
+      await sample(() => (settings.water.transparency = 0.5)),
+      await sample(() => app.setMode(1)),
+      await sample(() => (renderer.split = 0.45)),
+      await sample(() => app.advance(0)),
+      await sample(),
+    ];
+    renderer.frame = frame;
+    return results;
+  });
+  report(draws.join() === '0,1,1,1,1,1,0', 'Paused redraws', draws.join(', '));
   report(errors.length === 0, 'Errors', errors[0] ?? 'none');
 } finally {
   await browser?.close();

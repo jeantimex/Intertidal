@@ -223,6 +223,10 @@ export class Renderer {
     Object.assign(this.pipelines, pipelines);
   }
 
+  get hasWhitewater(): boolean {
+    return 'foam' in this.pipelines;
+  }
+
   /**
    * Lean of the split line (horizontal per vertical): to the right on the left half, to the left on the right half. It
    * swings through upright in the middle, and straightens near the sides so either view can fill the screen.
@@ -332,6 +336,15 @@ export class Renderer {
     }
   }
 
+  private get rockSamples(): number {
+    return this.restingFrames ? 1 + Math.floor((this.restingFrames - 1) / this.tileTurns) : 0;
+  }
+
+  /** Even with a stationary camera, successive pictures refine the rock until every tile is done. */
+  get refiningRock(): boolean {
+    return this.rockSamples < ROCK_SAMPLES;
+  }
+
   /** Send camera, light and look of this frame, in the order of `View` in view.wgsl. */
   private uploadView(sim: Sim | OpenSea, camera: Camera, light: number[], samples: number, tilePhase: number): void {
     // The size of a pixel at a distance of 1 m.
@@ -393,7 +406,7 @@ export class Renderer {
     if (frames === 0) {
       this.tileTurns = TURNS * this.tileSaving;
     }
-    const samples = frames ? 1 + Math.floor((frames - 1) / this.tileTurns) : 0;
+    const samples = this.rockSamples;
     const tilePhase = frames ? (frames - 1) % this.tileTurns : this.turn++ % this.tileTurns;
     this.uploadView(sim, camera, light, samples, tilePhase);
     this.gpu.device.queue.writeBuffer(
@@ -421,7 +434,7 @@ export class Renderer {
     };
 
     // Rock, until it has all its samples
-    if (samples < ROCK_SAMPLES) {
+    if (this.refiningRock) {
       const from = this.latest;
       const to = 1 - from;
       this.pass(
@@ -452,7 +465,7 @@ export class Renderer {
     // Foam and bubbles, hidden where water or rock is closer
     const drawArgs = sim.resources.drawArgs as GPUBuffer;
     const sprites = { ...common, depthTexture: target('distance') };
-    const hasWhitewater = !preview && 'foam' in pipelines;
+    const hasWhitewater = !preview && this.hasWhitewater;
     if (hasWhitewater) {
       this.pass(encoder, pipelines.foam!, sprites, ['foam'], { indirect: [drawArgs, FOAM_ARGS] });
       this.pass(encoder, pipelines.domes!, sprites, ['domes'], {

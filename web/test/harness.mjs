@@ -195,6 +195,7 @@ function installHelpers(storeUrl) {
 
   /** Store the picture on the canvas, four bytes per pixel. Must run right after a frame was drawn. */
   window.capture = async (name) => {
+    app.requestDraw?.(); // Older baselines draw on every animation frame.
     await nextFrame();
     const canvas = document.getElementById('view');
     const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d');

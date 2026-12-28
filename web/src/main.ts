@@ -15,7 +15,7 @@ import { Camera } from './render/camera';
 import { Census, type Counts } from './sim/census';
 import { Gpu } from './core/gpu';
 import { MODES, Renderer } from './render/renderer';
-import { QUALITY, Sim, SOLVERS, type Kernels, type QualityName, type Solver } from './sim/sim';
+import { OpenSea, QUALITY, Sim, SOLVERS, type Kernels, type QualityName, type Solver } from './sim/sim';
 import { Pace } from './core/pace';
 import { Timer } from './core/timer';
 import { dayOf, settings, sunAt } from './settings';
@@ -69,12 +69,11 @@ const showLoading = (text: string, share: number) => {
 /** Show an error in place of the simulation. */
 const showError = (error: unknown) => {
   document.body.classList.add('loading');
+  statusScreen.classList.remove('previewing');
   statusScreen.classList.add('error');
   $('message').textContent = error instanceof Error ? error.message : String(error);
   console.error(error);
 };
-
-const nextFrame = () => new Promise<number>(requestAnimationFrame);
 
 async function main(): Promise<void> {
   // -------------------------------------------------------------------------------------------------------------------
@@ -135,6 +134,8 @@ async function main(): Promise<void> {
   const compileSolver = (name: Solver) => (compilingSolvers[name] ??= Sim.compileSolver(gpu, name));
 
   const compilingFirst = compileSolver(solver);
+  // Queue surface reconstruction last so the liquid can start moving while these compile.
+  const compilingSurface = Sim.compileSurface(gpu);
 
   // The ring follows the shaders until all are ready. When that takes a while, a line of text explains the wait.
   const { compileProgress } = gpu;
@@ -145,9 +146,12 @@ async function main(): Promise<void> {
     );
   gpu.onCompiled = showCompiling;
   showCompiling();
+  // Fast starts go straight to the simulation. On a longer wait, let the visitor explore the inlet.
+  const previewAfter = performance.now() + 1800;
+  let previewAvailable = false;
   const explainWait = setTimeout(() => statusScreen.classList.add('slow'), 2500);
   let preparing = true;
-  const prepared = Promise.allSettled([renderer.compiled, compilingSim, compilingFirst]).then(() => {
+  const prepared = Promise.allSettled([renderer.compiled, compilingSim, compilingFirst, compilingSurface]).then(() => {
     preparing = false;
     gpu.onCompiled = undefined;
     clearTimeout(explainWait);
@@ -194,11 +198,15 @@ async function main(): Promise<void> {
       for (let i = 0; i < WARMUP_BATCH; i++) {
         sim.step();
       }
-      showLoading('Filling the inlet', progressFrom + ((1 - progressFrom) * sim.steps) / totalSteps);
+      if (!preparing) {
+        showLoading('Filling the inlet', progressFrom + ((1 - progressFrom) * sim.steps) / totalSteps);
+      }
+      // Queue completion already yields to the browser. Waiting for a repaint as well costs up to a frame per batch.
       await gpu.device.queue.onSubmittedWorkDone();
-      await nextFrame();
     }
+    const [, surface] = await Promise.all([renderer.compiled, compilingSurface]);
     if (id === loadId) {
+      sim.addKernels(surface);
       document.body.classList.remove('loading');
       pace.reset();
       ready = true;
@@ -223,8 +231,14 @@ async function main(): Promise<void> {
     quality = name;
     await gpu.device.queue.onSubmittedWorkDone();
     await renderer.rock.bake(QUALITY[name].rockVoxel, showBaking);
+    if (id === 1) {
+      void renderer.compiled
+        .then(() => {
+          previewAvailable = true;
+        })
+        .catch(showError);
+    }
     const kernels = { ...(await compilingSim), ...(await compileSolver(chosen)) };
-    await renderer.compiled;
     if (id !== loadId) {
       return;
     }
@@ -234,7 +248,7 @@ async function main(): Promise<void> {
     sim = Sim.create(gpu, kernels, QUALITY[name], renderer.rock.view, renderer.linearSampler, chosen);
     const created = sim;
     compileFoam(chosen)
-      .then((foam) => created.addWhitewater(foam))
+      .then((foam) => created.addKernels(foam))
       .catch(showError);
     await fillInlet(id, compiling ? COMPILE_SHARE : 0.5);
   };
@@ -380,6 +394,9 @@ async function main(): Promise<void> {
       return;
     }
 
+    if (!ready && event.key !== 'c') {
+      return;
+    }
     if (event.key === ' ') {
       event.preventDefault();
       setPaused(!paused);
@@ -421,7 +438,7 @@ async function main(): Promise<void> {
   /** Push the water along with the pointer. */
   const stirWater = (event: PointerEvent) => {
     const point = pointOnSea(event);
-    if (!point || !sim) {
+    if (!point || !ready) {
       return;
     }
     const time = event.timeStamp / 1000;
@@ -501,6 +518,64 @@ async function main(): Promise<void> {
   /** How long the GPU has worked on the last finished frame, in milliseconds, and when it was done with it. */
   let gpuBusy = 0;
   let gpuDoneAt = 0;
+
+  // Keep the preview on its own canvas so the last picture can fade over the first simulated one.
+  // Pointer events go through to the usual camera controls on the canvas below.
+  const startPreview = () => {
+    const sea = new OpenSea(gpu, QUALITY[quality], solver);
+    const layer = document.createElement('canvas');
+    layer.id = 'preview';
+    layer.setAttribute('aria-hidden', 'true');
+    canvas.after(layer);
+    const output = layer.getContext('webgpu')!;
+    output.configure({ device: gpu.device, format, alphaMode: 'opaque' });
+    gpu.inBackground = true;
+
+    let busy = false;
+    let last = 0;
+    const frame = (now: number) => {
+      // Leave room for shader compilation and the warmup. Never queue a second preview frame behind the first.
+      if (busy || now - last < 1000 / 24) {
+        return;
+      }
+      const elapsed = Math.min((now - last) / 1000, 0.1);
+      last = now;
+      const scale = Math.min(1, 960 / Math.max(innerWidth, innerHeight));
+      const width = Math.max(16, Math.round(innerWidth * scale));
+      const height = Math.max(16, Math.round(innerHeight * scale));
+      if (renderer.width !== width || renderer.height !== height) {
+        layer.width = width;
+        layer.height = height;
+        renderer.resize(width, height);
+      }
+      sea.advance(elapsed * FILM_SPEED);
+      const encoder = gpu.device.createCommandEncoder();
+      renderer.frame(encoder, sea, camera, camera.update(elapsed), output.getCurrentTexture().createView(), [
+        width,
+        height,
+      ]);
+      gpu.device.queue.submit([encoder.finish()]);
+      busy = true;
+      void gpu.device.queue.onSubmittedWorkDone().then(() => {
+        busy = false;
+        if (!ready && !statusScreen.classList.contains('error')) {
+          statusScreen.classList.add('previewing');
+        }
+      });
+    };
+    const finish = () => {
+      sea.destroy();
+      gpu.forgetBindGroups();
+      const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 450;
+      layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration, fill: 'forwards' }).onfinish = () => {
+        output.unconfigure();
+        layer.remove();
+        statusScreen.classList.remove('previewing');
+      };
+    };
+    return { frame, finish };
+  };
+  let preview: ReturnType<typeof startPreview> | undefined;
 
   /** Run some simulation steps and draw a picture. */
   const draw = (steps: number, cameraMoved: boolean) => {
@@ -595,6 +670,12 @@ async function main(): Promise<void> {
     const elapsed = Math.min((now - lastFrame) / 1000, 0.1);
     lastFrame = now;
     if (!ready) {
+      if (loadId === 1 && previewAvailable && now >= previewAfter && !statusScreen.classList.contains('error')) {
+        if (!preview && preparing) {
+          preview = startPreview();
+        }
+        preview?.frame(now);
+      }
       surfaceBuilt = false;
       pendingTime = 0;
       return;
@@ -623,6 +704,10 @@ async function main(): Promise<void> {
     }
 
     draw(steps, camera.update(elapsed));
+    if (preview) {
+      preview.finish();
+      preview = undefined;
+    }
 
     if (now - statsShownAt > 400) {
       statsShownAt = now;

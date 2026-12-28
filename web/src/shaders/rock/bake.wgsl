@@ -10,7 +10,7 @@
  * volume, so what is drawn and what the water bumps into always agree.
  *
  * The volume is made in three stages:
- *   1. `rock` (here) evaluates the shape at every voxel.
+ *   1. `ground` samples the terrain once per column, then `rock` evaluates the relief at every voxel.
  *   2. `settle` (here) removes pieces that would float in the air.
  *   3. clearance.wgsl limits the values to honest distances, so that rays can trust them as step lengths.
  *
@@ -27,11 +27,30 @@
 /// The finished slab as 16-bit floats, two voxels to a word, laid out for the copy into the texture.
 @group(0) @binding(3) var<storage, read_write> packed: array<u32>;
 
-/// Stage 1: evaluate the rock formula at the centre of every voxel (hence the + 0.5).
+/// Three planes of heights: the column centre and two neighbours 4 mm away for the slope.
+@group(0) @binding(4) var<storage, read_write> heights: array<f32>;
+
+const SPACING = 0.004;
+
+/// Stage 1: every slice shares these samples. One invocation per sample also keeps the compiler from
+/// inlining the entire terrain formula three times in the voxel shader.
+@compute @workgroup_size(8, 8, 1)
+fn ground(@builtin(global_invocation_id) sampleIndex: vec3u) {
+  let p = slab.origin.xy + (vec2f(sampleIndex.xy) + 0.5) * slab.voxel;
+  let offset = vec2f(vec2<bool>(sampleIndex.z == 1u, sampleIndex.z == 2u)) * SPACING;
+  heights[(sampleIndex.z * slab.size.y + sampleIndex.y) * slab.size.x + sampleIndex.x] = terrain_height(p + offset);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn rock(@builtin(global_invocation_id) voxelIndex: vec3u) {
-  raw[(voxelIndex.z * slab.size.y + voxelIndex.y) * slab.size.x + voxelIndex.x] =
-    rock_field(slab.origin + (vec3f(vec3u(voxelIndex.xy, voxelIndex.z + slab.firstSlice)) + 0.5) * slab.voxel);
+  let p = slab.origin + (vec3f(vec3u(voxelIndex.xy, voxelIndex.z + slab.firstSlice)) + 0.5) * slab.voxel;
+  let column = voxelIndex.y * slab.size.x + voxelIndex.x;
+  let plane = slab.size.x * slab.size.y;
+  let height = heights[column];
+  let slope = (vec2f(heights[column + plane], heights[column + 2u * plane]) - height) / SPACING;
+  // Beside a steep slope the ground is closer sideways than it is vertically.
+  let distanceToGround = (p.z - height) / sqrt(1.0 + dot(slope, slope));
+  raw[voxelIndex.z * plane + column] = rock_field(p, distanceToGround);
 }
 
 /// Stage 2: remove rock that nothing supports.

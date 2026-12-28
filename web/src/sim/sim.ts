@@ -151,6 +151,50 @@ const collect = async (pending: Record<string, Promise<Kernel>>): Promise<Kernel
 /** Number of cells in a grid. */
 const cellCount = (size: readonly number[]) => size.reduce((product, n) => product * n, 1);
 
+/** While the solver compiles, extend the open sea across the inlet. A zero grid size tells water.wgsl
+ * there is no simulated region yet. The renderer still needs valid bindings for the three volumes. */
+export class OpenSea {
+  readonly resources: Resources;
+  readonly empty: GPUTextureView;
+  readonly maxWhitewater: number;
+  time = START_TIME;
+  private readonly data = new Float32Array(PARAMS_BYTES / 4);
+  private readonly params: GPUBuffer;
+  private readonly texture: GPUTexture;
+
+  constructor(
+    private readonly gpu: Gpu,
+    quality: Quality,
+    private readonly solver: Solver,
+  ) {
+    this.params = gpu.uniform('preview', PARAMS_BYTES);
+    this.resources = { params: this.params };
+    this.maxWhitewater = quality.whitewater;
+    this.texture = gpu.device.createTexture({
+      size: [1, 1, 1],
+      dimension: '3d',
+      format: 'r8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.empty = this.texture.createView();
+    const { dx, dt } = quality;
+    this.data.set([FOAM_MAP_CELL, dx, dt, 1 / dx, dx / 2], PARAM_FOAM_MAP_CELL);
+    this.data.set(motionBlock(settings), PARAM_SETTINGS);
+  }
+
+  advance(seconds: number) {
+    this.time += seconds;
+    this.data[PARAM_TIME] = this.time;
+    writeWaves(this.data, this.time, settings.motion.waves * WAVE_GAIN[this.solver], settings.emission.amount);
+    this.gpu.device.queue.writeBuffer(this.params, 0, this.data);
+  }
+
+  destroy() {
+    this.params.destroy();
+    this.texture.destroy();
+  }
+}
+
 /** Liquid by APIC or SPH with cut-cell rock and a free-surface pressure solve, plus foam, spray and bubbles. */
 export class Sim {
   /** Cells of the solver grid. */
@@ -452,8 +496,13 @@ export class Sim {
 
       // Wetness, and later bubbles
       volume: compile(['volume']),
+    });
+  }
 
-      // Surface for drawing
+  /** These passes are only needed after the last warmup step. */
+  static compileSurface(gpu: Gpu): Promise<Kernels> {
+    const compile = compilerFor(gpu);
+    return collect({
       listBlocks: compile(['blocks']),
       resolve: compile(['block', 'resolve']),
       smoothSurface: compile(['block', 'surfblur'], 'blur'),
@@ -464,7 +513,7 @@ export class Sim {
 
   /**
    * Compile the kernels for foam, spray and bubbles. The liquid does not need them, so on the first visit the app starts
-   * without them and hands them to `addWhitewater` when they are ready.
+   * without them and hands them to `addKernels` when they are ready.
    */
   static async compileWhitewater(gpu: Gpu, solver: Solver): Promise<Kernels> {
     const compile = compilerFor(gpu);
@@ -751,8 +800,8 @@ export class Sim {
     return 'emit' in this.kernels;
   }
 
-  /** Start simulating foam, spray and bubbles, with the result of `compileWhitewater`. */
-  addWhitewater(kernels: Kernels): void {
+  /** Attach surface or whitewater passes compiled while the liquid was already moving. */
+  addKernels(kernels: Kernels): void {
     Object.assign(this.kernels, kernels);
   }
 

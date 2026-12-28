@@ -8,6 +8,7 @@ npm run dev      # development server
 npm run build    # type-check and build to dist/
 npm run preview  # serve the build
 npm run check    # regression check in headless Chrome, about a minute
+npm run check -- --preview  # exercise the loading screen and camera handoff
 npm run visual   # compare simulation and pictures with an earlier commit, a few minutes
 npm run bench    # compare the speed with that commit
 npm run pace     # try the automatic slow-down on imagined devices
@@ -49,7 +50,7 @@ Everything below runs in compute and fragment shaders; TypeScript only schedules
 | `vite.config.mjs` | Leaves shader comments out of the published build |
 | `test/` | `npm run check` (with `-- --sph` or `-- --adaptive` for the other solvers): floating rock, rock distances, water level, every view, shader errors. `visual` and `bench` compare with the commit in `test/baseline.json`; `-- --apic` or `-- --sph` picks one solver, and `npm run visual -- --accept` makes the last commit the new baseline |
 
-**Loading.** Most of the first visit goes into compiling shaders. The page compiles those for rock and water first and shows the water as soon as they are ready; foam, spray and glow follow about a second later (`Sim.compileWhitewater`, `Renderer.addWhitewater`). The compiler copies a function to every place that calls it, so long shaders look things up in loops where they can. Later visits use the cache of the browser and the graphics driver.
+**Loading.** Most of the first visit goes into compiling shaders. The page compiles the rock and liquid passes first. The rock bake samples the terrain heights once per column and reuses them for every slice. On a slow first visit, the camera becomes interactive once the rock and rendering passes are ready. The open-sea waves cover the inlet until the simulated surface takes over. The liquid runs its first 1.6 simulated seconds while the remaining surface passes compile (`Sim.compileSurface`). Foam, spray and glow can join after the first picture (`Sim.compileWhitewater`, `Renderer.addWhitewater`). Later visits can use the browser and graphics driver caches.
 
 After an intended change to the rock, store its new reference picture with `npm run check -- --update`.
 

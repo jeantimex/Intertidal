@@ -19,7 +19,7 @@
 
 import type { Camera } from './camera';
 import type { Draw, Gpu, Resources } from '../core/gpu';
-import { MAX_MIST, type Sim } from '../sim/sim';
+import { MAX_MIST, OpenSea, type Sim } from '../sim/sim';
 import { lightBlock, lookBlock, settings } from '../settings';
 import { RockVolume } from './rock';
 
@@ -333,7 +333,7 @@ export class Renderer {
   }
 
   /** Send camera, light and look of this frame, in the order of `View` in view.wgsl. */
-  private uploadView(sim: Sim, camera: Camera, light: number[], samples: number, tilePhase: number): void {
+  private uploadView(sim: Sim | OpenSea, camera: Camera, light: number[], samples: number, tilePhase: number): void {
     // The size of a pixel at a distance of 1 m.
     const pixelSize = (2 * Math.tan(camera.fov / 2)) / this.height;
     const jitter = samples ? [halton(samples, 2) - 0.5, halton(samples, 3) - 0.5] : [0, 0];
@@ -345,7 +345,7 @@ export class Renderer {
       ...camera.eye,
       sim.time,
       ...camera.forward,
-      this.mode,
+      sim instanceof OpenSea ? 0 : this.mode,
       ...camera.right,
       pixelSize,
       ...camera.up,
@@ -373,7 +373,7 @@ export class Renderer {
    */
   frame(
     encoder: GPUCommandEncoder,
-    sim: Sim,
+    sim: Sim | OpenSea,
     camera: Camera,
     moved: boolean,
     output: GPUTextureView,
@@ -381,6 +381,7 @@ export class Renderer {
     timestamps?: Record<'rock' | 'first' | 'last', GPURenderPassTimestampWrites>,
   ): void {
     const { pipelines } = this;
+    const preview = sim instanceof OpenSea;
     const target = (name: string) => this.targets[name]!.view;
 
     const light = lightBlock(settings);
@@ -398,7 +399,15 @@ export class Renderer {
     this.gpu.device.queue.writeBuffer(
       this.postUniform,
       0,
-      new Float32Array([...outputSize, this.mode, this.split, this.slope(outputSize[0] / outputSize[1]), 0, 0, 0]),
+      new Float32Array([
+        ...outputSize,
+        preview ? 0 : this.mode,
+        this.split,
+        this.slope(outputSize[0] / outputSize[1]),
+        0,
+        0,
+        0,
+      ]),
     );
 
     const common: Resources = {
@@ -406,9 +415,9 @@ export class Renderer {
       view: this.viewUniform,
       linearSampler: this.linearSampler,
       rockTexture: this.rock.view,
-      surfaceTexture: sim.view(sim.surfaceTexture),
-      occupancyTexture: sim.view(sim.occupancyTexture),
-      volumeTexture: sim.view(sim.volumeTexture),
+      surfaceTexture: preview ? sim.empty : sim.view(sim.surfaceTexture),
+      occupancyTexture: preview ? sim.empty : sim.view(sim.occupancyTexture),
+      volumeTexture: preview ? sim.empty : sim.view(sim.volumeTexture),
     };
 
     // Rock, until it has all its samples
@@ -443,7 +452,7 @@ export class Renderer {
     // Foam and bubbles, hidden where water or rock is closer
     const drawArgs = sim.resources.drawArgs as GPUBuffer;
     const sprites = { ...common, depthTexture: target('distance') };
-    const hasWhitewater = 'foam' in pipelines;
+    const hasWhitewater = !preview && 'foam' in pipelines;
     if (hasWhitewater) {
       this.pass(encoder, pipelines.foam!, sprites, ['foam'], { indirect: [drawArgs, FOAM_ARGS] });
       this.pass(encoder, pipelines.domes!, sprites, ['domes'], {

@@ -4,6 +4,7 @@
  *   npm run check              compare with the stored rock picture
  *   npm run check -- --update  store the current rock picture after an intended change
  *
+ *   npm run check -- --preview delay one pipeline and check the interactive loading screen
  *   npm run check -- --sph     the same with the SPH solver; or --adaptive
  *
  * It looks at numbers, not at screenshots: is any rock floating, can rays pass through walls, does the sea keep its
@@ -74,7 +75,48 @@ try {
   });
   page.on('pageerror', (error) => errors.push(String(error)));
 
+  const previewCheck = process.argv.includes('--preview');
+  if (previewCheck) {
+    // Hold a solver pipeline until the test releases it, even on a machine with cached shaders.
+    await page.evaluateOnNewDocument(() => {
+      const compile = GPUDevice.prototype.createComputePipelineAsync;
+      GPUDevice.prototype.createComputePipelineAsync = async function (descriptor) {
+        const pipeline = await compile.call(this, descriptor);
+        if (descriptor.label === 'wipe.main') {
+          await new Promise((resume) => {
+            window.releaseSolver = resume;
+          });
+        }
+        return pipeline;
+      };
+    });
+  }
+
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?detail=low&resolution=75&solver=${solver}`);
+  if (previewCheck) {
+    await page.waitForFunction(() => window.releaseSolver && document.querySelector('#status.previewing'), {
+      timeout: 60000,
+    });
+    const startX = await page.evaluate(() => app.camera.eye[0]);
+    await page.mouse.move(300, 250);
+    await page.mouse.down();
+    await page.mouse.move(420, 280, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForFunction((x) => Math.abs(app.camera.eye[0] - x) > 0.1, {}, startX);
+    const yaw = await page.evaluate(() => {
+      window.releaseSolver();
+      return app.camera.goal.yaw;
+    });
+    await page.waitForFunction(
+      () => !document.querySelector('#preview') && !document.body.classList.contains('loading'),
+      {
+        timeout: 60000,
+      },
+    );
+    const finalYaw = await page.evaluate(() => app.camera.goal.yaw);
+    report(yaw === finalYaw, 'Preview', 'camera yaw ' + yaw + ' to ' + finalYaw);
+    await page.keyboard.press('c');
+  }
   await page
     .waitForFunction(() => window.app?.ready, { timeout: 60000 })
     .catch(() => {

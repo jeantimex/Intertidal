@@ -29,6 +29,10 @@ fn water_field(position: vec3f) -> f32 {
 /// Whether a point, seen from above, belongs to the solver box or the land around it.
 /// The open sea is drawn everywhere else, also behind the rocks.
 fn inside_box(position: vec2f) -> bool {
+  // During startup the open sea covers the entire inlet.
+  if (params.gridSize.x == 0u) {
+    return false;
+  }
   let farCorner = ROCK_ORIGIN.xy + ROCK_SIZE.xy;
   return
     position.y > 3.0 * params.dx
@@ -42,6 +46,9 @@ fn inside_box(position: vec2f) -> bool {
 /// `side` = 1 starts in the air and looks for water, -1 starts in water and looks for the way out: it stops where
 /// side * field changes to <= 0. Returns `maxDistance` when that does not happen.
 fn water_march(origin: vec3f, direction: vec3f, minDistance: f32, maxDistance: f32, side: f32) -> f32 {
+  if (params.gridSize.x == 0u) {
+    return maxDistance;
+  }
   // The part of the ray inside the box, a few cells in from the edges.
   let inverse = safe_inverse(direction);
   let range =

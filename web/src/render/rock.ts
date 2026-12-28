@@ -48,14 +48,15 @@ export class RockVolume {
     const shape = ['common', 'terrain', 'slab', 'bake'];
     const clearance = ['slab', 'clearance'];
     // A small one goes first: Gpu.enqueue judges the driver by it.
-    const [seed, field, settle, spread, limit] = await Promise.all([
+    const [seed, ground, field, settle, spread, limit] = await Promise.all([
       gpu.compute(clearance, 'seed'),
+      gpu.compute(shape, 'ground'),
       gpu.compute(shape, 'rock'),
       gpu.compute(shape, 'settle'),
       gpu.compute(clearance, 'spread'),
       gpu.compute(clearance, 'limit'),
     ]);
-    return { field, settle, seed, spread, limit };
+    return { ground, field, settle, seed, spread, limit };
   }
 
   /**
@@ -70,7 +71,7 @@ export class RockVolume {
     const { queue } = gpu.device;
     const [width, height, depth] = ROCK_SIZE.map((length) => Math.round(length / voxel)) as [number, number, number];
 
-    const { field, settle, seed, spread, limit } = await this.kernels;
+    const { ground, field, settle, seed, spread, limit } = await this.kernels;
 
     // Buffers. Distances are measured on a grid of half the resolution, which needs an eighth of the memory.
     const sliceCells = width * height;
@@ -78,6 +79,7 @@ export class RockVolume {
     const slab = gpu.uniform('slab', 32);
     const packed = gpu.buffer('slab', sliceCells * SLAB * 2); // two half floats per word
     const raw = gpu.buffer('raw', sliceCells * SLAB * 4);
+    const heights = gpu.buffer('heights', sliceCells * 3 * 4);
     const below = gpu.buffer('below', sliceCells * 4);
     const clearances = [0, 1].map((i) => gpu.buffer(`clearance${i}`, (sliceCells * depth) / 2)) as [
       GPUBuffer,
@@ -99,14 +101,14 @@ export class RockVolume {
     slabInts.set([width, height, depth], 4);
 
     /** Run `work` for every slab from the bottom up, and copy each result into the texture. */
-    const sweep = async (from: number, work: (pass: GPUComputePassEncoder) => void) => {
+    const sweep = async (from: number, work: (pass: GPUComputePassEncoder, z: number) => void) => {
       for (let z = 0; z < depth; z += SLAB) {
         slabInts[7] = z;
         queue.writeBuffer(slab, 0, slabBytes);
 
         const encoder = gpu.device.createCommandEncoder();
         const pass = encoder.beginComputePass();
-        work(pass);
+        work(pass, z);
         pass.end();
         encoder.copyBufferToTexture(
           { buffer: packed, bytesPerRow: width * 2, rowsPerImage: height },
@@ -124,8 +126,11 @@ export class RockVolume {
     };
 
     // Stage 1: the shape. `settle` must see the slabs from the bottom up, because it carries support upwards.
-    await sweep(0, (pass) => {
-      const bindings = { slab, raw, below, packed };
+    await sweep(0, (pass, z) => {
+      const bindings = { slab, raw, below, packed, heights };
+      if (z === 0) {
+        gpu.run(pass, ground, bindings, [width, height, 3]);
+      }
       gpu.run(pass, field, bindings, [width, height, SLAB]);
       gpu.run(pass, settle, bindings, [width / 2, height, 1]);
     });
@@ -170,7 +175,7 @@ export class RockVolume {
 
     // Free the scratch memory and replace the old volume.
     await queue.onSubmittedWorkDone();
-    for (const buffer of [packed, raw, below, slab, ...clearances, ...tasks]) {
+    for (const buffer of [packed, raw, below, heights, slab, ...clearances, ...tasks]) {
       buffer.destroy();
     }
     this.texture?.destroy();

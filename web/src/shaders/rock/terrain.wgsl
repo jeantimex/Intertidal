@@ -182,19 +182,7 @@ fn warp(p: vec3f) -> vec3f {
 }
 
 /// The large shape of the rock plus all relief that the baked volume can hold. This is what bake.wgsl stores.
-fn rock_field(p: vec3f) -> f32 {
-  // Height above ground is not yet a distance: beside a steep slope the ground is much closer sideways. Dividing by
-  // sqrt(1 + slope^2) corrects for that, exactly on a plane and approximately elsewhere. The slope is a difference
-  // over 4 mm.
-  let spacing = 0.004;
-  let height = terrain_height(p.xy);
-  let slope =
-    vec2f(
-      terrain_height(p.xy + vec2f(spacing, 0)) - height,
-      terrain_height(p.xy + vec2f(0, spacing)) - height,
-    ) / spacing;
-  let groundDistance = (p.z - height) / sqrt(1.0 + dot(slope, slope));
-
+fn rock_field(p: vec3f, groundDistance: f32) -> f32 {
   // Far from the surface the relief cannot matter. Skip it, but move the value towards zero to allow for relief.
   if (abs(groundDistance) > 0.09) {
     return groundDistance - 0.045 * sign(groundDistance);

@@ -61,6 +61,10 @@ export class Pace {
   timeScale = 1;
   /** Factor by which fewer rock tiles are shaded per frame: 1, 2 or 4. */
   tileSaving = 1;
+  /** Extra spreading allowed only for refinement with a stationary camera. */
+  refinementSaving = 1;
+  private expensive = 0;
+  private comfortable = 0;
 
   /** Index into AUTO_SCALES. */
   private size = 0;
@@ -79,11 +83,34 @@ export class Pace {
   /** Forget the past, for instance after another level of detail was loaded. Keeps the size of the picture. */
   reset(): void {
     this.timeScale = 1;
+    this.refinementSaving = 1;
+    this.expensive = this.comfortable = 0;
     this.sinceDecision = 0;
     this.goodFor = 0;
     this.largestGood = 0;
     this.interval = 1000 / FULL_RATE;
     this.busy = 0;
+  }
+
+  /** Only stationary rock passes provide feedback. Ignore measurements from a previous tile schedule.
+   * React after several expensive frames, never to a single cold frame. Restore detail more slowly,
+   * and only if even twice the rock cost would fit. All times are milliseconds. */
+  observeRefinement(saving: number, rock: number, other: number): void {
+    if (saving !== this.refinementSaving || !(rock > 0 && other > 0)) {
+      return;
+    }
+    const budget = 1000 / FULL_RATE;
+    const over = rock > ROCK_LIMIT && rock + other > budget * (saving === 1 ? BUSY_LIMIT : 1);
+    const spare = 2 * rock + other < budget * BUSY_LIMIT || rock < ROCK_LIMIT * 0.4;
+    this.expensive = over ? this.expensive + 1 : 0;
+    this.comfortable = spare ? this.comfortable + 1 : 0;
+    if (this.expensive >= 6 && saving < MOST_TILE_SAVING) {
+      this.refinementSaving *= 2;
+      this.expensive = 0;
+    } else if (this.comfortable >= 16 && saving > 1) {
+      this.refinementSaving /= 2;
+      this.comfortable = 0;
+    }
   }
 
   /**

@@ -79,7 +79,7 @@ export class Timer {
   }
 
   /** Ask for the numbers. Call after submitting; `ms` changes when they arrive. */
-  collect(): void {
+  collect(onSample?: (durations: number[]) => void): void {
     if (!this.recorded || this.busy) {
       return;
     }
@@ -88,17 +88,24 @@ export class Timer {
 
     this.readback!.mapAsync(GPUMapMode.READ).then(
       () => {
+        const durations = onSample ? ([] as number[]) : undefined;
         const times = new BigUint64Array(this.readback!.getMappedRange());
         for (let i = 0; i < this.pairs; i++) {
           const elapsed = Number(times[i * PAIR + 1]! - times[i * PAIR]!) / 1e6;
           // Now and then a driver returns nonsense, such as an end before the beginning. Skip those.
           if (elapsed >= 0 && elapsed < 1000) {
+            if (durations) {
+              durations[i] = elapsed;
+            }
             // A running average, so that the display does not flicker.
             this.ms[i] = this.ms[i]! ? this.ms[i]! * 0.9 + elapsed * 0.1 : elapsed;
           }
         }
         this.readback!.unmap();
         this.busy = false;
+        if (durations) {
+          onSample?.(durations);
+        }
       },
       () => {
         this.busy = false;

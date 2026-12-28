@@ -102,6 +102,8 @@ export class Renderer {
   drifting = false;
   /** Shade fewer rock tiles per frame, by this factor: 1, 2 or 4. More than 1 is for slow graphics chips. */
   tileSaving = 1;
+  /** Only for jittered samples. Reprojecting a moving view needs the usual depth refresh rate. */
+  refinementSaving = 1;
   /** Size of the picture before it is scaled to the screen. */
   width = 0;
   height = 0;
@@ -119,8 +121,10 @@ export class Renderer {
   // The kept rock picture. Two sets of textures take turns: one is read while the other is written.
   /** Which of the two sets was written last. */
   private latest = 0;
-  /** Sets of rock tiles that take turns: TURNS times `tileSaving`, but the same until the camera moves again. */
+  /** Keep a fixed schedule for one complete jitter sample across all tiles. */
   private tileTurns = TURNS;
+  private tilePhase = 0;
+  private rockSamples = 0;
   /** Frames since the picture was last invalid. */
   private restingFrames = 0;
   /** Camera of the last rock pass, if its picture can be reused. */
@@ -333,16 +337,14 @@ export class Renderer {
     }
     if (this.restingFrames === 0) {
       this.history = this.previousCamera ? HISTORY : 0;
+      this.tilePhase = 0;
+      this.rockSamples = 0;
     }
-  }
-
-  private get rockSamples(): number {
-    return this.restingFrames ? 1 + Math.floor((this.restingFrames - 1) / this.tileTurns) : 0;
   }
 
   /** Even with a stationary camera, successive pictures refine the rock until every tile is done. */
   get refiningRock(): boolean {
-    return this.rockSamples < ROCK_SAMPLES;
+    return this.restingFrames === 0 || this.rockSamples < ROCK_SAMPLES;
   }
 
   /** Send camera, light and look of this frame, in the order of `View` in view.wgsl. */
@@ -383,6 +385,7 @@ export class Renderer {
    * @param output     where to draw, usually the canvas
    * @param outputSize its size in pixels, which can be larger than that of the picture
    * @param timestamps for measuring: the rock, and from the first pass after it to the last
+   * @returns the tile saving factor used for refinement, or zero for motion or a cached picture
    */
   frame(
     encoder: GPUCommandEncoder,
@@ -392,7 +395,7 @@ export class Renderer {
     output: GPUTextureView,
     outputSize: [number, number],
     timestamps?: Record<'rock' | 'first' | 'last', GPURenderPassTimestampWrites>,
-  ): void {
+  ): number {
     const { pipelines } = this;
     const preview = sim instanceof OpenSea;
     const target = (name: string) => this.targets[name]!.view;
@@ -400,15 +403,17 @@ export class Renderer {
     const light = lightBlock(settings);
     this.checkRockPicture(moved, light.join());
 
-    // The first frame after a change shades one set of tiles without jitter. From then on, every `tileTurns` frames give
-    // each tile one more sample.
-    const frames = this.restingFrames;
-    if (frames === 0) {
-      this.tileTurns = TURNS * this.tileSaving;
+    // All tiles must see the same jitter and averaging weight once each. Change the number of
+    // turns only between samples. During movement the first, unjittered pass repeats every frame.
+    const drawRock = this.refiningRock;
+    const refining = drawRock && this.rockSamples > 0;
+    if (drawRock && this.tilePhase === 0) {
+      // Keep the first corrective sample after a turn on the original schedule. It fixes carried depths.
+      const saving = this.rockSamples > 1 ? Math.max(this.tileSaving, this.refinementSaving) : this.tileSaving;
+      this.tileTurns = TURNS * saving;
     }
-    const samples = this.rockSamples;
-    const tilePhase = frames ? (frames - 1) % this.tileTurns : this.turn++ % this.tileTurns;
-    this.uploadView(sim, camera, light, samples, tilePhase);
+    const phase = this.rockSamples ? this.tilePhase : this.turn++ % this.tileTurns;
+    this.uploadView(sim, camera, light, this.rockSamples, phase);
     this.gpu.device.queue.writeBuffer(
       this.postUniform,
       0,
@@ -434,7 +439,7 @@ export class Renderer {
     };
 
     // Rock, until it has all its samples
-    if (this.refiningRock) {
+    if (drawRock) {
       const from = this.latest;
       const to = 1 - from;
       this.pass(
@@ -453,6 +458,13 @@ export class Renderer {
       );
       this.latest = to;
       this.restingFrames++;
+      if (this.rockSamples > 0) {
+        this.tilePhase++;
+      }
+      if (this.rockSamples === 0 || this.tilePhase === this.tileTurns) {
+        this.rockSamples++;
+        this.tilePhase = 0;
+      }
       this.previousCamera = cameraBlock(camera);
     }
 
@@ -523,5 +535,6 @@ export class Renderer {
       [output],
       { timestampWrites: timestamps?.last },
     );
+    return refining ? this.tileTurns / TURNS : 0;
   }
 }

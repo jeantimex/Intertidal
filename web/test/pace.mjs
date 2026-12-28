@@ -25,6 +25,31 @@ const DEVICES = [
 ];
 
 let failures = 0;
+
+// Make rock timing deterministic even on machines that cannot run the GPU tests.
+const rockPace = new Pace();
+const observe = (count, saving, rock, other, expected) => {
+  for (let i = 0; i < count; i++) {
+    rockPace.observeRefinement(saving, rock, other);
+  }
+  if (rockPace.refinementSaving !== expected || rockPace.tileSaving !== 1) {
+    console.error(`FAIL refinement after ${count} frames at ${rock} + ${other} ms, expected factor ${expected}`);
+    failures++;
+  }
+};
+observe(1, 1, 80, 7, 1); // Cold frame
+observe(20, 1, 5, 4, 1); // Ample room
+observe(6, 1, 9, 8, 2); // Tight at 60 Hz
+observe(20, 1, 9, 8, 2); // Late results from the previous schedule
+observe(6, 2, 7, 8, 2); // Within budget
+observe(6, 2, 10, 9, 4); // Sustained overload
+observe(15, 4, 2, 4, 4); // Wait before increasing work again
+observe(1, 4, 2, 4, 2);
+observe(16, 2, 3, 4, 1);
+observe(6, 1, 9, 8, 2);
+rockPace.reset();
+observe(1, 1, 9, 8, 1);
+
 for (const timed of [true, false]) {
   for (const device of DEVICES) {
     const pace = new Pace();

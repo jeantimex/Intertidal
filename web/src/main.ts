@@ -598,6 +598,7 @@ async function main(): Promise<void> {
     const scale = resolution || pace.scale;
     renderer.resize(Math.max(Math.round(canvasWidth * scale), 16), Math.max(Math.round(canvasHeight * scale), 16));
     renderer.tileSaving = pace.tileSaving;
+    renderer.refinementSaving = pace.refinementSaving;
 
     // Each step is submitted on its own. The first one is measured.
     for (let i = 0; i < steps; i++) {
@@ -649,7 +650,7 @@ async function main(): Promise<void> {
           last: timer.writes(2, 'end') as GPURenderPassTimestampWrites,
         }
       : undefined;
-    renderer.frame(
+    const refinement = renderer.frame(
       encoder,
       sim,
       camera,
@@ -663,7 +664,15 @@ async function main(): Promise<void> {
     gpu.device.queue.submit([encoder.finish()]);
 
     // Results can only be asked for after submitting.
-    timer.collect();
+    // Unwritten timestamp slots retain old values. Only charge passes submitted in this picture.
+    timer.collect(
+      refinement
+        ? ([step, surface, picture, rock]) => {
+            const water = steps * (step ?? 0) + (buildSurface ? (surface ?? 0) : 0);
+            pace.observeRefinement(refinement, rock ?? 0, water + (picture ?? 0));
+          }
+        : undefined,
+    );
     readCounts?.();
 
     // The GPU works on one frame after the other, so it began with this one when the last was done.

@@ -5,6 +5,7 @@
  *   npm run check -- --update  store the current rock picture after an intended change
  *
  *   npm run check -- --preview delay one pipeline and check the interactive loading screen
+ *   npm run check -- --tiles   compare fixed and changing rock tile schedules on the same water
  *   npm run check -- --sph     the same with the SPH solver; or --adaptive
  *
  * It looks at numbers, not at screenshots: is any rock floating, can rays pass through walls, does the sea keep its
@@ -156,6 +157,48 @@ try {
       return { bytes: buffer.getMappedRange(), rowBytes };
     };
   });
+
+  if (process.argv.includes('--tiles')) {
+    // In the preview test the camera is still easing home. Both runs must start from the same pose.
+    await page.waitForFunction(() => !app.renderer.refiningRock, { timeout: 60000 });
+    const comparison = await page.evaluate(async () => {
+      const { renderer } = app;
+      const frame = renderer.frame;
+      const turns = new Set();
+      const render = async (adaptive) => {
+        Object.assign(renderer, { previousCamera: null, restingFrames: 0, turn: 0 });
+        renderer.frame = function (...args) {
+          // Request switches in the middle of a sample. Only the next sample should change.
+          this.tileSaving = 1;
+          this.refinementSaving = adaptive ? [1, 2, 4, 2][Math.floor(this.restingFrames / 45) % 4] : 1;
+          const result = frame.apply(this, args);
+          if (adaptive) {
+            turns.add(this.tileTurns);
+          }
+          return result;
+        };
+        while (renderer.refiningRock) {
+          if (renderer.restingFrames > 24 * 32) {
+            throw new Error('Rock refinement never finished');
+          }
+          await new Promise(requestAnimationFrame);
+        }
+        const read = async (name, stride) =>
+          new Uint8Array((await readTexture(renderer.targets[name].texture, stride)).bytes);
+        return Promise.all([read('hdr', 8), read('distance', 4), read('normals', 8)]);
+      };
+      const fixed = await render(false);
+      const adaptive = await render(true);
+      renderer.frame = frame;
+      const identical = fixed.every((bytes, i) => bytes.every((byte, j) => byte === adaptive[i][j]));
+      return { identical, turns: [...turns] };
+    });
+    report(
+      comparison.identical && comparison.turns.length === 3,
+      'Rock refinement',
+      `turns ${comparison.turns.join('/')}, identical colour, depth and normals: ${comparison.identical}`,
+    );
+  }
 
   // -------------------------------------------------------------------------------------------------------------------
   // Shape of the rock

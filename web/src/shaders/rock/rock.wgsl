@@ -459,6 +459,13 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
       let fill = vec3f(0.012, 0.019, 0.029) * view.skyLight * shade * (0.28 + 0.72 * occlusion);
       wet = wet * (1.0 - 0.88 * shade) + fill;
       dry += fill;
+      if (p.z < 0.30) {
+        let stone = pebble_bed(p.xy);
+        if (p.z < stone.height + 0.009) {
+          dry = pebble_color(p, toEye, normal, stone, sunVisibility, 0.0, view.sunDirection);
+          wet = pebble_color(p, toEye, normal, stone, sunVisibility, 1.0, view.sunDirection);
+        }
+      }
     }
     wetnessOffset = 0.22 * noise(p * 38.0) + 0.10 * noise(p * 120.0);
 

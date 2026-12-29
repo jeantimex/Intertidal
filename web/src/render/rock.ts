@@ -49,7 +49,7 @@ export class RockVolume {
   }
 
   private static async compile(gpu: Gpu, terrain: Scene['terrain']) {
-    const shape = ['common', terrain, 'slab', 'bake'];
+    const shape = ['common', ...(terrain === 'cove' ? ['pebbles'] : []), terrain, 'slab', 'bake'];
     const clearance = ['slab', 'clearance'];
     // A small one goes first: Gpu.enqueue judges the driver by it.
     const [seed, ground, field, settle, spread, limit] = await Promise.all([

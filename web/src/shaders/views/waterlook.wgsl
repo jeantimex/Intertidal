@@ -162,8 +162,29 @@ fn shade_water(
         * (1.0 + 3.5 * max(0.10 - abs(causticRipples.x + causticRipples.y), -0.1));
   }
 
+  // Shadow of the rock on the surface. Water in shadow still gets 30 %, because light spreads sideways inside it.
+  let sunlit = mix(0.30, 1.0, rock_shadow(surfacePoint + surfaceNormal * 0.006));
+
   var colors = array(vec3f(0), vec3f(0));
   for (var i = 0; i < 2; i++) {
+    if (COVE && i == 1 && isRock[i] && seen[i].z < 0.30) {
+      let p = seen[i];
+      let stone = pebble_bed(p.xy);
+      if (p.z < stone.height + 0.009) {
+        let n = rock_normal(p, 0.004);
+        colors[i] =
+          pebble_color(
+            p,
+            -refractedRay,
+            n,
+            stone,
+            0.52 * sunlit,
+            1.0,
+            -refract(-view.sunDirection, vec3f(0, 0, 1), 0.75),
+          );
+        continue;
+      }
+    }
     if (isRock[i]) {
       colors[i] = rock_color_coarse(seen[i]);
     } else if (isSky[i]) {
@@ -171,20 +192,13 @@ fn shade_water(
     }
   }
   if (COVE) {
-    // A strip of sunlight reaches the pebble bed through the gap to the left.
-    // Evaluate in world space at the refracted hit, so waves warp the stones.
-    if (isRock[1] && seen[1].z < 0.24) {
-      let bed = seen[1];
-      let sunPatch = smooth_ramp(0.29, 0.035, length((bed.xy - vec2f(0.84, 1.135)) * vec2f(1.0, 1.55)));
-      let mineral = 0.8 + 0.5 * noise(bed * 48.0);
-      let pebble = mineral * (1.12 + 6.35 * sunPatch) * vec3f(0.23, 1.48, 1.31);
-      colors[1] *= mix(vec3f(1), pebble, smooth_ramp(0.24, 0.15, bed.z));
-    }
     // The coarse reflection misses the pale upper face and the opening above the low left bank.
     if (isRock[0]) {
       let bounce =
         smooth_ramp(0.36, 0.55, seen[0].z) * smooth_ramp(0.98, 1.1, seen[0].x) * smooth_ramp(1.4, 1.28, seen[0].x);
       colors[0] *= 1.9 + 5.0 * bounce;
+      // Diffuse skylight reflected by the shaded cliffs.
+      colors[0] += view.skyLight * vec3f(0.24, 0.38, 0.48) * smooth_ramp(-0.04, 0.42, reflectedRay.z);
       colors[0] += view.sunColor * (bounce * 0.027);
       let opening = smooth_ramp(1.10, 0.58, seen[0].x) * smooth_ramp(0.32, 0.61, reflectedRay.z);
       colors[0] += vec3f(0.68, 1.12, 1.48) * view.skyLight * opening;
@@ -194,15 +208,12 @@ fn shade_water(
       smooth_ramp(1.21, 0.78, surfacePoint.x)
         * smooth_ramp(0.01, 0.2, reflectedRay.z)
         * smooth_ramp(0.43, 0.27, reflectedRay.z);
-    colors[0] += view.skyLight * vec3f(0.50, 0.71, 0.92) * gap;
+    colors[0] += view.skyLight * vec3f(0.68, 0.81, 0.94) * gap;
   }
   let reflection = colors[0];
   let behind = colors[1] * behindFactor + behindExtra;
 
   // ---- Light scattered inside the water ----
-
-  // Shadow of the rock on the surface. Water in shadow still gets 30 %, because light spreads sideways inside it.
-  let sunlit = mix(0.30, 1.0, rock_shadow(surfacePoint + surfaceNormal * 0.006));
 
   // Six steps along the refracted ray, over 45 cm at most. They are close together near the surface, where most of
   // the light comes from. `transmittance` is the share of light that still gets through from there to the surface.

@@ -1,19 +1,6 @@
 // The same signed distance field drives collisions, refraction and the visible rock.
 fn terrain_height(p: vec2f) -> f32 {
-  // Jittered, round cobbles. Only the ground pass pays for the nine neighbours.
-  let grid = p * vec2f(31.0, 35.0);
-  let cell = vec2i(floor(grid));
-  var stones = 0.0;
-  for (var y = -1; y <= 1; y++) {
-    for (var x = -1; x <= 1; x++) {
-      let id = cell + vec2i(x, y);
-      let key = hash3(id.x, id.y, 31);
-      let offset = vec2f(hash1(key), hash1(key ^ 71u));
-      let d = grid - vec2f(id) - offset;
-      stones = max(stones, 0.45 + 0.65 * hash1(key ^ 121u) - dot(d, d));
-    }
-  }
-  return 0.098 + 0.028 * noise(vec3f(p * 5.0, 0.0)) + 0.029 * stones;
+  return pebble_bed(p).height;
 }
 
 fn rock_field(p: vec3f, groundDistance: f32) -> f32 {

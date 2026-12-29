@@ -61,7 +61,7 @@ function coverage(data, clay) {
     const r = data[i],
       g = data[i + 1],
       b = data[i + 2];
-    if (g - r > 27 && b - r > 24 && r < 80) {
+    if (g - r > 8 && b - g > 4 && b - r > 18 && r < 120) {
       water++;
       if (clay[i] > 110 && clay[i] < 180) {
         gray++;
@@ -152,7 +152,7 @@ try {
   console.log('Screenshots in ' + folder);
   assert.ok(
     metrics.every((sample) => sample.water > 0.08),
-    'Missing clear teal water',
+    'Missing cool blue-gray water',
   );
   assert.ok(
     metrics.some((sample) => sample.foam > 0.025),

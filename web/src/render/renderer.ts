@@ -170,7 +170,7 @@ export class Renderer {
     terrain: Scene['terrain'],
   ): Promise<Record<string, Draw>> {
     const constants = { COVE: Number(terrain === 'cove') };
-    const rock = ['rockbox', 'rockfield'];
+    const rock = ['rockbox', 'rockfield', 'pebbles', 'mineral'];
     const water = [...BASE_FILES, 'grid', 'waves', ...rock, 'water'];
     const views = ['beauty', 'clay', 'particles', 'wetness', 'mesh'];
 

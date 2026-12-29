@@ -535,7 +535,7 @@ export class Sim {
         CHURN_GAIN: CHURN_GAIN[solver],
         NET_RATE: NET_RATE[solver],
         NET_LIFE: solver === 'sph' ? 2 : 1,
-        CREST_GAIN: { adaptive: 1, apic: 1.42, sph: 3.0 }[solver],
+        CREST_GAIN: { adaptive: 1, apic: 1.42, sph: 2.0 }[solver],
         COVE_APIC: Number(cove && solver === 'apic'),
         CREST_THRESHOLD: solver === 'sph' ? 0.45 : 0,
       }),

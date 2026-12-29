@@ -456,14 +456,14 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
       );
     if (COVE) {
       let shade = 1.0 - smooth_ramp(0.95, 1.09, p.x) * smooth_ramp(1.36, 1.30, p.x);
-      let fill = vec3f(0.012, 0.019, 0.029) * view.skyLight * shade * (0.28 + 0.72 * occlusion);
-      wet = wet * (1.0 - 0.88 * shade) + fill;
+      let fill = vec3f(0.038, 0.050, 0.067) * view.skyLight * (0.32 + 0.68 * shade) * occlusion;
+      wet = wet * (1.0 - 0.62 * shade) + fill;
       dry += fill;
       if (p.z < 0.30) {
         let stone = pebble_bed(p.xy);
         if (p.z < stone.height + 0.009) {
-          dry = pebble_color(p, toEye, normal, stone, sunVisibility, 0.0, view.sunDirection);
-          wet = pebble_color(p, toEye, normal, stone, sunVisibility, 1.0, view.sunDirection);
+          dry = pebble_color(p, toEye, normal, stone, vec3f(sunVisibility), 0.0, view.sunDirection);
+          wet = pebble_color(p, toEye, normal, stone, vec3f(sunVisibility), 1.0, view.sunDirection);
         }
       }
     }

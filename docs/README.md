@@ -19,6 +19,7 @@ Start with the [controls and development guide](../web/README.md) to run the dem
 - **[Rendering the water and foam](rendering.md)**
   - [7. From particles to a surface](rendering.md#7-from-particles-to-a-surface)
   - [8. Drawing the whitewater](rendering.md#8-drawing-the-whitewater)
+  - [Caustics in Cove · Animated guide](caustics.md)
 - **[Smoothed particle hydrodynamics](sph.md)**
   - [9. A second solver: SPH](sph.md#9-a-second-solver-sph)
 - **[Parameters, limits and source map](implementation.md)**

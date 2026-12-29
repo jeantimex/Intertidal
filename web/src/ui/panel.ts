@@ -193,7 +193,7 @@ export function createPanel(hooks: Hooks): Panel {
     name: string,
     tip: string,
     values: Record<string, string | number>,
-    onChoose: (value: never) => void,
+    onChoose?: (value: never) => void,
   ) => {
     const control = folder.add(source as Record<string, string | number>, key, values).name(name);
     control.domElement.classList.add('choice');
@@ -215,7 +215,7 @@ export function createPanel(hooks: Hooks): Panel {
     add('p', 'tip', control.domElement).textContent = tip;
     control.onChange((value: unknown) => {
       markChosen();
-      onChoose(value as never);
+      onChoose?.(value as never);
     });
     markChosen();
     return control;
@@ -314,6 +314,13 @@ export function createPanel(hooks: Hooks): Panel {
   addSlider(water, 'water', 'transparency', 'Transparency', 2, 'Low is solid color, high is clear like glass.');
   addSlider(water, 'water', 'reflections', 'Reflections', 3, 'Strength of sky and rock reflections.');
   addSlider(water, 'water', 'ripples', 'Ripples', 3, 'Fine ripples on the surface.');
+
+  if (hooks.scene === 'cove') {
+    addChoice(water, settings.water, 'caustics', 'Caustics', 'Sunlight focused by waves onto submerged stones.', {
+      Off: 0,
+      On: 1,
+    });
+  }
 
   const sun = addFolder('Sun', gui);
   const sunCycle = { cycle: 'off' };

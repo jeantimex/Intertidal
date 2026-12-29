@@ -26,6 +26,8 @@ The water surface is where the result equals **0.36**. It is found per pixel by 
 
 **Ripples** of a few millimetres to a few centimetres are too small for the grid. They are added to the surface normal only: many short wave packets with random headings, each moving at the speed of real gravity-capillary waves, $`\omega^2 = gk + (\sigma/\rho)\,k^3`$. They change reflections, not the shape.
 
+**[Caustics in Cove](caustics.md)** are on by default under **Water > Caustics**. Follow a beam of sunlight through three animated diagrams and compare the same wave with focused sunlight switched off and on.
+
 ## 8. Drawing the whitewater
 
 Physics decides where foam is. Whether it *looks* like foam is decided here.

@@ -10,7 +10,7 @@ Intertidal simulates waves breaking against basalt in real time with WebGPU. Sti
 
 Open the demo in a browser with WebGPU enabled. **Inlet** starts with a wave moving through a narrow channel. **Cove** brings the camera down to the foam over a pebble bed.
 
-[![Foam gathering on the turquoise water in Cove](docs/images/cove.jpg)](https://jeantimex.github.io/Intertidal/?scene=cove)
+[![Foam and refracted sunlight over the pebble bed in Cove](docs/images/cove.jpg)](https://jeantimex.github.io/Intertidal/?scene=cove)
 
 Drag to orbit and scroll or pinch to zoom. Right-drag or Shift-drag to stir the water. Press **Space** to freeze a wave, then try the five views. Drag the divider to compare each view with Beauty.
 
@@ -43,6 +43,7 @@ TypeScript schedules the simulation and rendering passes. WGSL compute shaders m
 | [Waves](docs/waves.md) | See how an incoming surge reaches the rocks. |
 | [Whitewater](docs/whitewater.md) | Trace trapped air from underwater bubbles to surface foam. |
 | [Rendering](docs/rendering.md) | See how particle density becomes a continuous water surface. |
+| [Caustics](docs/caustics.md) | Follow sunlight from the moving surface to the pebbles in three animated diagrams. |
 | [Implementation](docs/implementation.md) | Find simulation parameters, limitations and the corresponding source files. |
 
 ![A close look at bubbles in Cove](docs/images/foam-bubbles.jpg)

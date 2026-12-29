@@ -41,6 +41,10 @@ const SPLIT_LEAN = Math.tan((17 * Math.PI) / 180);
 const HDR: GPUTextureFormat = 'rgba16float';
 const DISTANCE: GPUTextureFormat = 'r32float';
 
+// World-space sunlight grid, independent of the camera and render resolution.
+const LIGHT_GRID = [384, 320] as const;
+const LIGHT_SCALE = 3;
+const LIGHT_FIELD: [number, number] = [LIGHT_GRID[0] / 2, LIGHT_GRID[1] / 2];
 const VIEW_BYTES = 304;
 const POST_BYTES = 32;
 
@@ -91,6 +95,7 @@ interface PassOptions {
   indirect?: [GPUBuffer, number];
   /** Draw this many sprites. */
   sprites?: number;
+  strip?: [vertices: number, rows: number];
   timestampWrites?: GPURenderPassTimestampWrites;
 }
 
@@ -176,9 +181,32 @@ export class Renderer {
 
     return collect({
       // Takes longest, so it goes first.
-      shade: gpu.render([...water, 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR), { constants }),
+      shade: gpu.render([...water, 'focus', 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR), {
+        constants,
+      }),
       rock: gpu.render([...BASE_FILES, ...rock, 'terrain', 'rock'], into(HDR, HDR, HDR, DISTANCE), { constants }),
       water: gpu.render([...water, 'waterg'], into(HDR, DISTANCE), { constants }),
+      ...(terrain === 'cove'
+        ? {
+            lightField: gpu.render([...water, 'lightfield'], into(HDR), {
+              constants: { WIDTH: LIGHT_FIELD[0], HEIGHT: LIGHT_FIELD[1] },
+            }),
+            caustics: gpu.render(
+              [...BASE_FILES, 'focus', 'caustics'],
+              [
+                {
+                  format: 'r16float',
+                  blend: { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: {} },
+                },
+              ],
+              {
+                vs: 'vs',
+                strip: true,
+                vertexConstants: { COLS: LIGHT_GRID[0], ROWS: LIGHT_GRID[1], SCALE: LIGHT_SCALE },
+              },
+            ),
+          }
+        : {}),
       post: gpu.render(['post'], into(screenFormat), { constants }),
     });
   }
@@ -268,11 +296,11 @@ export class Renderer {
     Object.values(this.targets).forEach(({ texture }) => texture.destroy());
     this.targets = {};
 
-    /** `shrink` makes a texture that many times smaller, for things that are blurred anyway. */
-    const create = (name: string, format: GPUTextureFormat, shrink = 1) => {
+    /** A divisor of the picture size, or fixed dimensions for world-space maps. */
+    const create = (name: string, format: GPUTextureFormat, size: number | number[] = 1) => {
       const texture = this.gpu.device.createTexture({
         label: name,
-        size: [Math.ceil(width / shrink), Math.ceil(height / shrink)],
+        size: typeof size === 'number' ? [Math.ceil(width / size), Math.ceil(height / size)] : size,
         format,
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
       });
@@ -288,6 +316,14 @@ export class Renderer {
       // Scratch space for the blurs
       create(`foamWide${i}`, this.foamFormat, 4);
       create(`bloom${i}`, HDR, 4);
+    }
+    if (this.terrain === 'cove') {
+      create('lightField', HDR, LIGHT_FIELD);
+      create(
+        'caustics',
+        'r16float',
+        LIGHT_GRID.map((n) => n * LIGHT_SCALE),
+      );
     }
     create('normals', HDR); // of the water; alpha is 1 where there is any
     create('distance', DISTANCE); // to water or rock, whichever is closer
@@ -322,6 +358,8 @@ export class Renderer {
     this.gpu.bind(pass, draw, bindings);
     if (indirect) {
       pass.drawIndirect(...indirect);
+    } else if (options.strip) {
+      pass.draw(...options.strip);
     } else if (sprites) {
       pass.draw(4, sprites);
     } else {
@@ -415,8 +453,15 @@ export class Renderer {
     const preview = sim instanceof OpenSea;
     const target = (name: string) => this.targets[name]!.view;
 
-    const light = lightBlock(settings);
-    this.checkRockPicture(moved, light.join());
+    const focusSun =
+      !preview &&
+      !!pipelines.caustics &&
+      settings.water.caustics > 0 &&
+      settings.light.sun > 0 &&
+      settings.light.height > 0 &&
+      (this.mode === 0 || this.split > 0);
+    const light = lightBlock(settings, focusSun);
+    this.checkRockPicture(moved, JSON.stringify(settings.light));
 
     // All tiles must see the same jitter and averaging weight once each. Change the number of
     // turns only between samples. During movement the first, unjittered pass repeats every frame.
@@ -513,12 +558,20 @@ export class Renderer {
       );
     }
 
+    if (focusSun) {
+      this.pass(encoder, pipelines.lightField!, common, ['lightField']);
+      this.pass(encoder, pipelines.caustics!, { ...common, lightField: target('lightField') }, ['caustics'], {
+        strip: [2 * (LIGHT_GRID[0] + 1), LIGHT_GRID[1]],
+      });
+    }
+
     // Everything together
     this.pass(
       encoder,
       pipelines.shade!,
       {
         ...common,
+        causticTexture: target(focusSun ? 'caustics' : 'foam'),
         dryTexture: target(`rockDry${this.latest}`),
         wetTexture: target(`rockWet${this.latest}`),
         miscTexture: target(`rockMisc${this.latest}`),

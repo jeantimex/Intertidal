@@ -113,6 +113,35 @@ try {
   if (closeUp) {
     await page.evaluate(() => placeCamera({ distance: 0.42, pitch: 0.54, yaw: 0, target: [1.07, 0.846, 0.34] }));
   }
+  // Compare the same paused surface. Focusing redistributes light in both directions.
+  if (!locked && !solver && detail === 'medium') {
+    await page.evaluate(async () => {
+      const buttons = document.querySelectorAll('[aria-label="Caustics"] button');
+      if (buttons[1]?.getAttribute('aria-pressed') !== 'true') {
+        throw new Error('Cove should open with caustics');
+      }
+      app.setMode(0);
+      await settle();
+      await capture('focused');
+      buttons[0].click();
+      await capture('unfocused');
+      buttons[1].click();
+    });
+    const on = session.blocks.get('focused');
+    const off = session.blocks.get('unfocused');
+    let brighter = 0;
+    let darker = 0;
+    for (let i = 1; i < on.length; i += 4) {
+      const change = on[i] - off[i];
+      if (change > 10) {
+        brighter++;
+      }
+      if (change < -10) {
+        darker++;
+      }
+    }
+    assert.ok(Math.min(brighter, darker) > width * height * 0.001, 'Missing focused or dispersed sunlight');
+  }
   const metrics = [];
   const times = replay ? [0.5, 1, 1.5] : locked ? [0] : [0, 1, 2, 4];
   let previous = 0;

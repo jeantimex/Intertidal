@@ -11,7 +11,7 @@
 import { clamp, DEGREE } from './core/math';
 
 export const DEFAULTS = {
-  water: { color: '#1a8d9a', transparency: 1, ripples: 1, reflections: 1 },
+  water: { color: '#1a8d9a', transparency: 1, ripples: 1, reflections: 1, caustics: 0 },
   light: { direction: -25.8, height: 51.3, sun: 1, sky: 1 },
   motion: { waves: 1, apic: 1, stiffness: 5, viscosity: 3 },
   emission: { amount: 1, openSea: 1, shear: 1, speed: 1 },
@@ -116,7 +116,7 @@ const sceneBrightness = (height: number) =>
  * Sun and sky, laid out like the end of `View` in view.wgsl. A low sun shines through more air, which takes out blue
  * first.
  */
-export function lightBlock({ light }: Settings): number[] {
+export function lightBlock({ light }: Settings, caustics = false): number[] {
   const { height } = light;
   const usualHeight = DEFAULTS.light.height;
   const azimuth = light.direction * DEGREE;
@@ -156,7 +156,7 @@ export function lightBlock({ light }: Settings): number[] {
     ...sun.map((value) => value * slant),
     0,
     ...DUSK_GLOW.map((value) => value * lowSun * smoothstep(-1, 6, height) * light.sun),
-    0,
+    Number(caustics),
   ];
 }
 

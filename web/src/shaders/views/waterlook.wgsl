@@ -10,6 +10,26 @@
  * without an explanation were tuned by eye.
  */
 
+@group(1) @binding(5) var causticTexture: texture_2d<f32>;
+
+fn focused_light(p: vec3f, depth: f32) -> vec3f {
+  let uv = bed_uv(p, sun_in_water());
+  let edge = min(uv, 1.0 - uv);
+  let weight = smoothstep(0.0, 0.09, min(edge.x, edge.y));
+  // Approximate the wavelength-dependent lateral shift of the refracted sun.
+  let delta = 0.006 * clamp(depth, 0.0, 0.22) * view.sunDirection.xy / DOMAIN.xy;
+  let flux =
+    vec3f(
+      textureSampleLevel(causticTexture, linearSampler, uv + delta, 0.0).r,
+      textureSampleLevel(causticTexture, linearSampler, uv, 0.0).r,
+      textureSampleLevel(causticTexture, linearSampler, uv - delta, 0.0).r,
+    );
+  // Compress peaks smoothly so that overlapping folds retain mineral detail.
+  let excess = max(vec3f(0), flux - 1.0);
+  let gain = clamp(flux, vec3f(0.44), vec3f(1)) + 2.45 * excess * excess / (excess * excess + 5.5);
+  return mix(vec3f(1), gain, weight);
+}
+
 /// How strongly bubbles scatter light at a point, per metre. It levels off, so that dense clouds do not turn into
 /// solid white.
 fn bubble_density(p: vec3f) -> f32 {
@@ -151,20 +171,24 @@ fn shade_water(
       behindFactor = vec3f(0.4);
     }
   } else if (rockHit < 1.49) {
-    // Rock under water. The light had to come down through the water first, which takes out red. A second set of
-    // ripples stands in for caustics, the bright lines that waves focus onto the bottom.
-    let causticRipples = ripples(pathEnd.xy * 0.8 + vec2f(3, 1), view.time);
+    // Rock under water. Inlet retains its inexpensive ripple approximation.
     isRock[1] = true;
     seen[1] = pathEnd;
-    behindFactor =
-      0.85
-        * exp(-view.absorb * max(surfacePoint.z - pathEnd.z, 0.0) * 0.8)
-        * (1.0 + 3.5 * max(0.10 - abs(causticRipples.x + causticRipples.y), -0.1));
+    behindFactor = 0.85 * exp(-view.absorb * max(surfacePoint.z - pathEnd.z, 0.0) * 0.8);
+    if (!COVE) {
+      let r = ripples(pathEnd.xy * 0.8 + vec2f(3, 1), view.time);
+      behindFactor *= 1.0 + 3.5 * max(0.10 - abs(r.x + r.y), -0.1);
+    }
   }
 
   // Shadow of the rock on the surface. Water in shadow still gets 30 %, because light spreads sideways inside it.
   let sunlit = mix(0.30, 1.0, rock_shadow(surfacePoint + surfaceNormal * 0.006));
 
+  var focus = vec3f(1);
+  if (view.caustics > 0.0 && isRock[1] && !isThin) {
+    focus =
+      mix(vec3f(1), focused_light(pathEnd, surfacePoint.z - pathEnd.z), smoothstep(0.012, 0.08, pathLength) * sunlit);
+  }
   var colors = array(vec3f(0), vec3f(0));
   for (var i = 0; i < 2; i++) {
     if (COVE && i == 1 && isRock[i] && seen[i].z < 0.30) {
@@ -172,21 +196,12 @@ fn shade_water(
       let stone = pebble_bed(p.xy);
       if (p.z < stone.height + 0.009) {
         let n = rock_normal(p, 0.004);
-        colors[i] =
-          pebble_color(
-            p,
-            -refractedRay,
-            n,
-            stone,
-            0.52 * sunlit,
-            1.0,
-            -refract(-view.sunDirection, vec3f(0, 0, 1), 0.75),
-          );
+        colors[i] = pebble_color(p, -refractedRay, n, stone, 0.64 * sunlit * focus, 1.0, -sun_in_water());
         continue;
       }
     }
     if (isRock[i]) {
-      colors[i] = rock_color_coarse(seen[i]);
+      colors[i] = rock_color_coarse(seen[i]) * select(vec3f(1), mix(vec3f(1), focus, 0.65), i == 1);
     } else if (isSky[i]) {
       colors[i] = sky_color(seen[i]);
     }
@@ -211,7 +226,10 @@ fn shade_water(
     colors[0] += view.skyLight * vec3f(0.68, 0.81, 0.94) * gap;
   }
   let reflection = colors[0];
-  let behind = colors[1] * behindFactor + behindExtra;
+  // Light scattered back through the thin layer of water above the bed.
+  // Keep a fold readable as it crosses from pale quartz onto darker stones.
+  let glimmer = max(focus - 1.0, vec3f(0)) * view.sunInWater * vec3f(0.041, 0.057, 0.062);
+  let behind = (colors[1] + glimmer) * behindFactor + behindExtra;
 
   // ---- Light scattered inside the water ----
 

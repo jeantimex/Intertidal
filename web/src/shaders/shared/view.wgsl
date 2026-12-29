@@ -86,6 +86,7 @@ struct View {
   sunInWater: vec3f,
   /// Warm glow around a low sun. Zero while the sun is high.
   duskGlow: vec3f,
+  caustics: f32,
 }
 
 /// Camera, look and light of this frame.

@@ -23,7 +23,7 @@ export const SCENES: Record<'inlet' | 'cove', Scene> = {
     // Open on the incoming crest. SPH needs longer for the initial blanket of foam to clear.
     warmup: (solver) => (solver === 'sph' ? 3.1 : 2.6),
     tune(settings) {
-      settings.water = { color: '#739caf', transparency: 1.27, ripples: 0.24, reflections: 1.25 };
+      settings.water = { color: '#739caf', transparency: 1.27, ripples: 0.24, reflections: 1.25, caustics: 1 };
       settings.light = { direction: -115, height: 48, sun: 1.2, sky: 0.95 };
       settings.motion.waves = 0.72;
       settings.emission.openSea = 0.62;

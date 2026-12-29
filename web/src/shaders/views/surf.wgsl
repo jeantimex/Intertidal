@@ -88,7 +88,8 @@ struct Surf {
   foamDensity: f32,
   /// Radius of that larger bubble in metres, 0 without one.
   bubbleRadius: f32,
-  /// How well single fine bubbles can be told apart at this distance, from 0 to 1.
+  /// How far foam is drawn as a film of bubbles, from 0 to 1. 1 where single bubbles can
+  /// be told apart. In Inlet never below FAR_FILM where foam is simulated.
   resolved: f32,
   /// 1 where a fine bubble covers the pixel, 0 where water shows between them.
   isCell: f32,

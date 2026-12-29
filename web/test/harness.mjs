@@ -104,6 +104,7 @@ function installHelpers(storeUrl) {
     'wetness',
     'mist',
     'mistHead',
+    'calmSea',
   ];
   const { device } = app.gpu;
   const queue = device.queue;
@@ -139,14 +140,21 @@ function installHelpers(storeUrl) {
   window.saveState = async (name) => {
     const { sim } = app;
     for (const buffer of stateBuffers) {
+      if (!sim.resources[buffer]) {
+        continue; // Older baselines have no calm sea.
+      }
       await put(`${name}-${buffer}`, await readBuffer(sim.resources[buffer]));
     }
-    return { time: sim.time, steps: sim.steps };
+    const { waveSize, calmShare } = sim;
+    return { time: sim.time, steps: sim.steps, waveSize, calmShare };
   };
 
-  window.loadState = async (name, { time, steps }) => {
+  window.loadState = async (name, { time, steps, ...calm }) => {
     const { sim, gpu } = app;
     for (const label of stateBuffers) {
+      if (label === 'calmSea' && calm.calmShare === undefined) {
+        continue;
+      }
       const data = await (await fetch(`${storeUrl}${name}-${label}`)).arrayBuffer();
       const buffer = sim.resources[label];
       if (buffer?.size !== data.byteLength) {
@@ -157,6 +165,9 @@ function installHelpers(storeUrl) {
     // The volume texture is only written by a step, so run that one kernel.
     sim.time = time;
     sim.steps = steps;
+    if (calm.calmShare !== undefined) {
+      Object.assign(sim, calm);
+    }
     sim.upload();
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginComputePass();

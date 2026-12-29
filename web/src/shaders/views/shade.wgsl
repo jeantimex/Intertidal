@@ -8,6 +8,9 @@
  * foam in alpha. Single droplets are drawn on top afterwards. Numbers without an explanation were tuned by eye.
  */
 
+/// Share of the see-through film in foam that is too far away to show its bubbles. The rest is an even white sheet.
+const FAR_FILM = 0.9;
+
 /// Builds the `Surf` for one pixel and lets the view in charge turn it into a colour.
 @fragment
 fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
@@ -33,6 +36,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   let foamDensity = foam.r;
   let foamWide = textureSampleLevel(foamWideTexture, linearSampler, fragCoord.xy / view.resolution, 0.0).r;
   var opacity = 0.0;
+  var edgeNoise = 1.0;
   var foamNormal = normal;
   if (COVE && isNear && inside_box(position.xy)) {
     // Bridge small gaps in a patch, but cap the broad contribution so
@@ -44,7 +48,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   } else if (isNear && foamDensity > 0.02) {
     // One sheet where foam is dense. As it thins, holes open where the specks have drifted apart, and the last of it
     // is a faint film. The noise makes the edges of the holes irregular.
-    let edgeNoise = 1.0 + 0.22 * noise(position * 210.0) + 0.12 * noise(position * 520.0);
+    edgeNoise = 1.0 + 0.22 * noise(position * 210.0) + 0.12 * noise(position * 520.0);
     let sheet = smooth_ramp(0.45, 1.30, foamWide);
     let specks = smooth_ramp(0.28, 0.72, foamDensity * edgeNoise);
 
@@ -122,19 +126,34 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     collar = (strength - 1.0) * smooth_ramp(0.5, 1.7, -bubble.w);
     bubble = vec4f(bubble.xyz / strength, bubble.w);
   }
-  let resolved = smooth_ramp(0.75, 1.7, fine_radius() / (surfaceDistance * view.pixelSize));
-  let isCell = select(0.0, 1.0, bubble.w < 0.0);
+  var resolved = smooth_ramp(0.75, 1.7, fine_radius() / (surfaceDistance * view.pixelSize));
+  var isCell = select(0.0, 1.0, bubble.w < 0.0);
 
   // Light comes mostly from the sky behind the foam, so each bubble is a little brighter on its far side and darker on
   // the near one. Drawing the bright walls themselves would give every bubble an outline, like scales.
-  let bump = isCell * dot(bubble.xyz - normal, normalize(view.up + view.sunDirection * 0.7));
-  let rim = isCell * clamp(1.0 - dot(bubble.xyz, normal), 0.0, 1.0);
-  let clear = smooth_ramp(0.24e-3, 0.42e-3, -bubble.w * surfaceDistance * view.pixelSize);
+  var bump = isCell * dot(bubble.xyz - normal, normalize(view.up + view.sunDirection * 0.7));
+  var rim = isCell * clamp(1.0 - dot(bubble.xyz, normal), 0.0, 1.0);
+  var clear = smooth_ramp(0.24e-3, 0.42e-3, -bubble.w * surfaceDistance * view.pixelSize);
 
   // The bubbles themselves only roughen the edge of the film. Were each patch of them drawn to its own edge, foam would
   // fall apart into lobes. But soft specks reach a little further than bubbles do. Out there the film ends too, or a
   // glassy skin without bubbles would surround all foam.
-  let film = isCell * smooth_ramp(0.55, 0.80, foamDensity + 0.16 - 0.45 * rim);
+  var film = isCell * smooth_ramp(0.55, 0.80, foamDensity + 0.16 - 0.45 * rim);
+
+  // From further away a bubble is smaller than a pixel. Foam must not turn into a solid white sheet there, so give it
+  // the film that the bubbles average out to. Then the water shows through thin foam at any distance and resolution.
+  // Each soft speck is a little brighter on top, and the edge of the film is ragged, as it is close up.
+  if (!COVE && isNear && inside_box(position.xy)) {
+    let ragged = smooth_ramp(0.30, 0.85, foamDensity * (0.72 + 0.40 * foam.a) * edgeNoise);
+    // Close pinholes in thick foam, but do not let the blurred amount reach beyond its edge.
+    let thick = 0.9 * smooth_ramp(0.9, 1.7, foamWide) * smooth_ramp(0.10, 0.35, foamDensity);
+    film = mix(max(ragged, thick), film, resolved);
+    isCell = mix(1.0, isCell, resolved);
+    rim = mix(0.34, rim, resolved);
+    bump = mix(0.42 * foam.a - 0.06, bump, resolved);
+    clear *= resolved;
+    resolved = mix(FAR_FILM, 1.0, resolved);
+  }
   let coveSheet = COVE && inside_box(position.xy);
   if (!coveSheet) {
     sheetOpacity = mix(sheetOpacity, film, resolved);

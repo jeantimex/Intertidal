@@ -4,15 +4,54 @@
  * A device is described by what a step, a surface and a picture cost it. The loop below behaves like that of the app, so
  * it shows whether the choices settle, how many pictures per second are left, and whether time runs at full speed.
  */
+import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { transformWithOxc } from 'vite';
 
 const file = new URL('../src/core/pace.ts', import.meta.url);
 const { code } = await transformWithOxc(await readFile(file, 'utf8'), 'pace.ts');
-const { Pace } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+const { MAX_STEPS, Pace, stepsDue, waterFrame } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 const STEPS_PER_SECOND = 60;
-const MAX_STEPS = 4;
+
+// An early callback followed by a late one should produce two distinct pictures.
+// Repeated callbacks must pay back the advance without speeding up the water.
+function schedule(intervals, rate) {
+  let balance = 0;
+  return intervals.map((seconds) => {
+    balance += seconds * rate;
+    const steps = stepsDue(balance, rate);
+    balance -= steps;
+    return steps;
+  });
+}
+assert.deepEqual(schedule([0.001, 1 / 60 - 0.001], 120), [1, 1]);
+assert.deepEqual(schedule([0.001, 0.001, 1 / 60 - 0.002], 120), [1, 0, 1]);
+assert.deepEqual(schedule([1 / 120, 1 / 120], 60), [0, 1]);
+assert.deepEqual(schedule([1 / 60, 1 / 60], 120), [2, 2]);
+
+// Every desktop preset should show 120 different positions per second at 120 Hz,
+// while advancing the solver by exactly half a simulated second.
+for (const hz of [60, 120, 240]) {
+  for (const refresh of [60, 120, 240]) {
+    let pending = 0,
+      offset = 0,
+      steps = 0,
+      pictures = 0;
+    for (let i = 0; i < refresh; i++) {
+      const frame = waterFrame(pending + 0.5 / refresh, offset, 1 / hz, hz / 2, false);
+      if (frame.steps || frame.offset !== offset) {
+        pictures++;
+      }
+      pending = frame.pending;
+      offset = frame.offset;
+      steps += frame.steps;
+    }
+    assert.equal(steps, hz / 2);
+    assert.equal(pictures, Math.min(refresh, 120));
+  }
+}
+assert.equal(waterFrame(1 / 240, 0, 1 / 60, 30, true).offset, 0);
 
 /** Costs in milliseconds; `picture` is for 75 % resolution. */
 const DEVICES = [
@@ -79,7 +118,7 @@ for (const timed of [true, false]) {
     while (clock < 60_000) {
       const measuring = clock > 30_000; // by then it should have settled
       due += (Math.min(interval, 100) / 1000) * STEPS_PER_SECOND * pace.timeScale;
-      const steps = Math.min(Math.floor(due + 0.02), MAX_STEPS);
+      const steps = stepsDue(due, STEPS_PER_SECOND * pace.timeScale);
       due = steps === MAX_STEPS ? 0 : due - steps;
       const picture = device.picture * (0.15 + 0.85 * (pace.scale / 0.75) ** 2); // some of it does not depend on the size
       const busy = steps * device.step + device.surface + picture;

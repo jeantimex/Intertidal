@@ -16,6 +16,36 @@
  * It only calculates and touches neither the page nor the GPU, so test/pace.mjs can try it on imagined devices.
  */
 
+/** Limit catch-up work after a long frame. */
+export const MAX_STEPS = 4;
+
+/** The caller carries the fractional balance, including any advance, into the next frame. */
+export function stepsDue(balance: number, stepsPerSecond: number, limit = MAX_STEPS): number {
+  // At high refresh rates a skipped draw can delay the next callback by a full
+  // refresh. Start one step early instead of showing only the second of two.
+  if (stepsPerSecond >= 120 && balance > 0 && balance < 1) {
+    return 1;
+  }
+  // Ignore small timestamp rounding errors near a whole step.
+  return Math.max(0, Math.min(Math.floor(balance + 0.02), limit));
+}
+
+/** Advance the presentation clock in fractions of a solver step. The 60, 120 and
+ * 240 Hz solvers use 4, 2 and 1 pictures per step at normal half-speed playback.
+ * Phones keep their existing power-saving cadence. */
+export function waterFrame(pending: number, previousOffset: number, dt: number, rate: number, phone: boolean) {
+  const slices = phone ? 1 : Math.max(1, Math.round(240 * dt));
+  const tick = dt / slices;
+  const limit = MAX_STEPS * slices;
+  const ticks = stepsDue(pending / tick, rate * slices, limit);
+  const phase = Math.round(previousOffset / tick) + ticks;
+  return {
+    steps: Math.floor(phase / slices),
+    offset: (phase % slices) * tick,
+    pending: ticks === limit ? 0 : pending - ticks * tick,
+  };
+}
+
 /** What the last frames have cost, in milliseconds. */
 export interface Load {
   /** Time between two pictures. */

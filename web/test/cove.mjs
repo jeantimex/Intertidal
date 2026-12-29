@@ -8,7 +8,7 @@ import { start, webFolder } from './harness.mjs';
 const folder = join(webFolder, 'node_modules', '.visual', 'cove');
 mkdirSync(folder, { recursive: true });
 const session = await start({ baseline: null });
-const detail = process.argv.includes('--lite') ? 'lite' : 'medium';
+const detail = process.argv.includes('--lite') ? 'lite' : process.argv.includes('--high') ? 'high' : 'medium';
 // --locked restores one frame. --replay advances from that frame to compare
 // foam dynamics from the same starting particles across solver edits. Use
 // --refresh after changing the simulation or its buffer layout.
@@ -21,20 +21,26 @@ const prefix = solver ? detail + '-' + solver : detail;
 const width = closeUp ? 1888 : 1280;
 const height = closeUp ? 918 : 720;
 
-// In black Clay, a bright core wider than a pixel marks a visible cap.
-// Check for a collar of foam seven pixels out on all sides at 720p.
+// Clear Clay water sits around 150, the foam sheet around 200. Look for broad highlights above the sheet.
+// Sample eight directions at a radius of seven pixels at 720p.
 function capCoverage(clay) {
   const reach = Math.round((7 * height) / 720);
   const neighbors = [4, -4, 4 * width, -4 * width];
-  const collar = neighbors.map((offset) => offset * reach);
+  const diagonal = Math.round(reach / Math.SQRT2);
+  const collar = [
+    ...neighbors.map((offset) => offset * reach),
+    ...[width + 1, width - 1, -width + 1, -width - 1].map((offset) => 4 * diagonal * offset),
+  ];
   let cores = 0;
   let inside = 0;
   for (let y = reach; y < height - reach; y++) {
     for (let x = reach; x < width - reach; x++) {
       const i = 4 * (y * width + x);
-      if (clay[i] > 160 && neighbors.every((offset) => clay[i + offset] > 160)) {
+      if (clay[i] > 212 && neighbors.every((offset) => clay[i + offset] > 212)) {
         cores++;
-        if (collar.every((offset) => clay[i + offset] > 80)) {
+        // A thin gap in the foam can cross the ring. A cap on an exposed edge
+        // will have clear water on at least three sides.
+        if (collar.filter((offset) => clay[i + offset] > 165).length >= 6) {
           inside++;
         }
       }
@@ -50,22 +56,22 @@ function coverage(data, clay) {
   let water = 0,
     foam = 0,
     relief = 0,
-    black = 0;
+    gray = 0;
   for (let i = width * height * 2; i < data.length; i += 4) {
     const r = data[i],
       g = data[i + 1],
       b = data[i + 2];
     if (g - r > 27 && b - r > 24 && r < 80) {
       water++;
-      if (clay[i] < 8) {
-        black++;
+      if (clay[i] > 110 && clay[i] < 180) {
+        gray++;
       }
     }
     if (r > 125 && g > 140 && b > 155) {
       foam++;
       // On a bright patch of foam, look for small shadows in the same
       // position in Clay. A flat white overlay would pass colour alone.
-      if (i % (4 * width) >= 16 && clay[i] > 155 && clay[i - 16] > 80 && clay[i] - clay[i - 16] > 20) {
+      if (i % (4 * width) >= 16 && clay[i] > 185 && clay[i - 16] > 110 && clay[i] - clay[i - 16] > 20) {
         relief++;
       }
     }
@@ -73,7 +79,7 @@ function coverage(data, clay) {
   return {
     ...capCoverage(clay),
     relief,
-    black: black / water,
+    gray: gray / water,
     water: (water * 2) / (width * height),
     foam: (foam * 2) / (width * height),
   };
@@ -84,6 +90,10 @@ try {
     width,
     height,
   ]);
+  if (solver === 'apic' && detail === 'high') {
+    // At half speed the camera can only show 120 distinct water frames per second at 240 Hz.
+    assert.equal(await page.evaluate(() => app.sim.quality.dt), 1 / 240);
+  }
   if (locked) {
     const file = join(folder, prefix + '.state');
     let clock;
@@ -119,6 +129,10 @@ try {
       },
       [name, time - previous],
     );
+    if (solver === 'apic' && detail === 'high') {
+      const lift = await page.evaluate(async () => new Float32Array(await readBuffer(app.sim.resources.waterLevel))[0]);
+      assert.ok(Math.abs(lift) < 0.05, 'Sustained water level error exceeds 5 cm');
+    }
     previous = time;
     await page.screenshot({ path: join(folder, name + '.png') });
     const clay = name + '-clay';
@@ -149,8 +163,8 @@ try {
     'Foam obscures the pool',
   );
   assert.ok(
-    metrics.every((sample) => sample.black > 0.7),
-    'Clear water should be black in Cove Clay',
+    metrics.every((sample) => sample.gray > 0.7),
+    'Clear water should be gray in Cove Clay',
   );
   assert.ok(
     metrics.some((sample) => sample.relief > 100),

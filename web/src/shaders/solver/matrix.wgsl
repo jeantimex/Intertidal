@@ -19,6 +19,9 @@
  * everything the solver needs, so solving reads memory in order.
  */
 
+/// Minimum interval for converting density errors to corrective velocities.
+override MIN_DRIFT_DT: f32 = 0.0;
+
 /// Velocity on the lower faces of each cell, m/s.
 @group(0) @binding(1) var<storage, read> gridVelocity: array<vec4f>;
 /// xyz: open fraction of the lower faces; w: open volume.
@@ -154,8 +157,8 @@ fn build_row(cell: vec3u) -> bool {
         fillLevels[index] - 1.0,
         open > 0.99,
       );
-    // Correct 35 % per step, within limits. dx / dt turns the share of a cell into a velocity.
-    rhs += clamp(0.35 * excess, -0.03, 0.20) * params.dx / params.dt;
+    // Correct up to 35 % per step, within limits. dx / dt turns the share of a cell into a velocity.
+    rhs += clamp(0.35 * excess, -0.03, 0.20) * params.dx / max(params.dt, MIN_DRIFT_DT);
   }
 
   activeCells[index] = 1u;

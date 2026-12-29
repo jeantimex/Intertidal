@@ -19,6 +19,8 @@
 /// Output: 1 for each block of 4³ solver cells, or 8³ voxels, that holds particles (blocks.wgsl). Zeroed before.
 @group(0) @binding(4) var<storage, read_write> blocksNow: array<atomic<u32>>;
 
+@group(0) @binding(5) var<storage, read> motions: array<Motion>;
+
 /// Particles are sorted by column of cells (sphsort.wgsl) instead of by block.
 override COLUMNS: bool = false;
 
@@ -86,6 +88,10 @@ fn main(@builtin(global_invocation_id) invocation: vec3u, @builtin(local_invocat
   // --- Add the blob ---
 
   if (needed) {
+    // Predict only the visible particles. Keep the solver and its cell lists untouched.
+    if (params.displayOffset > 0.0) {
+      position += motions[index].velocity * params.displayOffset;
+    }
     // Position in voxels, relative to voxel centres. The blob has a radius of 2.5 voxels and so touches 5 along each
     // axis.
     let voxelPosition = position / params.voxel - 0.5;

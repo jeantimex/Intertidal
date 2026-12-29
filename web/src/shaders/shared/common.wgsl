@@ -95,6 +95,8 @@ struct Params {
   /// Number of liquid particles this level of detail is meant for. The adaptive solver gets by with fewer slots, and what
   /// each particle near the surface contributes must not depend on that.
   usualParticles: f32,
+  /// Seconds ahead of the solver for this picture only. Zero during physics.
+  displayOffset: f32,
 }
 
 /// Size of the simulated box in metres. Keep in step with DOMAIN in sim.ts.

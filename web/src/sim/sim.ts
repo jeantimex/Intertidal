@@ -135,6 +135,7 @@ const PARAM_SETTINGS = 160;
 const PARAM_FOAM_LIFE = 164;
 const PARAM_SUBSTEP = 175;
 const PARAM_USUAL_PARTICLES = 176;
+const PARAM_DISPLAY_OFFSET = 177;
 
 /** Compiles kernels from shader files, joined with those that all of them need. */
 const compilerFor =
@@ -521,10 +522,7 @@ export class Sim {
     });
   }
 
-  /**
-   * Compile the kernels for foam, spray and bubbles. The liquid does not need them, so on the first visit the app starts
-   * without them and hands them to `addKernels` when they are ready.
-   */
+  /** Compile foam, spray and bubbles before the first liquid step. */
   static async compileWhitewater(gpu: Gpu, solver: Solver, cove: boolean): Promise<Kernels> {
     const compile = compilerFor(gpu);
     const move = ['solid', 'gather', 'domesize', 'diffuse'];
@@ -538,6 +536,7 @@ export class Sim {
         NET_RATE: NET_RATE[solver],
         NET_LIFE: solver === 'sph' ? 2 : 1,
         CREST_GAIN: { adaptive: 1, apic: 1.42, sph: 3.0 }[solver],
+        COVE_APIC: Number(cove && solver === 'apic'),
         CREST_THRESHOLD: solver === 'sph' ? 0.45 : 0,
       }),
       moveMist: compile(['waves', 'solid', 'gather', 'droplet', 'drift'], 'main', flight),
@@ -557,7 +556,7 @@ export class Sim {
             })
           : compile(move, 'main', { ...foam, ...flight }),
       listDrops: compile(['waves', 'compact'], 'liquid'),
-      listWhitewater: compile(['waves', 'compact'], 'white'),
+      listWhitewater: compile(['waves', 'compact'], 'white', flight),
     });
   }
 
@@ -565,7 +564,7 @@ export class Sim {
    * Compile the kernels that only one solver needs. Done when it is first chosen: on a first visit every shader can cost
    * half a second, so nobody should wait for those of the other solver.
    */
-  static async compileSolver(gpu: Gpu, solver: Solver): Promise<Kernels> {
+  static async compileSolver(gpu: Gpu, solver: Solver, cove: boolean): Promise<Kernels> {
     const compile = compilerFor(gpu);
 
     if (solver !== 'sph') {
@@ -600,7 +599,10 @@ export class Sim {
         // Liquid
         particlesToGrid: compile(['p2g'], 'main', { ADAPTIVE }),
         gridForces: compile(['tile', 'waves', 'gridupdate']),
-        pressureRows: compile(['tile', 'freesurface', 'matrixlists', 'matrix']),
+        // Limit drift correction to 65% at 240 Hz in Cove without slowing the simulation.
+        pressureRows: compile(['tile', 'freesurface', 'matrixlists', 'matrix'], 'main', {
+          MIN_DRIFT_DT: cove && !ADAPTIVE ? 1 / 156 : 0,
+        }),
         sweepArgs: compile(['matrixlists', 'args']),
         pressureSweep: compile(['matrixlists', 'sor']),
         applyPressure: compile(['tile', 'freesurface', 'project']),
@@ -651,7 +653,7 @@ export class Sim {
   }
 
   /** Send the parameter block: waves at the current time, panel settings, step index and pointer. */
-  private upload(): void {
+  private upload(displayOffset = 0): void {
     const { position, velocity, strength } = this.stir;
     writeWaves(this.paramFloats, this.time, settings.motion.waves * WAVE_GAIN[this.solver], settings.emission.amount);
     this.paramFloats.set(motionBlock(settings), PARAM_SETTINGS);
@@ -659,6 +661,7 @@ export class Sim {
     this.paramFloats[PARAM_SUBSTEP] = this.quality.dt / this.substeps;
     this.paramInts[PARAM_STEP_INDEX] = this.steps;
     this.paramFloats[PARAM_TIME] = this.time;
+    this.paramFloats[PARAM_DISPLAY_OFFSET] = displayOffset;
     this.paramFloats.set([...position, STIR_RADIUS, ...velocity, strength], PARAM_POINTER);
     this.gpu.device.queue.writeBuffer(this.resources.params as GPUBuffer, 0, this.paramBytes);
   }
@@ -824,7 +827,7 @@ export class Sim {
     return 'emit' in this.kernels;
   }
 
-  /** Attach surface or whitewater passes compiled while the liquid was already moving. */
+  /** Attach surface passes compiled while the basin was filling. */
   addKernels(kernels: Kernels): void {
     Object.assign(this.kernels, kernels);
   }
@@ -968,14 +971,14 @@ export class Sim {
   }
 
   /** Build the surface to draw, and the lists of droplets, foam and bubbles, from the current state. */
-  surface(encoder: GPUCommandEncoder, timestampWrites?: GPUComputePassTimestampWrites): void {
+  surface(encoder: GPUCommandEncoder, timestampWrites?: GPUComputePassTimestampWrites, displayOffset = 0): void {
     const { gpu, kernels, resources, gridSize, surfaceSize } = this;
     const { queue } = gpu.device;
     const allParticles = linear(this.maxParticles);
     const { width, height, depthOrArrayLayers } = this.occupancyTexture;
     const allBlocks = [width, height, depthOrArrayLayers];
 
-    this.upload();
+    this.upload(displayOffset);
     encoder.clearBuffer(resources.blocksNow as GPUBuffer);
 
     // Four draw calls: droplets, foam, a plain count of spray, foam as domes. Each is vertices, instances and two

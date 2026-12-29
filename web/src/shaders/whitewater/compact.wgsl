@@ -37,6 +37,8 @@ struct Draw {
 /// Indices into `whitewater` of the foam, whose bubbles are drawn as spheres.
 @group(0) @binding(8) var<storage, read_write> domeList: array<u32>;
 
+override FLIGHT_RATE: f32 = 1.0;
+
 /// Surface density of the voxel that contains `position`, without interpolation.
 fn density_at(position: vec3f) -> f32 {
   let voxel = min(vec3u(position / params.voxel), params.surfaceSize - 1u);
@@ -64,9 +66,13 @@ fn liquid(@builtin(global_invocation_id) invocation: vec3u) {
   }
 
   // Skip free slots, and the band at the edge where waves are fed in: particles come and go there.
-  let particle = particles[index];
+  var particle = particles[index];
   if (particle.position.x <= 0.0 || wave_band(particle.position.xy) > 0.5) {
     return;
+  }
+
+  if (params.displayOffset > 0.0) {
+    particle.position += motions[index].velocity * params.displayOffset;
   }
 
   // Only what is clear of the water counts, and it fades in: particles in the surface hover around any single limit
@@ -124,7 +130,7 @@ fn white(@builtin(global_invocation_id) invocation: vec3u) {
     let random = hash1(whitewater_id(particle.bits));
     add_drop(
       Drop(
-        particle.position,
+        particle.position + particle.velocity * (params.displayOffset * FLIGHT_RATE),
         (0.4 + 1.2 * random * random * random) * 1e-3,
         particle.velocity,
         whitewater_id(particle.bits),

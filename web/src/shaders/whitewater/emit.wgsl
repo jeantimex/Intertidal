@@ -104,6 +104,7 @@ override CHURN_GAIN: f32 = 1.0;
 
 /// Calibrate crest detection separately from impacts. On SPH, discard
 /// low-level motion so that quiet water does not leave scattered specks.
+override COVE_APIC: bool = false;
 override CREST_GAIN: f32 = 1.0;
 override CREST_THRESHOLD: f32 = 0.0;
 
@@ -238,14 +239,18 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   if (COVE_FOAM && fill < 0.60 && waves > 0.0) {
     let at = vec2u(particle.position.xy / params.foamMapCell);
     let layers = foamLayers[at.y * params.foamMapSize.x + at.x];
+    // On finer Cove APIC grids the smoother crests trap less air. Restore the thin film
+    // there while leaving the layer limit and spray threshold unchanged.
+    let gain = select(CREST_GAIN, mix(3.5, CREST_GAIN, smooth_ramp(0.012, 0.018, params.dx)), COVE_APIC);
     let agitation =
-      smooth_ramp(1.5, 12.0, CREST_GAIN * churn / params.shearLimit) * smooth_ramp(
+      smooth_ramp(1.5, 12.0, gain * churn / params.shearLimit) * smooth_ramp(
         0.055,
         0.35,
-        CREST_GAIN * speed / params.speedLimit,
+        gain * speed / params.speedLimit,
       );
     let source = max(0.0, agitation - CREST_THRESHOLD) / (1.0 - CREST_THRESHOLD);
-    let birth = 34.0 * source * (1.0 - smooth_ramp(0.65, 2.1, layers));
+    let rate = select(34.0, mix(54.0, 34.0, smooth_ramp(0.012, 0.0145, params.dx)), COVE_APIC);
+    let birth = rate * source * (1.0 - smooth_ramp(0.65, 2.1, layers));
     if (r.x < birth * waves * params.dt * perParticle * params.swell.w * params.seaFoam) {
       create_whitewater(particle.position, 0.75 + 4.2 * r.z, motion.velocity, 1u, random, 0.0);
     }

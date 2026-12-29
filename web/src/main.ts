@@ -11,13 +11,13 @@
  *   3. draw if the scene changed or the rock still needs samples
  */
 
-import { SCENES } from './scene';
+import { SCENES, sceneQuality } from './scene';
 import { Camera } from './render/camera';
 import { Census, type Counts } from './sim/census';
 import { Gpu } from './core/gpu';
 import { MODES, Renderer } from './render/renderer';
 import { OpenSea, QUALITY, Sim, SOLVERS, type Kernels, type QualityName, type Solver } from './sim/sim';
-import { Pace } from './core/pace';
+import { Pace, waterFrame } from './core/pace';
 import { Timer } from './core/timer';
 import { dayOf, settings, sunAt } from './settings';
 import { createPanel } from './ui/panel';
@@ -35,8 +35,6 @@ const SEA_HEIGHT = 0.34;
 const FILM_SPEED = 0.5;
 /** Seconds from sunrise to sunset when the sun moves by itself. */
 const DAY_LENGTH = 60;
-/** Most simulation steps in one frame. A computer that needs more shows slow motion instead of falling behind. */
-const MAX_STEPS = 4;
 /** Pixels drawn per pixel of the screen, in each direction. Without a choice, pace.ts takes care of it. */
 const RESOLUTIONS = [0.5, 0.75, 1];
 /** What visitors get without a choice in the address. The resolution is left to pace.ts then. */
@@ -135,11 +133,17 @@ async function main(): Promise<void> {
   const compilingSim = Sim.compile(gpu);
   /** Shaders of each solver, from the moment it is first chosen. */
   const compilingSolvers: Partial<Record<Solver, Promise<Kernels>>> = {};
-  const compileSolver = (name: Solver) => (compilingSolvers[name] ??= Sim.compileSolver(gpu, name));
+  // The first impact happens during warmup. Queue whitewater with the liquid
+  // solver so even a cold shader cache produces foam from the first step.
+  const compileSolver = (name: Solver) =>
+    (compilingSolvers[name] ??= Promise.all([
+      Sim.compileSolver(gpu, name, scene === 'cove'),
+      Sim.compileWhitewater(gpu, name, scene === 'cove'),
+    ]).then(([liquid, foam]) => ({ ...liquid, ...foam })));
 
   const compilingFirst = compileSolver(solver);
-  // Queue surface reconstruction last so the liquid can start moving while these compile.
   const compilingSurface = Sim.compileSurface(gpu);
+  const drawingFoam = renderer.compiled.then(() => renderer.addWhitewater());
 
   // The ring follows the shaders until all are ready. When that takes a while, a line of text explains the wait.
   const { compileProgress } = gpu;
@@ -155,24 +159,12 @@ async function main(): Promise<void> {
   let previewAvailable = false;
   const explainWait = setTimeout(() => statusScreen.classList.add('slow'), 2500);
   let preparing = true;
-  const prepared = Promise.allSettled([renderer.compiled, compilingSim, compilingFirst, compilingSurface]).then(() => {
+  void Promise.allSettled([compilingSim, compilingFirst, compilingSurface, drawingFoam]).then(() => {
     preparing = false;
     gpu.onCompiled = undefined;
     clearTimeout(explainWait);
     statusScreen.classList.remove('slow');
   });
-
-  // Foam, spray and glow come last. On a first visit the water is already moving by then, and makes its own foam.
-  const compilingFoam: Partial<Record<Solver, Promise<Kernels>>> = {};
-  const compileFoam = async (name: Solver) => {
-    await prepared;
-    return await (compilingFoam[name] ??= Sim.compileWhitewater(gpu, name, scene === 'cove'));
-  };
-  const drawingFoam = prepared.then(() => {
-    gpu.inBackground = true;
-    return renderer.addWhitewater();
-  });
-  drawingFoam.catch(showError);
 
   let sim!: Sim;
 
@@ -183,8 +175,9 @@ async function main(): Promise<void> {
   let speed = FILM_SPEED;
   /** Size of the picture relative to the screen, or 0 to leave it to `pace`. */
   let resolution = RESOLUTIONS.find((scale) => String(scale * 100) === query.get('resolution')) ?? 0;
-  /** Simulated time that is due but does not make a whole step yet. */
+  /** Simulated time left after the last picture, including any advance. */
   let pendingTime = 0;
+  let displayOffset = 0;
   /** The surface was built for the current state at least once. */
   let surfaceBuilt = false;
   /** Goes up with every load or restart. Work that was started under an older number gives up. */
@@ -211,12 +204,13 @@ async function main(): Promise<void> {
       // Queue completion already yields to the browser. Waiting for a repaint as well costs up to a frame per batch.
       await gpu.device.queue.onSubmittedWorkDone();
     }
-    const [, surface] = await Promise.all([renderer.compiled, compilingSurface]);
+    const [, surface] = await Promise.all([drawingFoam, compilingSurface]);
     if (id === loadId) {
       sim.addKernels(surface);
       surfaceBuilt = false;
       document.body.classList.remove('loading');
       pace.reset();
+      gpu.inBackground = true;
       ready = true;
       wake();
       setTimeout(dropHint, 9000);
@@ -253,15 +247,8 @@ async function main(): Promise<void> {
 
     // Free the old simulation first: there may not be room for two.
     sim?.destroy();
-    sim = Sim.create(gpu, kernels, QUALITY[name], renderer.rock.view, renderer.linearSampler, chosen);
-    const created = sim;
-    const foamReady = compileFoam(chosen).then((foam) => created.addKernels(foam));
-    // Cove opens mid-surge. Let the foam accumulate during the fill, even on a cold shader cache.
-    if (scene === 'cove') {
-      await foamReady;
-    } else {
-      foamReady.catch(showError);
-    }
+    const grid = sceneQuality(scene, chosen, QUALITY[name]);
+    sim = Sim.create(gpu, kernels, grid, renderer.rock.view, renderer.linearSampler, chosen);
     await fillInlet(id, compiling ? COMPILE_SHARE : 0.5);
   };
 
@@ -603,7 +590,7 @@ async function main(): Promise<void> {
   let lastLook = '';
 
   /** Run any steps due. Return whether a new picture was submitted. */
-  const draw = (steps: number, cameraMoved: boolean) => {
+  const draw = (steps: number, cameraMoved: boolean, offset: number) => {
     const begun = performance.now();
     // Fit the canvas to its place on the page, in physical pixels.
     const isSlow = !resolution && quality === 'lite';
@@ -632,7 +619,7 @@ async function main(): Promise<void> {
     // Controls and lighting can change between steps, even while paused. Resizing the internal
     // targets restarts rock refinement, which also needs frames with no simulation step.
     const look = JSON.stringify([renderer.mode, renderer.split, renderer.hasWhitewater, settings]);
-    const buildSurface = steps > 0 || !surfaceBuilt;
+    const buildSurface = steps > 0 || !surfaceBuilt || offset !== displayOffset;
     const refineOnly = renderer.refiningRock && !waterDriven() && (!phone || inFlight === 0);
     const unchanged = !buildSurface && !cameraMoved && !resized && !refineOnly && look === lastLook;
     countsPending ||= buildSurface;
@@ -648,7 +635,8 @@ async function main(): Promise<void> {
 
     const encoder = gpu.device.createCommandEncoder();
     if (buildSurface) {
-      sim.surface(encoder, timer.writes(1));
+      sim.surface(encoder, timer.writes(1), offset);
+      displayOffset = offset;
       surfaceBuilt = true;
     }
 
@@ -787,7 +775,7 @@ async function main(): Promise<void> {
         preview?.frame(now);
       }
       surfaceBuilt = false;
-      pendingTime = 0;
+      pendingTime = displayOffset = 0;
       pictures = 0;
       sampledGpuMs = 0;
       stageTime.fill(0);
@@ -797,10 +785,9 @@ async function main(): Promise<void> {
       return;
     }
 
-    // How many steps is the elapsed time worth? The rest is kept for the next frame. The small constant keeps rounding
-    // noise from turning a steady one step per frame into none and then two.
     const moved = camera.update(elapsed);
     let steps = 0;
+    let offset = 0;
     if (!paused) {
       const { dt } = sim.quality;
       const [step, surface, picture, rock] = timer.ms as [number, number, number, number];
@@ -811,8 +798,10 @@ async function main(): Promise<void> {
         pace.update(gpu.timestamps ? { ...cost, gpu: timings } : cost, !resolution);
       }
       pendingTime += elapsed * speed * pace.timeScale;
-      steps = Math.min(Math.floor(pendingTime / dt + 0.02), MAX_STEPS);
-      pendingTime = steps === MAX_STEPS ? 0 : pendingTime - steps * dt;
+      const frame = waterFrame(pendingTime, displayOffset, dt, cost.stepsPerSecond * pace.timeScale, phone);
+      steps = frame.steps;
+      offset = frame.offset;
+      pendingTime = frame.pending;
     }
 
     if (renderer.drifting && !paused) {
@@ -820,9 +809,10 @@ async function main(): Promise<void> {
       Object.assign(settings.light, sunAt(timeOfDay));
     }
 
-    if (draw(steps, moved)) {
+    const waterChanged = steps > 0 || offset !== displayOffset;
+    if (draw(steps, moved, offset)) {
       pictures++;
-      if (steps > 0) {
+      if (waterChanged) {
         waterFrames++;
       }
     }

@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "check": "node test/check.mjs",
+    "check:inlet": "node test/inlet.mjs",
     "check:cove": "node test/cove.mjs",
     "visual": "node test/visual.mjs",
     "bench": "node test/bench.mjs",

@@ -5,19 +5,6 @@
 
 /// Grey shade of a pixel.
 fn view_clay(s: Surf) -> vec3f {
-  if (COVE) {
-    // Isolate the whitewater. Keep the rock as a faint landmark and leave
-    // clear water black so the holes in the film remain visible.
-    let background = select(s.clayShade * 0.027, 0.0, s.isWater);
-    let mask = max(s.sheetOpacity, s.dome);
-    if (mask == 0.0) {
-      return vec3f(background);
-    }
-    let light = clay_light(s.foamNormal);
-    let film = 0.24 * mix(1.0, light, 0.94);
-    let cap = 0.36 * light;
-    return vec3f(mix(background, mix(film, cap, s.dome) * foam_contact(s), mask));
-  }
   // Rock comes ready-made from rock.wgsl. Foam on it is mixed in as a lighter grey.
   if (!s.isWater) {
     return vec3f(mix(s.clayShade, 0.5 * (0.6 + 0.4 * s.occlusion), s.foamOpacity));

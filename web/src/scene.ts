@@ -1,6 +1,6 @@
 import { DEGREE } from './core/math';
 import type { Framing } from './render/camera';
-import type { Solver } from './sim/sim';
+import type { Quality, Solver } from './sim/sim';
 import type { Settings } from './settings';
 
 /** A shoreline, its camera and the simulated seconds to fill before the opening picture. */
@@ -40,3 +40,16 @@ export const SCENES: Record<'inlet' | 'cove', Scene> = {
     },
   },
 };
+
+/** Leave room for incoming waves in Cove's deeper pool without increasing the particle budget. */
+export function sceneQuality(scene: keyof typeof SCENES, solver: Solver, base: Quality): Quality {
+  if (scene !== 'cove' || solver !== 'apic') {
+    return base;
+  }
+
+  // Eight particles per full cell. The 240 Hz presets need more headroom for
+  // top-ups during a surge. Keep the time step so playback can reach 120 fps.
+  const volume = base.dt < 1 / 120 ? 0.9 : 0.76;
+  const dx = Math.max(base.dx, Math.cbrt((8 * volume) / base.particles));
+  return { ...base, dx };
+}

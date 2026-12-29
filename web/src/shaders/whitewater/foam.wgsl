@@ -31,7 +31,7 @@ struct VertexOut {
 /// One corner of one sprite. `points` selects the small dots of the Particles view.
 fn sprite(vertex: u32, instance: u32, points: bool) -> VertexOut {
   let particle = whitewater[foamList[instance]];
-  let projected = project_point(particle.position); // pixel position, view depth
+  let projected = project_point(particle.position + particle.velocity * params.displayOffset); // pixel position, view depth
   let uv = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
   let isBubble = (particle.bits & 3u) == 2u;
   var out: VertexOut;

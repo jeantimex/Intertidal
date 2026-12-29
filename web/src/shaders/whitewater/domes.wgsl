@@ -92,7 +92,8 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   var out: VertexOut;
   out.position = vec4f(2, 2, 2, 1);
 
-  let particle = whitewater[domeList[instance]];
+  var particle = whitewater[domeList[instance]];
+  particle.position += particle.velocity * params.displayOffset;
   let id = whitewater_id(particle.bits);
   let projected = project_point(particle.position); // pixel position, view depth
   if (projected.z < 0.1 || any(projected.xy < vec2f(0)) || any(projected.xy >= view.resolution)) {

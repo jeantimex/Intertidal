@@ -11,6 +11,7 @@ npm run check    # regression check in headless Chrome, about a minute
 npm run check -- --preview  # exercise the loading screen and camera handoff
 npm run check -- --tiles    # compare rock refinement schedules on identical water
 npm run check -- --packed   # force the surface buffer fallback
+npm run check:inlet # check foam and bubbles on startup and at the first breaking wave
 npm run check:cove  # capture the cove and check water and foam coverage (also accepts -- --lite)
 npm run visual   # compare simulation and pictures with an earlier commit, a few minutes
 npm run bench    # compare the speed with that commit
@@ -25,7 +26,7 @@ Needs a browser with WebGPU. It starts with the adaptive solver, **Detail** Lite
 
 In **Simulation**, set **Scene** to **Cove** or open `?scene=cove` for a closer view of a wave washing across a pebble bed. **Inlet** is the original scene and remains the default. Switching scenes reloads the page and starts a fresh simulation. Cove spends longer filling the pool so foam is already present in the opening frame. Press **C** to return to the selected camera and **H** to hide the controls.
 
-The Cove screenshot check saves three frames in `node_modules/.visual/cove/`. It checks the share of the foreground covered by teal water and foam over two simulated seconds.
+The Cove screenshot check saves four pairs of Beauty and Clay frames in `node_modules/.visual/cove/` over four simulated seconds. Run `node test/cove.mjs --apic --high` to also check that the smoothed water level stays within 5 cm of the target.
 
 | Input | Action |
 |---|---|
@@ -82,5 +83,9 @@ After an intended change to the rock, store its new reference picture with `npm 
 | Medium | 12 mm | 1.9 M | 1.4 M |
 | High | 9.5 mm | 3.7 M | 2.0 M |
 | Ultra | 8 mm | 6.0 M | 2.6 M |
+
+In Cove, PIC/APIC reserves space for incoming waves by sizing cells for 0.76 m? of water (0.90 m? on High and Ultra). High uses 12.5 mm cells with the same particle limit and 240 simulation steps per simulated second, allowing 120 distinct frames per second at normal playback speed.
+
+At normal speed, all desktop presets target 120 distinct water frames per second. Between solver steps the renderer projects the liquid, foam and spray along their velocities without feeding those positions back into the simulation. Phones keep their existing update rate. Actual frame rates depend on the display, browser and GPU.
 
 The film uses 6 mm cells and about 11 M particles. The wave schedule is the film's, repeated with small variations. There is no sound.

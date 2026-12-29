@@ -183,10 +183,7 @@ export class Renderer {
     });
   }
 
-  /**
-   * Compile the pipelines for foam, bubbles, droplets and the glow around bright spots. Until this is done, pictures are
-   * drawn without them, so that a first visit does not have to wait so long.
-   */
+  /** Compile foam, bubbles, droplets and glow while the basin fills. */
   async addWhitewater(): Promise<void> {
     const { gpu } = this;
 

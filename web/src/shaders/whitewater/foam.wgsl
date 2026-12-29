@@ -5,11 +5,11 @@
  *
  * When:   while rendering. The foam texture is drawn right after the water depth, the dots after shading.
  * Input:  whitewater through foamList (compact.wgsl), depthTexture. `view` and its helpers come from view.wgsl.
- * Output of fs: red = coverage, added up over all specks; alpha = height of the tallest speck (blended with "max").
+ * Output of fs: red = total coverage; green = fine surface foam only; alpha = height of the tallest speck (blended with "max").
  */
 
 /// All whitewater particles.
-@group(0) @binding(0) var<storage, read> whitewater: array<Whitewater>;
+@group(0) @binding(3) var<storage, read> whitewater: array<Whitewater>;
 /// Indices of the foam and bubbles to draw, one per instance.
 @group(0) @binding(1) var<storage, read> foamList: array<u32>;
 /// Distance along each pixel's ray to the first visible surface, metres.
@@ -25,6 +25,7 @@ struct VertexOut {
   @location(0) uv: vec2f, // position within the sprite, -1 to 1
   @location(1) @interpolate(flat) depthAlphaHeight: vec3f, // view depth in metres, opacity, height of its tiny bubble
   @location(2) @interpolate(flat) color: vec3f, // colour of the dot in the Particles view
+  @location(3) @interpolate(flat) fine: f32, // contribution to fine surface foam
 }
 
 /// One corner of one sprite. `points` selects the small dots of the Particles view.
@@ -34,7 +35,8 @@ fn sprite(vertex: u32, instance: u32, points: bool) -> VertexOut {
   let uv = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
   let isBubble = (particle.bits & 3u) == 2u;
   var out: VertexOut;
-  let random = hash1(whitewater_id(particle.bits));
+  let id = whitewater_id(particle.bits);
+  let random = hash1(id);
 
   // Start outside the picture. Returning early then draws nothing.
   out.position = vec4f(2, 2, 2, 1);
@@ -77,6 +79,13 @@ fn sprite(vertex: u32, instance: u32, points: bool) -> VertexOut {
   // Specks fade out as the last 0.48 of their life runs down. Bubbles under water show less.
   let alpha = 0.62 * view.foamCover * min(particle.life * 2.1, 1.0) * select(1.0, 0.55, isBubble);
   out.depthAlphaHeight = vec3f(projected.z, alpha, 0.45 + 0.55 * fract(random * 57.0));
+
+  // Only independent patches of fine surface foam can support a larger cap.
+  if (COVE && !points && !isBubble) {
+    let candidate = max(dome_radius(particle.bits, particle.life), cove_bead(cove_cap_size(id), particle.life));
+    let cutoff = patch_radius(id, particle.life);
+    out.fine = 1.0 - smooth_ramp(0.55 * cutoff, cutoff, candidate);
+  }
 
   // Particles view: foam from teal (old) to mint (fresh), bubbles blue.
   out.color =
@@ -126,10 +135,11 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
 
   // Height profile of the small bubble in the middle of the wide sprite; its square root is a half sphere.
   let core = 1.0 - dot(in.uv, in.uv) * (SOFT / 1.15) * (SOFT / 1.15);
+  let coverage = 0.58 * falloff * falloff * in.depthAlphaHeight.y * seen;
   return
     vec4f(
-      0.58 * falloff * falloff * in.depthAlphaHeight.y * seen,
-      0,
+      coverage,
+      coverage * in.fine,
       0,
       sqrt(max(core, 0.0)) * in.depthAlphaHeight.z * min(in.depthAlphaHeight.y * 1.8, 1.0) * seen,
     );

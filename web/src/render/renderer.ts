@@ -209,12 +209,13 @@ export class Renderer {
     };
 
     const whitewater = [...BASE_FILES, 'records'];
+    const bubbles = [...whitewater, 'grid', 'domesize'];
     const constants = { COVE: Number(this.terrain === 'cove') };
     const sprite = { vs: 'vs', fs: 'fs', strip: true, vertexConstants: constants };
 
     const pipelines = await collect({
-      foam: gpu.render([...whitewater, 'foam'], [{ format: HDR, blend: addKeepHighest }], sprite),
-      domes: gpu.render([...whitewater, 'grid', 'domesize', 'domes'], into(HDR), {
+      foam: gpu.render([...bubbles, 'foam'], [{ format: HDR, blend: addKeepHighest }], sprite),
+      domes: gpu.render([...bubbles, 'domes'], into(HDR), {
         ...sprite,
         depth: true,
         constants,
@@ -223,20 +224,25 @@ export class Renderer {
       drops: gpu.render([...whitewater, 'drops'], [{ format: HDR, blend: over }], { ...sprite, constants }),
 
       // Blurs shrink the picture first, then smooth it along one axis at a time.
-      shrinkFoam: gpu.render(['blur'], into('r16float'), { fs: 'down' }),
-      blurFoamX: gpu.render(['blur'], into('r16float'), { constants: { AXIS: 0 } }),
-      blurFoamY: gpu.render(['blur'], into('r16float'), { constants: { AXIS: 1 } }),
+      shrinkFoam: gpu.render(['blur'], into(this.foamFormat), { fs: 'down' }),
+      blurFoamX: gpu.render(['blur'], into(this.foamFormat), { constants: { AXIS: 0 } }),
+      blurFoamY: gpu.render(['blur'], into(this.foamFormat), { constants: { AXIS: 1 } }),
       shrinkBright: gpu.render(['blur'], into(HDR), { fs: 'down', constants: { BRIGHT: 1 } }),
       blurBrightX: gpu.render(['blur'], into(HDR), { constants: { AXIS: 0 } }),
       blurBrightY: gpu.render(['blur'], into(HDR), { constants: { AXIS: 1 } }),
 
-      points: gpu.render([...whitewater, 'foam'], [{ format: HDR, blend: add }], {
+      points: gpu.render([...bubbles, 'foam'], [{ format: HDR, blend: add }], {
         vs: 'vs_points',
         fs: 'points',
         strip: true,
       }),
     });
     Object.assign(this.pipelines, pipelines);
+  }
+
+  // Cove keeps fine surface foam separate from total coverage through both blur passes.
+  private get foamFormat(): GPUTextureFormat {
+    return this.terrain === 'cove' ? 'rg16float' : 'r16float';
   }
 
   get hasWhitewater(): boolean {
@@ -283,7 +289,7 @@ export class Renderer {
       create(`rockMisc${i}`, HDR);
       create(`rockDistance${i}`, DISTANCE);
       // Scratch space for the blurs
-      create(`foamWide${i}`, 'r16float', 4);
+      create(`foamWide${i}`, this.foamFormat, 4);
       create(`bloom${i}`, HDR, 4);
     }
     create('normals', HDR); // of the water; alpha is 1 where there is any

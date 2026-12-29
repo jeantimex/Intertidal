@@ -113,19 +113,19 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   // Resolve the finest foam detail at the scale of the output.
   let foam = foam_at(uv);
   if (foam > 0.0) {
-    let radius = select(0.8, 1.25, COVE);
+    // Rotate the four taps off the pixel axes to soften subpixel cell walls evenly.
+    let axis = select(vec2f(0.8, 0), vec2f(1.33, 0.54), COVE);
+    let dx = texel * axis;
+    let dy = texel * vec2f(-axis.y, axis.x);
     let surroundings =
-      0.25 * (screen_color(uv + texel * vec2f(-radius, 0))
-        + screen_color(uv + texel * vec2f(radius, 0))
-        + screen_color(uv + texel * vec2f(0, -radius))
-        + screen_color(uv + texel * vec2f(0, radius)));
+      0.25 * (screen_color(uv - dx) + screen_color(uv + dx) + screen_color(uv - dy) + screen_color(uv + dy));
 
     // 0 at full resolution, 1 when scaled up from 75 % or less.
     let upscaling = clamp((post.resolution.x * texel.x - 1.0) * 3.0, 0.0, 1.0);
     if (COVE) {
       // Fine foam scatters light between neighbouring cells. Upscaling
       // already softens them, so reduce the effect at lower resolutions.
-      color = mix(color, surroundings, foam * mix(0.48, 0.12, upscaling));
+      color = mix(color, surroundings, foam * mix(0.68, 0.16, upscaling));
     } else {
       color =
         clamp(

@@ -39,7 +39,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     // a stretched channel can still expose water.
     let layer = mix(foamDensity, min(foamWide, 1.24), 0.43);
     let specks = smooth_ramp(0.72, 0.94, foam.a) * smooth_ramp(0.34, 0.73, foamWide);
-    opacity = max(smooth_ramp(0.56, 0.76, layer), specks) * select(0.12, 1.0, isWater);
+    opacity = max(smooth_ramp(0.71, 0.99, layer), specks) * select(0.12, 1.0, isWater);
   } else if (isNear && foamDensity > 0.02) {
     // One sheet where foam is dense. As it thins, holes open where the specks have drifted apart, and the last of it
     // is a faint film. The noise makes the edges of the holes irregular.
@@ -112,7 +112,14 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   // Close up, foam is one continuous film with round edges, and bubbles are only its texture. The film is where enough
   // soft specks add up, which joins neighbours like drops of water.
   // A dome can straddle a crest. Its overhang has no water normal to shade against.
-  let bubble = select(textureLoad(domeTexture, pixel, 0), vec4f(0), COVE && !isWater);
+  var bubble = select(textureLoad(domeTexture, pixel, 0), vec4f(0), COVE && !isWater);
+  var collar = 0.0;
+  // domes.wgsl stores the collar weight in the length of fine-cell normals.
+  if (COVE && bubble.w < 0.0) {
+    let strength = clamp(length(bubble.xyz), 1.0, 2.0);
+    collar = (strength - 1.0) * smooth_ramp(0.5, 1.7, -bubble.w);
+    bubble = vec4f(bubble.xyz / strength, bubble.w);
+  }
   let resolved = smooth_ramp(0.75, 1.7, fine_radius() / (surfaceDistance * view.pixelSize));
   let isCell = select(0.0, 1.0, bubble.w < 0.0);
 
@@ -129,7 +136,36 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   let coveSheet = COVE && inside_box(position.xy);
   if (!coveSheet) {
     sheetOpacity = mix(sheetOpacity, film, resolved);
+  } else if (isWater && bubble.w <= 0.0 && foamDensity > 0.0) {
+    // At the fringe, reveal individual bubbles and the water between them.
+    // Keep a continuous film where several layers overlap or cells are subpixel.
+    // The particle footprint grows on Lite, but individual bubbles do not.
+    let spacing = bead_spacing(params.bubbleSize) / (surfaceDistance * view.pixelSize);
+    let visible = smooth_ramp(1.85, 3.5, spacing);
+    // A ridge can be dense even at the edge. Look a few millimetres
+    // across the sheet to distinguish its exposed side from its interior.
+    let uv = fragCoord.xy / view.resolution;
+    // Span at least four texels of the quarter-resolution coverage map.
+    let dx = vec2f(max(0.004 / (surfaceDistance * view.pixelSize), 17.0), 0.0);
+    var support = foamWide;
+    if (visible > 0.0) {
+      let steps = array(dx, -dx, dx.yx, -dx.yx);
+      for (var i = 0; i < 4; i++) {
+        support =
+          min(support, textureSampleLevel(foamWideTexture, linearSampler, uv + steps[i] / view.resolution, 0.0).r);
+      }
+    }
+    // A narrow strand can still have a dense core even with open water on both sides.
+    let sparse = 1.0 - smooth_ramp(0.17, 1.27, max(support, 0.16 * foamWide));
+    let size = -bubble.w / max(spacing, 1e-6);
+    let cover = smooth_ramp(0.74, 1.36, foamDensity);
+    let slope = 1.0 - dot(bubble.xyz, -rayDirection);
+    let bead = isCell * (1.0 - smooth_ramp(0.09, 0.40, slope + max(0.0, size - 0.85) * 0.38));
+    // Between exposed bubbles leave water visible even along bright ridges.
+    let gaps = (1.0 - isCell) * visible * sparse;
+    sheetOpacity = mix(sheetOpacity * (1.0 - gaps), 0.48 * cover * bead, sparse * visible);
   }
+  sheetOpacity = max(sheetOpacity, collar);
   opacity = sheetOpacity;
 
   // The film lies nearly flat on the water. Its bubbles are clear, so light does not shade them like little white balls.
@@ -138,9 +174,9 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   foamNormal = sheetNormal;
 
   // Negative radii encode the projected size of individual fine bubbles.
-  let small = smooth_ramp(0.48, 1.6, -bubble.w);
+  let small = smooth_ramp(0.50, 1.34, -bubble.w);
   if (COVE) {
-    foamNormal = normalize(mix(sheetNormal, bubble.xyz, 0.78 * small * isCell));
+    foamNormal = normalize(mix(sheetNormal, bubble.xyz, 0.94 * small * isCell));
   }
 
   // Larger bubbles fade in between a radius of 0.8 and 4 pixels.
@@ -177,7 +213,8 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
       dome,
       sheetOpacity,
       sheetNormal,
-      foamDensity,
+      collar,
+      max(foamDensity, 2.9 * collar),
       max(bubble.w, 0.0) * surfaceDistance * view.pixelSize,
       select(resolved, small, coveSheet && isWater),
       isCell,
@@ -206,7 +243,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     }
   }
 
-  // Preserve resolved cell walls and cap reflections. Soften the unresolved film.
-  let detail = select(min(surf.foamOpacity, 1.0), surf.sheetOpacity * (1.0 - surf.dome) * (1.0 - 0.48 * small), COVE);
+  // Soften fine cell walls more than the broader reflections on caps.
+  let detail = select(min(surf.foamOpacity, 1.0), surf.sheetOpacity * (1.0 - 0.36 * surf.dome), COVE);
   return vec4f(min(color, vec3f(14)), detail);
 }

@@ -17,6 +17,11 @@ fn cove_cap_size(id: u32) -> f32 {
   return u * u * u * u * u;
 }
 
+/// Unconstrained radius before the surrounding foam limits growth.
+fn cove_bead(size: f32, life: f32) -> f32 {
+  return 0.00275 * params.bubbleSize * size * smooth_ramp(0.0, 0.55, life);
+}
+
 /// Room a foam particle takes up, as a radius in metres: that of its large bubble, or half the distance between clusters
 /// in a closed layer. On calm water foam may pile up, so there it is less. More particles in the pool each stand for less
 /// foam and sit closer.

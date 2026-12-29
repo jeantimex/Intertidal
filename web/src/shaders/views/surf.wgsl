@@ -29,7 +29,7 @@
 /// The coverage in `foamTexture` at a quarter of the size and blurred: how much foam lies around a pixel.
 @group(0) @binding(8) var foamWideTexture: texture_2d<f32>;
 
-/// From domes.wgsl: normal of a bubble. w is its radius in pixels, negative for a fine one; 0 means no bubble.
+/// From domes.wgsl: normal scaled by 1 + collar weight. w is radius in pixels, negative for fine bubbles, 0 for none.
 @group(0) @binding(10) var domeTexture: texture_2d<f32>;
 
 /// From volume.wgsl, a coarse 3D grid: r is the amount of bubbles in the water, g how wet the rock is (0 to 1).
@@ -82,6 +82,8 @@ struct Surf {
   sheetOpacity: f32,
   /// Normal of the fine foam alone.
   sheetNormal: vec3f,
+  /// Coverage of the fine bubbles packed against a larger cap.
+  collar: f32,
   /// Foam piled up along the ray: the coverage of all specks added up. It can exceed 1.
   foamDensity: f32,
   /// Radius of that larger bubble in metres, 0 without one.

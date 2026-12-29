@@ -46,41 +46,53 @@ fn cove_foam(s: Surf, water: vec3f, thickness: f32, sunVisibility: f32) -> vec3f
   // A thin film transmits the water colour. Stacked layers and oblique
   // views increase the distance light travels through the foam.
   let density = mix(s.foamDensity, s.foamWide, 0.72);
-  let grazing = 1.0 - smooth_ramp(0.08, 0.52, -dot(n, s.rayDirection));
+  // A steep film edge catches light but does not add a layer of bubbles.
+  let grazing = 1.0 - smooth_ramp(0.08, 0.52, -dot(s.normal, s.rayDirection));
   // A coarser grid spreads a patch over more pixels, lowering peak density.
   let coarse = smooth_ramp(0.012, 0.020, params.dx);
   let layers = smooth_ramp(0.82, 4.50, density * (1.0 + 0.46 * grazing) * (1.0 + 0.14 * coarse));
   // Thin patches transmit the blue-green water. Deep foam scatters
   // enough light to wash out most of the water tint.
-  let film = mix(0.218 + 0.15 * coarse, 0.82, layers) * (0.95 + 0.05 * s.cellHeight);
+  let film = mix(0.28 + 0.11 * coarse, 0.75, layers) * (0.95 + 0.05 * s.cellHeight);
   let foamAlpha = s.sheetOpacity * film;
   // In rock shadow the thin film picks up less scattered sunlight.
   let exposure = mix(0.68, 1.0, sunVisibility);
-  let light = foam_light(n, sunVisibility) * (0.86 * exposure + 0.92 * grazing + 0.23 * layers);
+  let light = foam_light(n, sunVisibility) * (0.86 * exposure + mix(0.44, 0.92, layers) * grazing + 0.23 * layers);
   let tint = mix(vec3f(0.96, 0.98, 1.03), vec3f(1.10, 1.0, 0.96), smooth_ramp(0.0, 0.75, layers));
   let foamColor = foam_tint(0.40 + 0.91 * thickness) * tint * light;
-  // Keep the light and dark sides of a cell distinct until it falls below a pixel.
-  let wallLight = smooth_ramp(0.02, 0.32, s.rim);
-  let relief = s.resolved * (1.0 - 0.55 * grazing);
-  let fine = mix(1.0, 0.69 + 0.63 * wallLight + 0.42 * s.bump, relief);
-  let body = mix(water, foamColor * fine, foamAlpha);
-  var color = body * foam_contact(s);
+  // A fine bubble shows the darker layer underneath through its centre.
+  // The longer path along the wall scatters light back towards the eye.
+  let facing = clamp(dot(s.foamNormal, -s.rayDirection), 0.0, 1.0);
+  let edgeCell = 1.0 - smooth_ramp(0.34, 0.90, facing);
+  let arcCell = smooth_ramp(-0.36, 0.68, dot(s.foamNormal, view.up));
+  let wallLight = 0.43 + 0.095 * layers + edgeCell * (0.50 + 1.95 * arcCell);
+  let ambient = view.foamTint * ambient_light(s.normal);
+  let cellColor = ambient * vec3f(0.84, 0.75, 0.76) * wallLight * exposure;
+  let body = mix(water, foamColor, foamAlpha);
+  let cells = mix(water, cellColor, (0.56 + 0.37 * layers) * s.sheetOpacity);
+  // Keep the walls visible against deep foam and where they meet a large cap.
+  let contrast = mix(0.61, 0.92, layers) + 0.08 * s.collar;
+  var color = mix(body, cells, contrast * s.resolved) * foam_contact(s);
   if (s.dome > 0.0) {
-    let facing = clamp(dot(s.foamNormal, -s.rayDirection), 0.0, 1.0);
     // The middle of a cap looks through to the water. Along its edge
     // the longer path through the film restores some of the foam colour.
-    let edge = 1.0 - smooth_ramp(0.14, 0.75, facing);
+    let edge = 1.0 - smooth_ramp(0.16, 0.69, facing);
     let large = smooth_ramp(0.00085, 0.00185, s.bubbleRadius);
     let scatter = mix(0.13, 0.52, layers) + 0.10 * large;
     let wall = mix(scatter, 0.75, edge);
-    let through = mix(water, foamColor, foamAlpha * wall);
+    // The film below the cap diffuses the transmitted colour.
+    let backing = mix(water, ambient * 0.180, s.sheetOpacity * 0.95);
+    let diffuse = mix(foamColor, ambient * 0.80, 0.90);
+    // The foot of the cap picks up scattered light from the surrounding cells.
+    let foot = 1.0 - smooth_ramp(dome_sink(), 0.77, dot(s.foamNormal, s.normal));
+    let through = mix(backing, diffuse, foamAlpha * (wall * 0.19 + 0.26 * foot * facing));
     let rim = schlick(facing, 0.02);
     let reflected = reflect(s.rayDirection, s.foamNormal);
-    let sky = sky_color(reflected);
-    let glint = pow(max(dot(reflected, view.sunDirection), 0.0), 24.0);
-    let arc = max(dot(s.foamNormal, normalize(view.up - view.right * 0.52)), 0.0);
-    let shell = mix(through, sky, rim) + foamColor * (0.82 * edge * pow(arc, 6.0));
-    color = mix(color, shell + view.sunColor * (glint * sunVisibility * 0.026), s.dome);
+    // Reflect diffuse sky only. A direct solar reflection repeats a bright dot on every cap.
+    let sky = ambient_light(reflected);
+    let arc = max(dot(s.foamNormal, normalize(view.up - view.right * 0.24)), 0.0);
+    let shell = mix(through, sky, rim) + foamColor * (1.53 * edge * arc * arc);
+    color = mix(color, shell, s.dome);
   }
   return color;
 }

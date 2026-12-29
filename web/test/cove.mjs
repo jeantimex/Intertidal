@@ -13,16 +13,18 @@ const detail = process.argv.includes('--lite') ? 'lite' : 'medium';
 // foam dynamics from the same starting particles across solver edits. Use
 // --refresh after changing the simulation or its buffer layout.
 const replay = process.argv.includes('--replay');
-const locked = replay || process.argv.includes('--locked') || process.argv.includes('--refresh');
+// --close reuses the same particle state for a macro view of the bubble walls.
+const closeUp = process.argv.includes('--close');
+const locked = closeUp || replay || process.argv.includes('--locked') || process.argv.includes('--refresh');
 const solver = ['sph', 'apic'].find((name) => process.argv.includes('--' + name));
 const prefix = solver ? detail + '-' + solver : detail;
-const width = 1280;
-const height = 720;
+const width = closeUp ? 1888 : 1280;
+const height = closeUp ? 918 : 720;
 
 // In black Clay, a bright core wider than a pixel marks a visible cap.
 // Check for a collar of foam seven pixels out on all sides at 720p.
 function capCoverage(clay) {
-  const reach = 7;
+  const reach = Math.round((7 * height) / 720);
   const neighbors = [4, -4, 4 * width, -4 * width];
   const collar = neighbors.map((offset) => offset * reach);
   let cores = 0;
@@ -98,11 +100,14 @@ try {
     await page.evaluate((state) => loadState('frame', state), clock);
     session.blocks.clear();
   }
+  if (closeUp) {
+    await page.evaluate(() => placeCamera({ distance: 0.42, pitch: 0.54, yaw: 0, target: [1.07, 0.846, 0.34] }));
+  }
   const metrics = [];
   const times = replay ? [0.5, 1, 1.5] : locked ? [0] : [0, 1, 2, 4];
   let previous = 0;
   for (const time of times) {
-    const name = prefix + '-' + (replay ? 'replay-' + time : locked ? 'locked' : time);
+    const name = prefix + (closeUp ? '-close-' : '-') + (replay ? 'replay-' + time : locked ? 'locked' : time);
     await page.evaluate(
       async ([label, advance]) => {
         app.setMode(0);

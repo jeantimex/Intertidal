@@ -4,6 +4,7 @@
  * When:   once per drawn frame, on listed blocks, after splat.wgsl and blocks.wgsl.
  * Input:  densitySums, fillLevels, solidDistance. Output: surfaceDensity, not yet smoothed.
  * Two repairs happen here: next to rock the density is raised, and deep water is filled in from the solver's grid.
+ * With low waves the calm sea takes the place of the particles (calmsea.wgsl).
  */
 
 /// Sums of the splats as integers, 4096 = the peak of one particle (splat.wgsl).
@@ -14,6 +15,11 @@
 @group(0) @binding(3) var<storage, read> solidDistance: array<f32>;
 /// The result, one value per voxel, x fastest.
 @group(0) @binding(4) var<storage, read_write> surfaceDensity: array<f32>;
+/// Height of the calm sea, see calmsea.wgsl.
+@group(0) @binding(5) var<storage, read> calmSea: array<vec4f>;
+
+/// Voxels over which the density of the calm sea falls from 1 to 0. Wide enough for normals to see only the slope.
+const CALM_FALLOFF = 8.0;
 
 /// Interpolate a solver grid between its eight nearest values. `field` 0 is the fill level, 1 the distance to rock.
 /// `position` is in solver cells.
@@ -70,5 +76,17 @@ fn main(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_id) l
   }
 
   // Particles in full cells are not splatted, to save time. There the fill level says that this is water.
-  surfaceDensity[index] = clamp(max(density, smooth_ramp(0.84, 0.95, fill)), 0.0, 1.0);
+  density = clamp(max(density, smooth_ramp(0.84, 0.95, fill)), 0.0, 1.0);
+
+  // A calm sea. Its density falls evenly with height, and crosses the drawn level of 0.36 (water.wgsl) at the surface.
+  if (params.calmShare > 0.0) {
+    let place = (vec3f(voxel) + 0.5) * params.voxel;
+    var calm = select(0.0, 1.0, place.z < SEA_LEVEL);
+    if (abs(place.z - SEA_LEVEL) < 0.12) {
+      let height = calm_height(place.xy, params.displayOffset);
+      calm = clamp(0.36 + (height - place.z) / (CALM_FALLOFF * params.voxel), 0.0, 1.0);
+    }
+    density = mix(density, calm, params.calmShare);
+  }
+  surfaceDensity[index] = density;
 }

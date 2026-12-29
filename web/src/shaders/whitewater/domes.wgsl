@@ -30,6 +30,8 @@
 /// Smoothed coverage of the visible film, including gaps between patches.
 @group(0) @binding(5) var foamWideTexture: texture_2d<f32>;
 @group(0) @binding(6) var normalTexture: texture_2d<f32>;
+/// Height of the calm sea, see calmsea.wgsl.
+@group(0) @binding(7) var<storage, read> calmSea: array<vec4f>;
 
 /// Distance from the middle of a cluster to its edge, in radii of a bubble of average size.
 const CLUSTER_REACH = 3.9;
@@ -93,7 +95,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   out.position = vec4f(2, 2, 2, 1);
 
   var particle = whitewater[domeList[instance]];
-  particle.position += particle.velocity * params.displayOffset;
+  particle.position = seat_on_calm_sea(particle.position + particle.velocity * params.displayOffset, false);
   let id = whitewater_id(particle.bits);
   let projected = project_point(particle.position); // pixel position, view depth
   if (projected.z < 0.1 || any(projected.xy < vec2f(0)) || any(projected.xy >= view.resolution)) {

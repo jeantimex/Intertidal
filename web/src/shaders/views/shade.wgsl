@@ -71,6 +71,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
         )
           * smooth_ramp(-0.05, 0.35, fbm(p * 0.6 + 20.0, 3))
           * smooth_ramp(-0.3, 0.3, noise(position * 180.0))
+          * smooth_ramp(0.0, 0.6, 1.0 - params.calm) // none drifts in without waves, as in emit.wgsl
           * 0.9,
       );
   }

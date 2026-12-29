@@ -97,6 +97,11 @@ struct Params {
   usualParticles: f32,
   /// Seconds ahead of the solver for this picture only. Zero during physics.
   displayOffset: f32,
+  /// How much of the drawn surface comes from the map of a calm sea (calmsea.wgsl) instead of the particles: 1 with the
+  /// lowest waves, 0 with normal ones.
+  calmShare: f32,
+  /// Length in seconds of a substep of that map.
+  seaStep: f32,
 }
 
 /// Size of the simulated box in metres. Keep in step with DOMAIN in sim.ts.

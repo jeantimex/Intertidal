@@ -216,7 +216,16 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   } else if (kind == 1u) {
     // --- Foam: drifts on the surface ---
 
-    let flow = sample_velocity(particle.position, particle.velocity);
+    // Foam that big waves have left high on the rocks dries up once the sea is calm.
+    particle.life -= longDt * params.calmShare * smooth_ramp(0.03, 0.06, abs(particle.position.z - SEA_LEVEL));
+
+    var flow = sample_velocity(particle.position, particle.velocity);
+    // On a calm sea the water under the foam still jostles. Foam follows only what lasts longer than half a second.
+    if (previousKind == 1u) {
+      flow = vec3f(mix(flow.xy, particle.velocity.xy, params.calmShare * exp(-longDt / 0.5)), flow.z);
+      // Without waves nothing carries it any more.
+      flow = vec3f(flow.xy * mix(1.0, smooth_ramp(0.0, 0.05, params.swell.z), params.calmShare), flow.z);
+    }
 
     // Spray that has just landed leaves only a brief speck of foam.
     if (previousKind == 0u) {

@@ -21,6 +21,7 @@
  */
 
 import { Gpu, linear, type Kernel, type Resources } from '../core/gpu';
+import { smoothstep } from '../core/math';
 import { motionBlock, settings } from '../settings';
 import { START_TIME, writeWaves } from './waves';
 
@@ -102,6 +103,20 @@ const SOUND_PER_SUBSTEP = 0.6;
 /** SPH: time step in seconds on High and Ultra. */
 const SPH_SHORTEST_STEP = 1 / 120;
 
+/**
+ * Wave sizes between which the drawn surface changes over from the map of a calm sea (calmsea.wgsl) to the particles.
+ * Below the first, waves are lower than the noise of the particles.
+ */
+const CALM_SIZES = [0.2, 0.6] as const;
+/** Seconds in which that change happens after the wave size was changed: a splash must not freeze in the air. */
+const CALM_TIME = 1.2;
+/** Seconds in which the waves follow the slider. At once would jolt the water at the open edges. */
+const WAVE_TIME = 0.5;
+/** Way of the fastest wave on that map per substep, in cells. Above 0.7 it would become unstable. */
+const CALM_COURANT = 0.6;
+/** Speed of that wave in m/s: sqrt(9.81 * REACH) in calmsea.wgsl. */
+const CALM_WAVE_SPEED = 1.085;
+
 /** Edge in metres of a cell of the flat map on which foam is counted. */
 const FOAM_MAP_CELL = 0.006;
 
@@ -136,6 +151,8 @@ const PARAM_FOAM_LIFE = 164;
 const PARAM_SUBSTEP = 175;
 const PARAM_USUAL_PARTICLES = 176;
 const PARAM_DISPLAY_OFFSET = 177;
+const PARAM_CALM_SHARE = 178;
+const PARAM_SEA_STEP = 179;
 
 /** Compiles kernels from shader files, joined with those that all of them need. */
 const compilerFor =
@@ -148,6 +165,15 @@ const collect = async (pending: Record<string, Promise<Kernel>>): Promise<Kernel
   Object.fromEntries(
     await Promise.all(Object.entries(pending).map(async ([name, kernel]) => [name, await kernel] as const)),
   );
+
+/** Move towards a target, most of the way within `time` seconds, and arrive in the end. */
+const approach = (value: number, target: number, dt: number, time: number) => {
+  const next = target + (value - target) * Math.exp(-dt / time);
+  return Math.abs(next - target) < 1e-3 ? target : next;
+};
+
+/** How much of the surface the calm sea takes over at this wave size, 0 to 1. */
+const calmShareAt = (size: number) => 1 - smoothstep(CALM_SIZES[0], CALM_SIZES[1], size);
 
 /** Number of cells in a grid. */
 const cellCount = (size: readonly number[]) => size.reduce((product, n) => product * n, 1);
@@ -186,7 +212,7 @@ export class OpenSea {
   advance(seconds: number) {
     this.time += seconds;
     this.data[PARAM_TIME] = this.time;
-    writeWaves(this.data, this.time, settings.motion.waves * WAVE_GAIN[this.solver], settings.emission.amount);
+    writeWaves(this.data, this.time, settings.motion.waves, WAVE_GAIN[this.solver], settings.emission.amount);
     this.gpu.device.queue.writeBuffer(this.params, 0, this.data);
   }
 
@@ -226,6 +252,13 @@ export class Sim {
   steps = 0;
   /** What the pointer does to the water: where it is, how fast it moves, and how strongly it pulls the water along. */
   stir = { position: [0, 0, 0], velocity: [0, 0, 0], strength: 0 };
+
+  /** Size of the waves now. It follows the slider. */
+  private waveSize = settings.motion.waves;
+  /** How much of the drawn surface comes from the map of a calm sea. */
+  private calmShare = calmShareAt(this.waveSize);
+  /** The map holds the waves of the last step. While the calm sea is not needed it is left alone. */
+  private calmSeaRuns = false;
 
   /** Bins of the particle sort: one per block of 4³ cells, and a last one for unused particles. */
   private readonly binCount: number;
@@ -410,6 +443,9 @@ export class Sim {
     this.createBuffer('densitySums', voxels * 4);
     this.createBuffer('surfaceDensity', voxels * 4);
     this.createBuffer('surfaceScratch', voxels * 4);
+    // Height and motion of a calm sea. Two maps take turns.
+    this.createBuffer('calmSea', this.gridSize[0] * this.gridSize[1] * 16);
+    this.createBuffer('calmSeaNext', this.gridSize[0] * this.gridSize[1] * 16);
     if (!this.gpu.directSurface) {
       this.createBuffer('packedSurface', voxels * 2); // two half floats per word for the texture copy
     }
@@ -503,6 +539,7 @@ export class Sim {
       listTiles: compile(['tiles']),
       fillLevels: compile(['tile', 'fill']),
       waterLevel: compile(['waves', 'level']),
+      calmSea: compile(['waves', 'calmsea']),
 
       // Wetness, and later bubbles
       volume: compile(['volume']),
@@ -515,7 +552,7 @@ export class Sim {
     const smoothing = ['block', gpu.directSurface ? 'surfstore' : 'surfpack', 'surfblur'];
     return collect({
       listBlocks: compile(['blocks']),
-      resolve: compile(['block', 'resolve']),
+      resolve: compile(['block', 'calmheight', 'resolve']),
       smoothSurface: compile(smoothing, 'blur'),
       storeSurface: compile(smoothing, 'blur_and_store'),
       occupancy: compile(['occupancy']),
@@ -655,13 +692,15 @@ export class Sim {
   /** Send the parameter block: waves at the current time, panel settings, step index and pointer. */
   private upload(displayOffset = 0): void {
     const { position, velocity, strength } = this.stir;
-    writeWaves(this.paramFloats, this.time, settings.motion.waves * WAVE_GAIN[this.solver], settings.emission.amount);
+    writeWaves(this.paramFloats, this.time, this.waveSize, WAVE_GAIN[this.solver], settings.emission.amount);
     this.paramFloats.set(motionBlock(settings), PARAM_SETTINGS);
     this.paramFloats[PARAM_FOAM_LIFE]! *= FOAM_LIFE[this.solver];
     this.paramFloats[PARAM_SUBSTEP] = this.quality.dt / this.substeps;
     this.paramInts[PARAM_STEP_INDEX] = this.steps;
     this.paramFloats[PARAM_TIME] = this.time;
     this.paramFloats[PARAM_DISPLAY_OFFSET] = displayOffset;
+    this.paramFloats[PARAM_CALM_SHARE] = this.calmShare;
+    this.paramFloats[PARAM_SEA_STEP] = this.quality.dt / this.calmSubsteps;
     this.paramFloats.set([...position, STIR_RADIUS, ...velocity, strength], PARAM_POINTER);
     this.gpu.device.queue.writeBuffer(this.resources.params as GPUBuffer, 0, this.paramBytes);
   }
@@ -679,6 +718,9 @@ export class Sim {
   reset(): void {
     this.time = START_TIME;
     this.steps = 0;
+    this.waveSize = settings.motion.waves;
+    this.calmShare = calmShareAt(this.waveSize);
+    this.calmSeaRuns = false;
     this.upload();
 
     const encoder = this.gpu.device.createCommandEncoder();
@@ -911,14 +953,50 @@ export class Sim {
     pass.end();
   }
 
+  /** Substeps of the calm sea per step. */
+  private get calmSubsteps(): number {
+    const { dx, dt } = this.quality;
+    return Math.ceil((CALM_WAVE_SPEED * dt) / (CALM_COURANT * dx));
+  }
+
+  /** Let the waves follow the slider, and decide how much of the calm sea shows. */
+  private followWaveSize(): void {
+    const { dt } = this.quality;
+    this.waveSize = approach(this.waveSize, settings.motion.waves, dt, WAVE_TIME);
+    this.calmShare = approach(this.calmShare, calmShareAt(this.waveSize), dt, CALM_TIME);
+  }
+
+  /** Move the waves of the calm sea. With normal waves there is nothing to do. */
+  private stepCalmSea(encoder: GPUCommandEncoder): void {
+    const { gpu, kernels, resources, gridSize } = this;
+    if (this.calmShare === 0) {
+      this.calmSeaRuns = false;
+      return;
+    }
+    const isFirst = !this.calmSeaRuns;
+    if (isFirst) {
+      // Zeros tell the kernel to begin with flat water, and to look for rock.
+      encoder.clearBuffer(resources.calmSea as GPUBuffer);
+      this.calmSeaRuns = true;
+    }
+    const pass = encoder.beginComputePass();
+    for (let i = isFirst ? -1 : 0; i < this.calmSubsteps; i++) {
+      gpu.run(pass, kernels.calmSea!, resources, [gridSize[0], gridSize[1]]);
+      [resources.calmSea, resources.calmSeaNext] = [resources.calmSeaNext!, resources.calmSea!];
+    }
+    pass.end();
+  }
+
   /** Advance the simulation by one time step. */
   step(timestampWrites?: GPUComputePassTimestampWrites): void {
     const { gpu, kernels, resources, foamMapSize } = this;
     const allParticles = linear(this.maxParticles);
     const allWhitewater = linear(this.maxWhitewater);
 
+    this.followWaveSize();
     this.upload();
     const encoder = gpu.device.createCommandEncoder();
+    this.stepCalmSea(encoder);
     const sph = this.solver === 'sph';
     if (!sph && this.steps % SORT_EVERY === 0) {
       this.sort(encoder);

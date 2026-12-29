@@ -234,7 +234,7 @@ export class Renderer {
     };
 
     const whitewater = [...BASE_FILES, 'records'];
-    const bubbles = [...whitewater, 'grid', 'domesize'];
+    const bubbles = [...whitewater, 'grid', 'domesize', 'calmheight'];
     const constants = { COVE: Number(this.terrain === 'cove') };
     const sprite = { vs: 'vs', fs: 'fs', strip: true, vertexConstants: constants };
 

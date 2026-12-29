@@ -12,6 +12,8 @@
 @group(0) @binding(3) var<storage, read> whitewater: array<Whitewater>;
 /// Indices of the foam and bubbles to draw, one per instance.
 @group(0) @binding(1) var<storage, read> foamList: array<u32>;
+/// Height of the calm sea, see calmsea.wgsl.
+@group(0) @binding(4) var<storage, read> calmSea: array<vec4f>;
 /// Distance along each pixel's ray to the first visible surface, metres.
 @group(0) @binding(2) var depthTexture: texture_2d<f32>;
 
@@ -31,9 +33,10 @@ struct VertexOut {
 /// One corner of one sprite. `points` selects the small dots of the Particles view.
 fn sprite(vertex: u32, instance: u32, points: bool) -> VertexOut {
   let particle = whitewater[foamList[instance]];
-  let projected = project_point(particle.position + particle.velocity * params.displayOffset); // pixel position, view depth
-  let uv = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
   let isBubble = (particle.bits & 3u) == 2u;
+  let place = seat_on_calm_sea(particle.position + particle.velocity * params.displayOffset, isBubble);
+  let projected = project_point(place); // pixel position, view depth
+  let uv = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
   var out: VertexOut;
   let id = whitewater_id(particle.bits);
   let random = hash1(id);

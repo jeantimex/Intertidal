@@ -185,6 +185,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     (!COVE_FOAM
       && params.calm > 0.0
       && fill < 0.6
+      && particle.position.z < SEA_LEVEL + mix(1.0, 0.05, params.calmShare) // not from puddles on the rock
       && r.x < NET_RATE
         * smooth_ramp(0.0, 0.1, waves)
         * params.calm
@@ -232,7 +233,9 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // Water that slams into rock or other water traps air as well, and at once: it is squeezed first and tumbles only
   // later. Without this, the first waves would hit the rock and leave no foam.
   let slam = 3.5 * length(squeeze) * toMedium;
-  let churn = CHURN_GAIN * max(vorticity, slam);
+  // On a calm sea the particles still jostle a little, but no air gets in.
+  let quiet = params.calmShare * smooth_ramp(0.3, 0.0, params.swell.z);
+  let churn = CHURN_GAIN * max(vorticity, slam) * (1.0 - quiet);
 
   // A folding crest can leave a film without throwing spray. The previous
   // step's density limits replenishment where the surface is already covered.

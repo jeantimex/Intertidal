@@ -8,7 +8,7 @@
  * that is the same for every pixel, such as the colour of the sun at a given height, is done here once per frame.
  */
 
-import { clamp, DEGREE } from './core/math';
+import { clamp, DEGREE, smoothstep } from './core/math';
 
 export const DEFAULTS = {
   water: { color: '#1a8d9a', transparency: 1, ripples: 1, reflections: 1, caustics: 0 },
@@ -21,12 +21,6 @@ export const DEFAULTS = {
 };
 export type Settings = typeof DEFAULTS;
 export const settings: Settings = structuredClone(DEFAULTS);
-
-/** Smooth ramp from 0 at `low` to 1 at `high`. */
-const smoothstep = (low: number, high: number, value: number) => {
-  const t = clamp((value - low) / (high - low), 0, 1);
-  return t * t * (3 - 2 * t);
-};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Colour of water and foam
@@ -56,7 +50,7 @@ const SCATTER = [0.03, 0.31, 0.335];
 const ABSORB = [17.0, 7.0, 6.2];
 
 /** Look of water and foam, laid out like the part of `View` in view.wgsl that starts at `scatter`. */
-export function lookBlock({ water, foam, bubbles }: Settings): number[] {
+export function lookBlock({ water, foam, bubbles, motion }: Settings): number[] {
   // Deep water shows scattered light over absorption, so the picked colour scales that quotient. Absorption also shifts
   // a little, away from the picked colour, so rock seen through the water takes on the same tint.
   const picked = colorRatio(water.color, DEFAULTS.water.color);
@@ -80,7 +74,8 @@ export function lookBlock({ water, foam, bubbles }: Settings): number[] {
 
   return [
     ...scatter,
-    water.ripples,
+    // Ripples come from the wind, and so do waves: without waves the water is a mirror.
+    water.ripples * Math.min(1, motion.waves / 0.5),
     ...absorb,
     water.reflections,
     ...colorRatio(foam.color, DEFAULTS.foam.color),

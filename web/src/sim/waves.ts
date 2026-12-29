@@ -29,6 +29,9 @@ const PERIOD = 9.4;
 /** The simulation starts here, shortly before the first surge. */
 export const START_TIME = -2;
 
+/** Below this wave size, surges shrink faster than the other waves. */
+const CALM_SURGES = 0.4;
+
 const GRAVITY = 9.81;
 const MAX_SURGES = 8;
 const CHOP_WAVES = 12;
@@ -69,10 +72,15 @@ const CHOP = Array.from({ length: CHOP_WAVES }, (_, i) => {
  * Fill the wave part of the parameter block.
  * @param params the block, seen as floats
  * @param time   simulated time in seconds
- * @param size   factor on all wave heights
+ * @param waves  wave size set in the panel, 1 is normal
+ * @param gain   further factor on all wave heights
  * @param foam   factor on the amount of whitewater; it shares a vector with the swell
  */
-export function writeWaves(params: Float32Array, time: number, size: number, foam: number): void {
+export function writeWaves(params: Float32Array, time: number, waves: number, gain: number, foam: number): void {
+  const size = waves * gain;
+  // A gentle sea has no sudden surges, only its swell. They fade in up to CALM_SURGES.
+  const surgeSize = size * Math.min(waves / CALM_SURGES, 1);
+
   // Phases stay small, because the GPU has only single precision and large angles would make the waves jitter.
   const fullTurn = 2 * Math.PI;
   params.set([(time * 5.1 + 0.6) % fullTurn, (time * 8.3) % fullTurn, size, foam], PARAM_SWELL);
@@ -93,7 +101,7 @@ export function writeWaves(params: Float32Array, time: number, size: number, foa
       }
       // Use the original schedule for the first set. Later sets vary by up to 12 %.
       const variation = set ? 0.88 + 0.24 * Math.abs(Math.sin(set * 12.9 + i * 4.1)) : 1;
-      params.set([since, height * size * variation, duration, 0], PARAM_SURGE + 4 * used++);
+      params.set([since, height * surgeSize * variation, duration, 0], PARAM_SURGE + 4 * used++);
     });
   }
 

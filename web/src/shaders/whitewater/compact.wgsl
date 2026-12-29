@@ -94,7 +94,13 @@ fn liquid(@builtin(global_invocation_id) invocation: vec3u) {
     );
 
   // 1 when nothing is around, falling to 0 at a density of 0.2.
-  let clearance = 1.0 - smooth_ramp(0.05, 0.20, nearby);
+  var clearance = 1.0 - smooth_ramp(0.05, 0.20, nearby);
+
+  // The particles of a calm sea can lie a little above the surface that is drawn, and those left in hollows of the rock
+  // never quite come to rest. Only a real splash gets higher and moves faster, and without waves there is none.
+  let height = particle.position.z - SEA_LEVEL;
+  let splash = smooth_ramp(0.03, 0.06, height) * smooth_ramp(0.3, 0.8, length(motions[index].velocity));
+  clearance *= mix(1.0, splash * smooth_ramp(0.0, 0.05, params.swell.z), params.calmShare);
   if (clearance <= 0.02) {
     return;
   }

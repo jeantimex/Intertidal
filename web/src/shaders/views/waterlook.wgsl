@@ -177,7 +177,7 @@ fn shade_water(
     behindFactor = 0.85 * exp(-view.absorb * max(surfacePoint.z - pathEnd.z, 0.0) * 0.8);
     if (!COVE) {
       let r = ripples(pathEnd.xy * 0.8 + vec2f(3, 1), view.time);
-      behindFactor *= 1.0 + 3.5 * max(0.10 - abs(r.x + r.y), -0.1);
+      behindFactor *= 1.0 + 3.5 * max(0.10 - abs(r.x + r.y), -0.1) * min(view.rippleStrength, 1.0);
     }
   }
 

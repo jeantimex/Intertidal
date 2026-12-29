@@ -1,12 +1,8 @@
-# dependencies and builds
+# Web dependencies and build output
 node_modules/
 dist/
-target/
-# simulation caches and renders (tens of GB)
-cache*/
-out/
-# third-party reference material, and videos anywhere
-reference/
+
+# Local video captures
 *.mp4
 *.mov
 *.webm

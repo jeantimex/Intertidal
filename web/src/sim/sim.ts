@@ -17,7 +17,7 @@
  * `surface()` runs once per picture instead of once per step. It turns the particles into the smooth surface and the
  * lists of droplets, foam specks and bubbles that the renderer draws.
  *
- * The README explains the method; the shaders in `shaders/solver`, `shaders/sph`, `shaders/whitewater` and `shaders/surface` hold it.
+ * The guides in docs/ explain the method; the shaders in `shaders/solver`, `shaders/sph`, `shaders/whitewater` and `shaders/surface` hold it.
  */
 
 import { Gpu, linear, type Kernel, type Resources } from '../core/gpu';
@@ -37,7 +37,7 @@ export interface Quality {
   /** Edge of a grid cell in metres. */
   dx: number;
   /**
-   * Time step in seconds. Chosen so that a 60 Hz display at the film's half speed gets a whole number of steps. On Lite, it
+   * Time step in seconds. Chosen so that a 60 Hz display at normal playback speed gets a whole number of steps. On Lite, it
    * gets one in every second frame.
    */
   dt: number;
@@ -68,7 +68,7 @@ export const SOLVERS = ['apic', 'adaptive', 'sph'] as const;
 export type Solver = (typeof SOLVERS)[number];
 
 /**
- * The real-time grid is coarser than the film's and damps waves more. Slightly larger waves make up for it. The value
+ * Slightly larger waves compensate for numerical damping on the grid. The value
  * for SPH was found by trying: with it, a surge moves as much water and leaves as much foam as with the grid solver.
  */
 const WAVE_GAIN = { apic: 1.25, adaptive: 1.45, sph: 1.6 } satisfies Record<Solver, number>;

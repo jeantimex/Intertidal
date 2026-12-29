@@ -1,5 +1,5 @@
 /*
- * The incoming sea. It matches rust/src/waves.rs, which was tuned for the film.
+ * The incoming sea.
  *
  * Three kinds of waves add up:
  *   swell    two slow sine waves that never stop
@@ -91,7 +91,7 @@ export function writeWaves(params: Float32Array, time: number, size: number, foa
       if (since < -2.6 || since > 2.6 || used >= MAX_SURGES) {
         return;
       }
-      // The first set is exactly the filmed one. Later ones differ by up to 12 %.
+      // Use the original schedule for the first set. Later sets vary by up to 12 %.
       const variation = set ? 0.88 + 0.24 * Math.abs(Math.sin(set * 12.9 + i * 4.1)) : 1;
       params.set([since, height * size * variation, duration, 0], PARAM_SURGE + 4 * used++);
     });

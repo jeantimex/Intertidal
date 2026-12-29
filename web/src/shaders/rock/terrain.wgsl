@@ -1,6 +1,5 @@
 /*
- * The shape of the basalt inlet, as a formula. Ported from rust/src/terrain.rs, without its loose flake and with
- * broader ledges.
+ * The shape of the basalt inlet and its broad ledges.
  *
  * It works in two levels:
  *   - `rock_field` is the large shape with its lumps and ledges. bake.wgsl evaluates it once per voxel and stores it.

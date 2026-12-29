@@ -5,7 +5,7 @@
  *
  * Grid layout. The solver grid has gridSize cells of edge dx. A cell (i, j, k) lives at index
  *     (j * nx + i) * nz + k
- * so the cells of one vertical column sit next to each other in memory, as in the Rust solver. Hence the strides to
+ * so the cells of one vertical column sit next to each other in memory. Hence the strides to
  * the next cell are nz along x, nx * nz along y and 1 along z.
  *
  * Units are metres, seconds and radians. z points up.

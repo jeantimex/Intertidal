@@ -16,6 +16,7 @@ import { Camera } from './render/camera';
 import { Census, type Counts } from './sim/census';
 import { Gpu } from './core/gpu';
 import { MODES, Renderer } from './render/renderer';
+import { boxOf } from './render/rock';
 import { OpenSea, QUALITY, Sim, SOLVERS, type Kernels, type QualityName, type Solver } from './sim/sim';
 import { Pace, waterFrame } from './core/pace';
 import { Timer } from './core/timer';
@@ -97,7 +98,8 @@ async function main(): Promise<void> {
   // left out.
 
   const query = new URLSearchParams(location.search);
-  const scene = query.get('scene') === 'cove' ? 'cove' : 'inlet';
+  const requestedScene = query.get('scene') ?? '';
+  const scene = Object.hasOwn(SCENES, requestedScene) ? (requestedScene as keyof typeof SCENES) : 'inlet';
   const preset = SCENES[scene];
   preset.tune?.(settings);
   const diagnostics = query.get('stats') === '1';
@@ -130,7 +132,7 @@ async function main(): Promise<void> {
   const census = new Census(gpu);
   // Both queue their shaders here and are waited for only where they are needed.
   const renderer = new Renderer(gpu, format, preset.terrain);
-  const compilingSim = Sim.compile(gpu);
+  const compilingSim = Sim.compile(gpu, boxOf(preset.terrain));
   /** Shaders of each solver, from the moment it is first chosen. */
   const compilingSolvers: Partial<Record<Solver, Promise<Kernels>>> = {};
   // The first impact happens during warmup. Queue whitewater with the liquid
@@ -196,10 +198,7 @@ async function main(): Promise<void> {
         sim.step();
       }
       if (!preparing) {
-        showLoading(
-          scene === 'cove' ? 'Filling the cove' : 'Filling the inlet',
-          progressFrom + ((1 - progressFrom) * sim.steps) / totalSteps,
-        );
+        showLoading(preset.filling, progressFrom + ((1 - progressFrom) * sim.steps) / totalSteps);
       }
       // Queue completion already yields to the browser. Waiting for a repaint as well costs up to a frame per batch.
       await gpu.device.queue.onSubmittedWorkDone();

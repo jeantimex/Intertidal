@@ -219,7 +219,11 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     // Foam that big waves have left high on the rocks dries up once the sea is calm.
     particle.life -= longDt * params.calmShare * smooth_ramp(0.03, 0.06, abs(particle.position.z - SEA_LEVEL));
 
-    var flow = sample_velocity(particle.position, particle.velocity);
+    // The flow between the grid's samples is only interpolated, and it gathers foam along the lines of the grid. Each
+    // speck therefore reads it at its own fixed offset of up to half a cell, which blurs those rows and columns away.
+    // Fixed, because an offset that changes would make the foam tremble.
+    let offset = vec2f(hash1(id ^ 0x51f3u), hash1(id ^ 0xa86du)) - 0.5;
+    var flow = sample_velocity(particle.position + vec3f(offset * params.dx, 0.0), particle.velocity);
     // On a calm sea the water under the foam still jostles. Foam follows only what lasts longer than half a second.
     if (previousKind == 1u) {
       flow = vec3f(mix(flow.xy, particle.velocity.xy, params.calmShare * exp(-longDt / 0.5)), flow.z);
@@ -258,8 +262,12 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     // Keep it on the surface, where the fill level is 0.45. (0.45 - fill) / slope is the distance to go. Where the
     // slope is small there is no clear surface to hold on to.
     if (gradientLength > 6.0) {
+      // On level water only the height is corrected: the ripple of the fill level from cell to cell would otherwise
+      // push foam sideways, again into rows.
+      let level = smooth_ramp(0.5, 0.85, abs(fillGradient.z) / gradientLength);
       drift +=
         fillGradient
+          * vec3f(vec2f(1.0 - level), 1.0)
           / gradientLength
           * clamp((0.45 - fill) / gradientLength, -0.6 * params.dx, 0.6 * params.dx)
           * min(12.0, 1.0 / longDt);
@@ -267,7 +275,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
     // Keep a little residual swirl in a retreating wave, even after the resolved
     // spin subsides. It stretches the edges of fragments without gathering them.
-    let residual = select(0.0, 0.011 * (1.0 - params.calm), COVE_FOAM);
+    let residual = select(0.014, 0.011, COVE_FOAM) * (1.0 - params.calm);
     let eddySpeed = max(residual, 0.012 * clamp((tearing.y - 6.0) / 29.0, 0.0, 1.0));
 
     // Slide down the slope of the foam potential: away from crowds, towards foam nearby.

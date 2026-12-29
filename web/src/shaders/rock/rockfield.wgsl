@@ -1,6 +1,6 @@
 /*
- * Questions about the baked rock: how far away it is, which way it faces, whether it blocks the sun, and what it
- * looks like in a reflection.
+ * Questions about the baked rock: how far away it is, which way it faces, and whether it blocks the sun.
+ * What it looks like is up to its material: stone.wgsl or ice.wgsl.
  *
  * This file has no entry point. The rock pass, the water pass and the final shading include it. It needs
  * rockbox.wgsl, view.wgsl (camera, light and sampler) and the noise functions of common.wgsl.
@@ -108,11 +108,11 @@ fn rock_hit_coarse(origin: vec3f, direction: vec3f, minDistance: f32, maxDistanc
 fn rock_shadow(p: vec3f) -> f32 {
   var t = 0.008;
   var light = 1.0;
-  for (var i = 0; i < 40 && t < 1.0; i++) {
+  for (var i = 0; i < 40 && t < SHADOW_REACH; i++) {
     let position = p + view.sunDirection * t;
 
-    // Above the top of the volume (0.96 m) there is nothing left that could block the light.
-    if (position.z > 0.95) {
+    // Above the top of the volume there is nothing left that could block the light.
+    if (position.z > ROCK_SIZE.z - 0.01) {
       break;
     }
 
@@ -141,41 +141,4 @@ fn rock_ao(p: vec3f, normal: vec3f) -> f32 {
     weight *= 0.75;
   }
   return clamp(1.0 - 0.33 * occlusion, 0.0, 1.0);
-}
-
-/// Base colour (albedo) of dry rock. `roughness` is 0 on smooth slabs and 1 on rough crust (see `rough_mask`).
-fn rock_albedo(p: vec3f, roughness: f32) -> vec3f {
-  // Large patches, and fine grain on top of them.
-  let patches = fbm(p * 11.0 + 2.0, 3);
-  let grain = fbm(p * 60.0, 2);
-
-  // Smooth slabs are blue-grey, crust is nearly black with a hint of brown. Both vary between a dark and a light
-  // tone.
-  let slabColor =
-    mix(vec3f(0.050, 0.056, 0.072), vec3f(0.096, 0.103, 0.122), smooth_ramp(-0.3, 0.4, patches + 0.5 * grain));
-  let crustColor =
-    mix(vec3f(0.020, 0.021, 0.023), vec3f(0.052, 0.050, 0.043), smooth_ramp(-0.1, 0.5, grain + 0.4 * patches));
-
-  // Here and there a warm brown stain, at most 35 % strong.
-  return
-    mix(
-      mix(slabColor, crustColor, roughness),
-      vec3f(0.095, 0.068, 0.045),
-      0.35 * smooth_ramp(0.25, 0.5, fbm(p * 7.0 + 30.0, 2)),
-    );
-}
-
-/// A cheap estimate of the light coming from a point on the rock, for rock seen in or through water.
-///
-/// It leaves out shadows, occlusion, fine relief and highlights, which are hard to make out there anyway.
-fn rock_color_coarse(p: vec3f) -> vec3f {
-  let normal = rock_normal(p, 0.006);
-
-  // The same mask as `rough_mask` in terrain.wgsl, with one octave less.
-  let roughness = smooth_ramp(-0.12, 0.16, fbm(p * vec3f(3.2, 4.6, 6.0) + vec3f(7, 1, 3), 3));
-  let albedo = rock_albedo(p, roughness) * (0.75 + 0.35 * noise(p * 95.0));
-
-  // Light from the sky plus diffuse sunlight.
-  return
-    albedo * 0.75 * (ambient_light(normal) * 0.55 + view.sunColor * (max(dot(normal, view.sunDirection), 0.0) * 0.25));
 }

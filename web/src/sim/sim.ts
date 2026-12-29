@@ -520,14 +520,15 @@ export class Sim {
 
   /**
    * Compile the kernels that every solver needs. A kernel is a list of shader files joined together, and the name of the
-   * function to start. They do not depend on the level of detail, so once is enough.
+   * function to start. They do not depend on the level of detail, so once is enough. `rockBox` is the shader file with the
+   * region that the rock volume covers.
    */
-  static async compile(gpu: Gpu): Promise<Kernels> {
+  static async compile(gpu: Gpu, rockBox: 'rockbox' | 'icebox'): Promise<Kernels> {
     const compile = compilerFor(gpu);
 
     return collect({
       // Rock, once at the start
-      sampleRock: compile(['rockbox', 'solidgrid'], 'sample_field'),
+      sampleRock: compile([rockBox, 'solidgrid'], 'sample_field'),
       smoothRock: compile(['solidblur'], 'blur'),
       openFaces: compile(['solidface'], 'faces'),
 
@@ -591,7 +592,7 @@ export class Sim {
               RAFT_AGEING: cove ? 0.68 : 1.9,
               WALL_ROOM: 1.5,
             })
-          : compile(move, 'main', { ...foam, ...flight }),
+          : compile(move, 'main', { ...foam, ...flight, WALL_ROOM: cove ? 0 : 1.5 }),
       listDrops: compile(['waves', 'compact'], 'liquid'),
       listWhitewater: compile(['waves', 'compact'], 'white', flight),
     });

@@ -36,6 +36,23 @@ fn open_face_share(a: f32, b: f32, c: f32, d: f32) -> f32 {
   return select(open, 0.0, open < 0.06);
 }
 
+/// Open fraction of the volume of a cell. It follows from how far the rock surface is from the centre, relative to half
+/// a cell either way.
+fn open_volume(cell: vec3u) -> f32 {
+  var sum = 0.0;
+  for (var i = 0u; i < 8u; i++) {
+    sum += distance_at(cell + vec3u(i & 1u, (i >> 1u) & 1u, i >> 2u));
+  }
+  return smooth_ramp(-0.5, 0.5, sum / 8.0 / params.dx);
+}
+
+/// True for a cell where rock leaves so thin a gap that no particle fits in: g2p.wgsl keeps them 0.12 cells away from
+/// it. Such a cell must count as rock. It would always be empty, and the solver would take it for air: a drain at the
+/// bottom of the sea, into which water pours until thousands of particles are packed above it and shoot up as a column.
+fn is_sliver(cell: vec3u) -> bool {
+  return open_volume(cell) < 0.04;
+}
+
 /// Work out the three lower faces and the volume of one cell from the distances at its eight corners.
 @compute @workgroup_size(4, 4, 8)
 fn faces(@builtin(global_invocation_id) cell: vec3u) {
@@ -56,15 +73,23 @@ fn faces(@builtin(global_invocation_id) cell: vec3u) {
   let cornerYZ = distance_at(cell + stepY + stepZ);
   let cornerXZ = distance_at(cell + stepX + stepZ);
 
-  // The mean of the corners is the distance at the centre of the cell.
-  let middle = (corner + cornerX + cornerY + cornerZ + cornerXY + cornerYZ + cornerXZ + distance_at(cell + 1u)) / 8.0;
-
-  // The open volume follows from how far the rock surface is from the centre, relative to half a cell either way.
-  openFractions[cell_index(cell)] =
-    vec4f(
+  var open =
+    vec3f(
       open_face_share(corner, cornerY, cornerYZ, cornerZ),
       open_face_share(corner, cornerX, cornerXZ, cornerZ),
       open_face_share(corner, cornerX, cornerXY, cornerY),
-      smooth_ramp(-0.5, 0.5, middle / params.dx),
     );
+
+  // Nothing flows into or out of a sliver. Each face lies between this cell and the one below it along the axis.
+  if (is_sliver(cell)) {
+    open = vec3f(0);
+  }
+  for (var axis = 0u; axis < 3u; axis++) {
+    var step = vec3u(0);
+    step[axis] = 1u;
+    if (cell[axis] > 0u && is_sliver(cell - step)) {
+      open[axis] = 0.0;
+    }
+  }
+  openFractions[cell_index(cell)] = vec4f(open, open_volume(cell));
 }

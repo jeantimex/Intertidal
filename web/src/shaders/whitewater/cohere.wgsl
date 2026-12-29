@@ -31,6 +31,15 @@ const STRIDE = 2;
 /// foam apart again, so it is much weaker there, or every net would shrink to round blobs.
 const GATHER = 1.2e-3;
 
+/// The same pull on rough water, m²/s.
+const ROUGH_GATHER = 0.25 * GATHER;
+
+/// How much of the pull between bubbles that touch is left on rough water.
+const FRAY = 0.65;
+
+/// How hard a gap inside foam on rough water draws in the foam around it, m²/s.
+const CLOSE = 1.6e-3;
+
 /// How hard foam on calm water is drawn onto the threads of the net (threads.wgsl), m²/s. It opens round holes, at a few
 /// centimetres per second. Waves are far stronger and wipe this out.
 const TEAR = 2.0e-3;
@@ -110,7 +119,21 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     foamPotential[cell.y * mapSize.x + cell.x] = vec2f(pressure - pull - fill, blurred);
     return;
   }
-  let rough = pressure - GATHER * params.cohesion * log(blurred + 0.02);
+
+  // Both pulls act like surface tension: too strong, and they round off every patch and every hole in it, like drops of
+  // oil. In waves they are therefore weak enough for the eddies in diffuse.wgsl to fray the edges.
+  // In waves, thin foam and the edges of a patch hold together, which gives lace instead of loose grains. Well inside
+  // thick foam the same pull would part it into ropes with holes between them. There it gives way to the opposite: a
+  // gap draws in the foam around it and closes, which also joins the rim that the swell leaves along a rock to the
+  // patch beside it.
+  let surrounded = smooth_ramp(0.35, 0.75, blurred);
+  let sheet = contact - CLOSE * (min(blurred, 1.0) - min(layers, 1.0));
+  let rough =
+    mix(
+      7.5e-4 * crowding,
+      mix(contact * select(FRAY, 1.0, packing > 0.0), sheet, surrounded),
+      min(params.cohesion, 1.0),
+    ) - ROUGH_GATHER * params.cohesion * log(blurred + 0.02);
 
   // On calm water foam lies in threads. Everything is drawn towards the middle line of the nearest thread and pushes
   // back only where it is crowded. The two balance in a rounded ridge: thickest along the middle, thinning out to

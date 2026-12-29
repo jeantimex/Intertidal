@@ -21,6 +21,9 @@
 /// Input and output.
 @group(0) @binding(7) var<storage, read_write> motions: array<Motion>;
 
+/// Particles in one cell beyond which some are removed.
+const JAM = 40.0;
+
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = list_index(id);
@@ -126,6 +129,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let limit = select(10.0 + 3.0 * params.calm, 16.0, cellCounts[cellIndex] >= HEAVY);
   if (band > 0.3 && crowd > limit) {
     remove = remove || random < 0.5 * (crowd - limit) / crowd;
+  }
+
+  // At the walls of the box and in blind corners of the rock, water that should have flowed on piles up. A full cell
+  // holds 8 particles. Several times that is no longer water but a jam, which would burst upwards sooner or later.
+  if (crowd > JAM) {
+    remove = remove || random < 0.5 * (crowd - JAM) / crowd;
   }
 
   if (remove) {

@@ -10,6 +10,8 @@
 
 // Fixed when the pipelines are built, so the inlet skips the close-up shading.
 override COVE: bool = false;
+/// Set in Glacier, whose sky is in the picture.
+override ICE: bool = false;
 
 struct View {
   // ---- Camera ----
@@ -122,9 +124,33 @@ fn project_point(p: vec3f) -> vec3f {
 
 // ---- Sky and surrounding light -------------------------------------------------------------------------------------
 
+/// Sky of Glacier: sheets of evening cloud, slate blue away from the sun and lit from below on its side.
+fn evening_sky(d: vec3f) -> vec3f {
+  let height = max(d.z, 0.0);
+  let sunSide = 0.5 + 0.5 * dot(normalize(d.xy + 1e-5), normalize(view.sunDirection.xy));
+  let base = mix(vec3f(0.20, 0.26, 0.34), vec3f(0.07, 0.11, 0.18), smooth_ramp(0.0, 0.6, height));
+
+  // The same flat layer as in the other scenes, drawn out into bands. A second look at it, a little towards the sun,
+  // tells which edges of the cloud catch the light.
+  let sheet = d.xy / (height + 0.22) * vec2f(0.8, 1.5);
+  let cloud = fbm(vec3f(sheet, 2.0), 5);
+  let lit = clamp(0.5 + 1.6 * (cloud - fbm(vec3f(sheet + view.sunDirection.xy * 0.22, 2.0), 3)), 0.0, 1.0);
+  let cover = smooth_ramp(-0.22, 0.30, cloud);
+  let cloudColor =
+    mix(vec3f(0.10, 0.13, 0.175), vec3f(0.27, 0.29, 0.33), lit) + view.duskGlow * (0.02 + 0.16 * lit * sunSide);
+  let light = mix(base, cloudColor, 0.85 * cover) * view.skyLight;
+
+  let towardsSun = max(dot(d, view.sunDirection), 0.0);
+  let glow = view.duskGlow * (pow(towardsSun, 5.0) + 0.10 * sunSide * sunSide) * exp(-4.0 * height);
+  return (light + glow) * select(1.0, max(1.0 + d.z * 3.0, 0.12), d.z < 0.0);
+}
+
 /// Colour of the sky in direction d, as seen in reflections: a blue gradient with a soft layer of cloud and a wide
 /// glow around the sun. The sun itself is not in it; its glints are computed from the sun direction. Tuned by eye.
 fn sky_color(d: vec3f) -> vec3f {
+  if (ICE) {
+    return evening_sky(d);
+  }
   let height = max(d.z, 0.0);
 
   // Pale at the horizon, deeper blue overhead.
@@ -160,6 +186,9 @@ fn haze_color(d: vec3f) -> vec3f {
 
 /// What the camera sees where a ray hits nothing: haze at the horizon that opens into the sky above it.
 fn backdrop(d: vec3f) -> vec3f {
+  if (ICE) {
+    return evening_sky(vec3f(d.xy, max(d.z, 0.0)));
+  }
   return mix(haze_color(d), sky_color(vec3f(d.xy, max(d.z, 0.0))), smooth_ramp(0.0, 0.22, d.z));
 }
 

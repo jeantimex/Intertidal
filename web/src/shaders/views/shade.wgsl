@@ -148,6 +148,9 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     // Close pinholes in thick foam, but do not let the blurred amount reach beyond its edge.
     let thick = 0.9 * smooth_ramp(0.9, 1.7, foamWide) * smooth_ramp(0.10, 0.35, foamDensity);
     film = mix(max(ragged, thick), film, resolved);
+    // Foam thins out towards the edge of a patch, and thin foam lets the water through. Without this a patch would end
+    // like a cut-out. The threads on calm water are thin all over and stay as they are.
+    film *= mix(mix(0.32, 1.0, smooth_ramp(0.12, 1.15, foamWide)), 1.0, params.calm);
     isCell = mix(1.0, isCell, resolved);
     rim = mix(0.34, rim, resolved);
     bump = mix(0.42 * foam.a - 0.06, bump, resolved);

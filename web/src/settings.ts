@@ -70,7 +70,12 @@ export function lookBlock({ water, foam, bubbles, motion }: Settings): number[] 
   // hardly any hue of its own, so it adds little, or foam on grey water would turn pink: the default has next to no red.
   // It is added, not multiplied, for the same reason. Zero at the default colour.
   const usualHue = hue(DEFAULTS.water.color);
-  const paleTint = hue(water.color).map((value, i, all) => 0.27 * (1 - Math.min(...all)) * (value - usualHue[i]!));
+  const pickedHue = hue(water.color);
+  const paleTint = pickedHue.map((value, i, all) => 0.27 * (1 - Math.min(...all)) * (value - usualHue[i]!));
+  // Bluer water than the default takes green out of the foam. Red has to go with it, in the proportion in which pale
+  // foam holds the two, or what is left is pink. Water that is reddish itself keeps its red.
+  const isCool = 1 - smoothstep(0.1, 0.35, pickedHue[0]!);
+  paleTint[0]! += 0.62 * Math.min(paleTint[1]!, 0) * isCool;
 
   return [
     ...scatter,

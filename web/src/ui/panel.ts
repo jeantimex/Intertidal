@@ -243,7 +243,7 @@ export function createPanel(hooks: Hooks): Panel {
     'scene',
     'Scene',
     'Reload with a different shoreline and camera.',
-    { Inlet: 'inlet', Cove: 'cove', Glacier: 'glacier' },
+    { Inlet: 'inlet', Cove: 'cove' },
     hooks.setScene,
   );
   addChoice(

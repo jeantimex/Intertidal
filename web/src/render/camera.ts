@@ -33,12 +33,6 @@ export interface Framing {
   pitch: number;
   distance: number;
   target: Vec3;
-  /** Vertical field of view in radians, 25 degrees unless given. */
-  fov?: number;
-  /** Range of the pitch, where the usual one does not fit. */
-  pitchLimits?: readonly [number, number];
-  /** Farthest turn to either side in radians. */
-  yawLimit?: number;
 }
 
 export class Camera {
@@ -48,7 +42,7 @@ export class Camera {
   private current: Framing;
 
   /** Vertical field of view. */
-  readonly fov: number;
+  fov = 25 * DEGREE;
 
   // Position and axes in world space, worked out from `current`.
   eye!: Vec3;
@@ -59,7 +53,6 @@ export class Camera {
   constructor(private readonly framing: Framing) {
     this.current = structuredClone(this.framing);
     this.goal = structuredClone(this.framing);
-    this.fov = framing.fov ?? 25 * DEGREE;
     this.updateAxes();
   }
 
@@ -70,9 +63,8 @@ export class Camera {
 
   /** Turn by a drag of so many pixels. */
   orbit(dx: number, dy: number): void {
-    const { yawLimit = YAW_LIMIT, pitchLimits = PITCH_LIMITS } = this.framing;
-    this.goal.yaw = clamp(this.goal.yaw - dx * ORBIT_SPEED, -yawLimit, yawLimit);
-    this.goal.pitch = clamp(this.goal.pitch + dy * ORBIT_SPEED, ...pitchLimits);
+    this.goal.yaw = clamp(this.goal.yaw - dx * ORBIT_SPEED, -YAW_LIMIT, YAW_LIMIT);
+    this.goal.pitch = clamp(this.goal.pitch + dy * ORBIT_SPEED, ...PITCH_LIMITS);
   }
 
   /** Multiply the distance; below 1 moves closer. */

@@ -27,9 +27,6 @@
 /// The finished slab as 16-bit floats, two voxels to a word, laid out for the copy into the texture.
 @group(0) @binding(3) var<storage, read_write> packed: array<u32>;
 
-/// Leave pieces that hang over open space. Glacier needs that for the roof of its cave.
-override OVERHANGS: bool = false;
-
 /// Three planes of heights: the column centre and two neighbours 4 mm away for the slope.
 @group(0) @binding(4) var<storage, read_write> heights: array<f32>;
 
@@ -82,7 +79,7 @@ fn settle(@builtin(global_invocation_id) columnPair: vec3u) {
     let shape = vec2f(raw[index], raw[index + 1u]);
 
     // Still in the rock below: take the shape as it is. Already in the open: never come closer to rock again.
-    settled = select(shape, max(shape, settled), (settled > vec2f(0)) & vec2<bool>(!OVERHANGS));
+    settled = select(shape, max(shape, settled), settled > vec2f(0));
     packed[index / 2u] = pack2x16float(settled);
   }
 

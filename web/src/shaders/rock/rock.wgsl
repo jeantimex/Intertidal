@@ -386,9 +386,87 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     // Sun: the shadow of the large shape, times that of the relief.
     let sunVisibility = rock_shadow(p + coarseNormal * 0.010) * clamp(reliefShadow, 0.0, 1.0);
 
-    let look = rock_look(p, rayDirection, normal, grainNormal, roughness, occlusion, cavity, sunVisibility);
-    dry = look.dry;
-    wet = look.wet;
+    // Dry rock: diffuse light of sky and sun, plus a faint, broad highlight.
+    let albedo = rock_albedo(p, roughness) * (1.0 + 0.3 * noise(p * 800.0));
+    let diffuseLight =
+      ambient_light(grainNormal) * occlusion + view.sunColor * (max(
+        dot(grainNormal, view.sunDirection),
+        0.0,
+      ) * sunVisibility);
+    dry =
+      albedo * 0.52 * diffuseLight + view.sunColor * (sunVisibility
+        * ggx(grainNormal, toEye, view.sunDirection, 0.55)
+        * 0.035);
+
+    // Wet rock is darker, because light trapped in the water film meets the rock more than once. The film itself
+    // reflects the sky. Schlick's formula gives how much; 0.022 is close to the reflectance of water seen straight
+    // on.
+    let filmNormal = normalize(normal * 0.2 + grainNormal * 0.8);
+    let reflected = reflect(rayDirection, filmNormal);
+    wet =
+      albedo * 0.22 * diffuseLight + sky_color(reflected) * (schlick(dot(filmNormal, toEye), 0.022)
+        * occlusion
+        * smooth_ramp(-0.25, 0.35, dot(reflected, normal))
+        * 0.6);
+
+    if (COVE) {
+      // Pale granite on the exposed facet. Wet stone at the waterline stays dark.
+      let granite = smooth_ramp(0.99, 1.065, p.x) * smooth_ramp(1.36, 1.32, p.x) * smooth_ramp(1.31, 1.22, p.y);
+      let fissure = smooth_ramp(0.47, 0.48, p.z - 0.56 * (p.x - 1.3) + 0.007 * noise(p * 35.0));
+      let vein = mix(1.0, fissure, smooth_ramp(1.16, 1.23, p.x));
+      let speckle = 0.89 + 0.83 * noise(p * vec3f(490, 350, 209));
+      let mineral = vec3f(0.21, 0.20, 0.19) * granite * smooth_ramp(0.36, 0.535, p.z) * speckle * vein;
+      let sheen =
+        view.sunColor * (granite
+          * vein
+          * smooth_ramp(0.355, 0.51, p.z)
+          * sunVisibility
+          * 0.061
+          * ggx(grainNormal, toEye, view.sunDirection, 0.19));
+      dry += mineral * diffuseLight * 0.79 + sheen;
+      wet += mineral * diffuseLight * 0.34 + sheen * 0.7;
+    }
+    // Glints: divide space into cells of about 2 mm with warped borders, and give each one a facet with a random
+    // tilt. Those that happen to mirror the sun into the eye light up.
+    let facetPosition = p * 430.0 + vec3f(noise(p * 300.0), noise(p * 300.0 + 9.0), noise(p * 300.0 + 19.0)) * 0.9;
+    let facetCell = vec3i(floor(facetPosition));
+    let facetHash = hash3(facetCell.x, facetCell.y, facetCell.z);
+
+    // Three groups of 10 bits of the hash, each turned into a number from -1 to 1.
+    let facetTilt =
+      vec3f(vec3u(facetHash & 1023u, (facetHash >> 10u) & 1023u, (facetHash >> 20u) & 1023u)) / 511.5 - 1.0;
+    let facetNormal = normalize(normal * 0.8 + grainNormal * 0.2 + facetTilt * 0.45);
+    let fresnel = schlick(dot(normalize(toEye + view.sunDirection), toEye), 0.025);
+
+    // Sharp highlights on the facets and a softer one on the film, only in patches. The cap keeps single pixels from
+    // outshining everything when the picture is averaged.
+    wet +=
+      min(
+        view.sunColor * (max(sunVisibility, 0.55)
+          * select(1.0, 0.31, COVE)
+          * smooth_ramp(-0.25, 0.35, noise(p * 21.0))
+          * (ggx(facetNormal, toEye, view.sunDirection, 0.05) * 0.9 + ggx(
+            filmNormal,
+            toEye,
+            view.sunDirection,
+            0.25,
+          ) * 0.14)
+          * fresnel),
+        vec3f(9),
+      );
+    if (COVE) {
+      let shade = 1.0 - smooth_ramp(0.95, 1.09, p.x) * smooth_ramp(1.36, 1.30, p.x);
+      let fill = vec3f(0.012, 0.019, 0.029) * view.skyLight * shade * (0.28 + 0.72 * occlusion);
+      wet = wet * (1.0 - 0.88 * shade) + fill;
+      dry += fill;
+      if (p.z < 0.30) {
+        let stone = pebble_bed(p.xy);
+        if (p.z < stone.height + 0.009) {
+          dry = pebble_color(p, toEye, normal, stone, vec3f(sunVisibility), 0.0, view.sunDirection);
+          wet = pebble_color(p, toEye, normal, stone, vec3f(sunVisibility), 1.0, view.sunDirection);
+        }
+      }
+    }
     wetnessOffset = 0.22 * noise(p * 38.0) + 0.10 * noise(p * 120.0);
 
     // Clay view: a plain grey material, lit softly from above and from a lamp at the upper left.

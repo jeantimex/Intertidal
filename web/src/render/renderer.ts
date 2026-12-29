@@ -22,7 +22,7 @@ import type { Draw, Gpu, Resources } from '../core/gpu';
 import { MAX_MIST, OpenSea, type Sim } from '../sim/sim';
 import { lightBlock, lookBlock, settings } from '../settings';
 import type { Scene } from '../scene';
-import { boxOf, RockVolume } from './rock';
+import { RockVolume } from './rock';
 
 /** The views, in the order of their numbers. The shaders use the same numbers. */
 export const MODES = ['Beauty', 'Clay', 'Particles', 'Wetness', 'Mesh'] as const;
@@ -174,9 +174,8 @@ export class Renderer {
     screenFormat: GPUTextureFormat,
     terrain: Scene['terrain'],
   ): Promise<Record<string, Draw>> {
-    const constants = { COVE: Number(terrain === 'cove'), ICE: Number(terrain === 'glacier') };
-    const material = terrain === 'glacier' ? ['icecave', 'ice'] : ['stone'];
-    const rock = [boxOf(terrain), 'rockfield', 'pebbles', 'mineral', ...material];
+    const constants = { COVE: Number(terrain === 'cove') };
+    const rock = ['rockbox', 'rockfield', 'pebbles', 'mineral'];
     const water = [...BASE_FILES, 'grid', 'waves', ...rock, 'water'];
     const views = ['beauty', 'clay', 'particles', 'wetness', 'mesh'];
 
@@ -185,11 +184,7 @@ export class Renderer {
       shade: gpu.render([...water, 'focus', 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR), {
         constants,
       }),
-      rock: gpu.render(
-        [...BASE_FILES, ...rock, terrain === 'glacier' ? 'glacier' : 'terrain', 'rock'],
-        into(HDR, HDR, HDR, DISTANCE),
-        { constants },
-      ),
+      rock: gpu.render([...BASE_FILES, ...rock, 'terrain', 'rock'], into(HDR, HDR, HDR, DISTANCE), { constants }),
       water: gpu.render([...water, 'waterg'], into(HDR, DISTANCE), { constants }),
       ...(terrain === 'cove'
         ? {
@@ -212,7 +207,7 @@ export class Renderer {
             ),
           }
         : {}),
-      post: gpu.render(['post'], into(screenFormat), { constants: { COVE: constants.COVE } }),
+      post: gpu.render(['post'], into(screenFormat), { constants }),
     });
   }
 
@@ -240,7 +235,7 @@ export class Renderer {
 
     const whitewater = [...BASE_FILES, 'records'];
     const bubbles = [...whitewater, 'grid', 'domesize', 'calmheight'];
-    const constants = { COVE: Number(this.terrain === 'cove'), ICE: Number(this.terrain === 'glacier') };
+    const constants = { COVE: Number(this.terrain === 'cove') };
     const sprite = { vs: 'vs', fs: 'fs', strip: true, vertexConstants: constants };
 
     const pipelines = await collect({

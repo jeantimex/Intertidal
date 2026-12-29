@@ -1,7 +1,7 @@
 /*
  * The rock as a volume of distances, computed once on the GPU when the page loads.
  *
- * The rock formula (terrain.wgsl, cove.wgsl or glacier.wgsl) is far too slow to evaluate along every ray of every picture.
+ * The rock formula (terrain.wgsl or cove.wgsl) is far too slow to evaluate along every ray of every picture.
  * It is therefore sampled into a 3D texture. Each voxel holds the distance to the nearest rock surface, negative inside
  * rock, which lets a ray take large steps through empty space without ever passing through a wall.
  *
@@ -14,17 +14,9 @@
 import type { Scene } from '../scene';
 import type { Gpu } from '../core/gpu';
 
-/** Region covered by the volume, in metres. Keep in step with rockbox.wgsl and icebox.wgsl in shaders/rock. */
-const BOXES = {
-  rockbox: { origin: [-0.92, -0.3, 0.0], size: [3.84, 3.6, 0.96] },
-  icebox: { origin: [-0.92, -0.3, 0.0], size: [3.84, 3.6, 1.44] },
-};
-
-/** The shader file with the box of a terrain. */
-export const boxOf = (terrain: Scene['terrain']) => (terrain === 'glacier' ? 'icebox' : 'rockbox');
-
-/** Shader files that the formula of a terrain needs. */
-const HELPERS = { terrain: [], cove: ['pebbles'], glacier: ['icecave'] };
+/** Region covered by the volume, in metres. Keep in step with shaders/rock/rockbox.wgsl. */
+const ROCK_ORIGIN = [-0.92, -0.3, 0.0] as const;
+const ROCK_SIZE = [3.84, 3.6, 0.96] as const;
 
 /** The volume is baked a few slices at a time. One long job would freeze the display of the whole computer. */
 const SLAB = 8;
@@ -51,20 +43,20 @@ export class RockVolume {
   /** Starts compiling right away. `bake` waits for it. */
   constructor(
     private readonly gpu: Gpu,
-    private readonly terrain: Scene['terrain'],
+    terrain: Scene['terrain'],
   ) {
     this.kernels = RockVolume.compile(gpu, terrain);
   }
 
   private static async compile(gpu: Gpu, terrain: Scene['terrain']) {
-    const shape = ['common', ...HELPERS[terrain], terrain, 'slab', 'bake'];
+    const shape = ['common', ...(terrain === 'cove' ? ['pebbles'] : []), terrain, 'slab', 'bake'];
     const clearance = ['slab', 'clearance'];
     // A small one goes first: Gpu.enqueue judges the driver by it.
     const [seed, ground, field, settle, spread, limit] = await Promise.all([
       gpu.compute(clearance, 'seed'),
       gpu.compute(shape, 'ground'),
       gpu.compute(shape, 'rock'),
-      gpu.compute(shape, 'settle', { OVERHANGS: Number(terrain === 'glacier') }),
+      gpu.compute(shape, 'settle'),
       gpu.compute(clearance, 'spread'),
       gpu.compute(clearance, 'limit'),
     ]);
@@ -81,8 +73,7 @@ export class RockVolume {
     }
     const { gpu } = this;
     const { queue } = gpu.device;
-    const box = BOXES[boxOf(this.terrain)];
-    const [width, height, depth] = box.size.map((length) => Math.round(length / voxel)) as [number, number, number];
+    const [width, height, depth] = ROCK_SIZE.map((length) => Math.round(length / voxel)) as [number, number, number];
 
     const { ground, field, settle, seed, spread, limit } = await this.kernels;
 
@@ -109,7 +100,7 @@ export class RockVolume {
 
     // The uniform, laid out like `Slab`: origin, voxel size, size in voxels, first slice of this slab.
     const slabBytes = new ArrayBuffer(32);
-    new Float32Array(slabBytes).set([...box.origin, voxel]);
+    new Float32Array(slabBytes).set([...ROCK_ORIGIN, voxel]);
     const slabInts = new Uint32Array(slabBytes);
     slabInts.set([width, height, depth], 4);
 

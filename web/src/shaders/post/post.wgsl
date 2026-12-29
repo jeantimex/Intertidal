@@ -1,14 +1,16 @@
 /*
  * The last pass of a frame: turns the picture from linear light into what the screen shows.
  *
- * In order: tone mapping, edge smoothing, sharpening of foam, bloom, darker corners, and a little noise against
+ * In order: tone mapping, edge smoothing, foam detail filtering, bloom, darker corners, and a little noise against
  * banding. It runs at the size of the canvas and scales the picture up if it was drawn at a lower resolution.
  *
- * Tone mapping, sharpening and bloom belong to the Beauty view. The other views show plain colours, so they skip
+ * Tone mapping, foam filtering and bloom belong to the Beauty view. The other views show plain colours, so they skip
  * them. With the comparison split, both kinds of pixels occur in one picture.
  */
 
-/// The shaded picture in linear light, without an upper limit. Alpha holds how much foam covers the pixel.
+override COVE: bool = false;
+
+/// The shaded picture in linear light, without an upper limit. Alpha masks the foam detail filter.
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 
 /// Highlights of the picture, blurred, at a quarter of the size (see blur.wgsl).
@@ -55,8 +57,7 @@ fn screen_color(uv: vec2f) -> vec3f {
   return tone(textureSampleLevel(hdr, linearSampler, uv, 0.0).rgb, uv);
 }
 
-/// How much foam covers a point, 0 outside of Beauty. Foam is all small edges: there the smoothing is eased off, and
-/// the detail that scaling up softens is brought back.
+/// Foam coverage for the detail filter, zero outside Beauty.
 fn foam_at(uv: vec2f) -> f32 {
   return select(0.0, textureSampleLevel(hdr, linearSampler, uv, 0.0).a, beauty(uv));
 }
@@ -109,23 +110,30 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     color = mix(center, select(longBlur, shortBlur, lumaLong < darkest || lumaLong > brightest), 0.8);
   }
 
-  // Foam: take back part of the smoothing, and add the difference to the surroundings, which sharpens.
+  // Resolve the finest foam detail at the scale of the output.
   let foam = foam_at(uv);
   if (foam > 0.0) {
+    let radius = select(0.8, 1.25, COVE);
     let surroundings =
-      0.25 * (screen_color(uv + texel * vec2f(-0.8, 0))
-        + screen_color(uv + texel * vec2f(0.8, 0))
-        + screen_color(uv + texel * vec2f(0, -0.8))
-        + screen_color(uv + texel * vec2f(0, 0.8)));
+      0.25 * (screen_color(uv + texel * vec2f(-radius, 0))
+        + screen_color(uv + texel * vec2f(radius, 0))
+        + screen_color(uv + texel * vec2f(0, -radius))
+        + screen_color(uv + texel * vec2f(0, radius)));
 
     // 0 at full resolution, 1 when scaled up from 75 % or less.
     let upscaling = clamp((post.resolution.x * texel.x - 1.0) * 3.0, 0.0, 1.0);
-    color =
-      clamp(
-        mix(color, center, 0.45 * foam * upscaling) + (center - surroundings) * (mix(0.35, 1.0, upscaling) * foam),
-        vec3f(0),
-        vec3f(1),
-      );
+    if (COVE) {
+      // Fine foam scatters light between neighbouring cells. Upscaling
+      // already softens them, so reduce the effect at lower resolutions.
+      color = mix(color, surroundings, foam * mix(0.48, 0.12, upscaling));
+    } else {
+      color =
+        clamp(
+          mix(color, center, 0.45 * foam * upscaling) + (center - surroundings) * (mix(0.35, 1.0, upscaling) * foam),
+          vec3f(0),
+          vec3f(1),
+        );
+    }
   }
 
   // Bloom: a faint glow around highlights. The "screen" formula brightens without ever going above 1.

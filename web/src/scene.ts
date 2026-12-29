@@ -1,12 +1,13 @@
 import { DEGREE } from './core/math';
 import type { Framing } from './render/camera';
+import type { Solver } from './sim/sim';
 import type { Settings } from './settings';
 
 /** A shoreline, its camera and the simulated seconds to fill before the opening picture. */
 export interface Scene {
   terrain: 'terrain' | 'cove';
   framing: Framing;
-  warmup: number;
+  warmup: (solver: Solver) => number;
   tune?: (settings: Settings) => void;
 }
 
@@ -14,12 +15,13 @@ export const SCENES: Record<'inlet' | 'cove', Scene> = {
   inlet: {
     terrain: 'terrain',
     framing: { yaw: 0, pitch: 28 * DEGREE, distance: 1.36, target: [0.95, 0.851, 0.3615] },
-    warmup: 1.6,
+    warmup: () => 1.6,
   },
   cove: {
     terrain: 'cove',
     framing: { yaw: 0, pitch: 23 * DEGREE, distance: 0.94, target: [1.04, 0.945, 0.34] },
-    warmup: 3.2,
+    // Open on the incoming crest. SPH needs longer for the initial blanket of foam to clear.
+    warmup: (solver) => (solver === 'sph' ? 3.1 : 2.6),
     tune(settings) {
       settings.water = { color: '#15939e', transparency: 1.34, ripples: 0.28, reflections: 1.1 };
       settings.light = { direction: -115, height: 48, sun: 1.2, sky: 0.79 };

@@ -397,7 +397,7 @@ export class Sim {
     this.createBuffer('whitewaterCounts', (mapCells + volumeCells) * 4); // foam per area, then bubbles per volume
     this.createBuffer('foamLayers', mapCells * 4); // foam per area, 1 is one closed layer
     this.createBuffer('foamLayersBlurred', mapCells * 4);
-    this.createBuffer('foamPotential', mapCells * 4); // foam slides down its slope
+    this.createBuffer('foamPotential', mapCells * 8); // potential and neighbourhood thickness
     this.createBuffer('bubbleSpots', mapCells * 9 * 16); // a foam particle per 2 mm cell (SPOTS in domesize.wgsl)
     this.createBuffer('wetness', volumeCells * 4);
   }

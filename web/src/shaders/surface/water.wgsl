@@ -109,16 +109,35 @@ fn water_march(origin: vec3f, direction: vec3f, minDistance: f32, maxDistance: f
   return maxDistance;
 }
 
+// Let the sea run a short way under the simulation at its two open edges.
+// A hard cut leaves exposed seabed whenever the two heights disagree.
+fn sea_overlap(p: vec2f) -> f32 {
+  return min(DOMAIN.x - p.x, p.y) - 3.0 * params.dx;
+}
+
+const OVERLAP = 0.14;
+
+fn sea_height(p: vec2f) -> f32 {
+  let h = wave_height(p);
+  if (COVE && params.gridSize.x != 0u) {
+    // Sink below the search range before the inner edge of the overlap.
+    let d = max(sea_overlap(p), 0.0) / OVERLAP;
+    return h - 0.30 * d * d;
+  }
+  return h;
+}
+
+// Use the wave slope, not the submerged skirt, for reflections.
+fn sea_normal(p: vec2f) -> vec3f {
+  let h = 0.004;
+  let height = wave_height(p);
+  return normalize(vec3f(height - wave_height(p + vec2f(h, 0)), height - wave_height(p + vec2f(0, h)), h));
+}
+
 /// Normal of the water surface at a point on it, pointing into the air.
 fn water_normal(position: vec3f) -> vec3f {
-  // Open sea: slope of the wave formula over 4 mm.
   if (!inside_box(position.xy)) {
-    let h = 0.004;
-    let height = wave_height(position.xy);
-    return
-      normalize(
-        vec3f(height - wave_height(position.xy + vec2f(h, 0)), height - wave_height(position.xy + vec2f(0, h)), h),
-      );
+    return sea_normal(position.xy);
   }
 
   // Solver box: gradient of the field from the four corners of a tetrahedron, which takes four samples instead of
@@ -153,25 +172,26 @@ fn open_sea_hit(origin: vec3f, direction: vec3f, maxDistance: f32) -> f32 {
     return maxDistance;
   }
 
-  // Every hit inside the solver rectangle is discarded below. Skip the wave search when the entire
-  // segment lies inside it, including the step back for a crossing at the very first sample.
+  // Skip the wave search when the entire segment lies inside the solver beyond the overlap,
+  // including the step back for a crossing at the very first sample.
   // Pad by 0.1 mm for rounding as the loop adds stepLength up to 14 times.
   let first = origin.xy + direction.xy * (t - stepLength);
   let last = origin.xy + direction.xy * end;
-  if (inside_box(min(first, last) - 0.0001) && inside_box(max(first, last) + 0.0001)) {
+  let pad = select(0.0, OVERLAP, COVE) + 0.0001;
+  if (inside_box(min(first, last) - pad) && inside_box(max(first, last) + pad)) {
     return maxDistance;
   }
 
   for (var i = 0; i < 15; i++) {
     let position = origin + direction * t;
-    if (position.z < wave_height(position.xy)) {
+    if (position.z < sea_height(position.xy)) {
       // Below the surface for the first time: halve the last step five times to find the crossing.
       var low = t - stepLength;
       var high = t;
       for (var k = 0; k < 5; k++) {
         let middle = 0.5 * (low + high);
         let sample = origin + direction * middle;
-        if (sample.z < wave_height(sample.xy)) {
+        if (sample.z < sea_height(sample.xy)) {
           high = middle;
         } else {
           low = middle;
@@ -179,7 +199,9 @@ fn open_sea_hit(origin: vec3f, direction: vec3f, maxDistance: f32) -> f32 {
       }
 
       // Where the solver has real water the formula does not count.
-      return select(high, maxDistance, inside_box((origin + direction * high).xy));
+      let hit = origin.xy + direction.xy * high;
+      let covered = inside_box(hit) && (!COVE || sea_overlap(hit) >= OVERLAP);
+      return select(high, maxDistance, covered);
     }
     t += stepLength;
   }

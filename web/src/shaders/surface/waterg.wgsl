@@ -25,12 +25,19 @@ fn main(@builtin(position) pixel: vec4f) -> Out {
 
   // The nearer of simulated water and open sea.
   var t = water_march(view.eye, rayDir, 0.03, limit, 1.0);
-  t = min(t, open_sea_hit(view.eye, rayDir, limit));
+  let sea = open_sea_hit(view.eye, rayDir, limit);
+  t = min(t, sea);
   if (t >= limit) {
     return Out(vec4f(0), vec4f(rockDistance, 0, 0, 1));
   }
 
   // Between 2.5 and 9 m the normal turns upright: distant waves are smaller than a pixel and would only flicker.
-  let n = water_normal(view.eye + rayDir * t);
+  let hit = view.eye + rayDir * t;
+  var n: vec3f;
+  if (t == sea) {
+    n = sea_normal(hit.xy);
+  } else {
+    n = water_normal(hit);
+  }
   return Out(vec4f(normalize(mix(n, vec3f(0, 0, 1), smooth_ramp(2.5, 9.0, t))), 1), vec4f(t, 0, 0, 1));
 }

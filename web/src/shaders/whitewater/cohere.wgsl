@@ -3,7 +3,7 @@
  *
  * Real foam holds together. Its bubbles push each other apart where they are crowded, and surface tension draws them
  * towards foam a little further away, so foam that has thinned out gathers again. Comparing every pair of particles
- * would be far too slow, so both effects are computed on a flat map seen from above and handed back as one number per
+ * would be far too slow, so both effects are computed on a flat map seen from above and handed back as one potential per
  * map cell. diffuse.wgsl then moves foam against the slope of that number. Too much attraction pulls a sheet apart
  * into ropes.
  *
@@ -15,8 +15,8 @@
 @group(0) @binding(1) var<storage, read> foamLayers: array<f32>;
 /// The same map blurred along x only: the result of the first pass and the input of the second.
 @group(0) @binding(2) var<storage, read_write> foamLayersBlurred: array<f32>;
-/// The result: low values attract foam, high values repel it.
-@group(0) @binding(3) var<storage, read_write> foamPotential: array<f32>;
+/// x: potential (low attracts, high repels). y: surrounding foam in layers.
+@group(0) @binding(3) var<storage, read_write> foamPotential: array<vec2f>;
 
 /// Sample every other 6 mm cell. The narrower close-up kernel reaches 72 mm instead of 96 mm.
 fn reach() -> i32 {
@@ -93,7 +93,11 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // Bubbles that touch hold on to each other. So as foam closes up to about half a layer the potential falls, which
   // draws specks together, and beyond that it rises, which pushes crowds apart. Between the two, foam settles into rafts
   // of about one layer with open water around them, much as oil and water part. The strengths were tuned by eye.
-  let packing = min(layers, 3.0) - 0.55;
+  var packing = min(layers, 3.0) - 0.55;
+  // Keep sparse bridges from contracting into beads without weakening crowd repulsion.
+  if (COVE_FOAM && packing < 0.0) {
+    packing *= 0.35;
+  }
   let contact = 9.0e-4 * packing * packing;
 
   // Without cohesion only the push is left. On top comes the pull towards foam further away.
@@ -125,5 +129,5 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
       + TEAR * select(gap, sqrt(gap * gap + 0.004) - 0.0632, gap > 0.0)
       - 0.35 * GATHER * params.cohesion * log(blurred + 0.02);
 
-  foamPotential[cell.y * mapSize.x + cell.x] = mix(rough, still, smooth_ramp(0.2, 0.9, params.calm));
+  foamPotential[cell.y * mapSize.x + cell.x] = vec2f(mix(rough, still, smooth_ramp(0.2, 0.9, params.calm)), blurred);
 }

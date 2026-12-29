@@ -25,8 +25,8 @@ override FLIGHT_RATE: f32 = 1.0;
 @group(0) @binding(4) var<storage, read> fillLevels: array<f32>;
 /// Foam per area on the flat map, 1 = one closed layer (raft.wgsl).
 @group(0) @binding(5) var<storage, read> foamLayers: array<f32>;
-/// Potential that foam slides down (cohere.wgsl), m²/s.
-@group(0) @binding(6) var<storage, read> foamPotential: array<f32>;
+/// x: sliding potential (cohere.wgsl). y: surrounding foam thickness.
+@group(0) @binding(6) var<storage, read> foamPotential: array<vec2f>;
 /// One foam particle per cell of the contact map: position, and radius in w (scatter.wgsl).
 @group(0) @binding(7) var<storage, read> bubbleSpots: array<vec4f>;
 /// Foam per map cell, then bubbles per volume cell (scatter.wgsl).
@@ -107,7 +107,7 @@ fn slide_at(position: vec2f) -> vec2f {
   for (var i = 0; i < 9; i++) {
     let offset = vec2i(i % 3, i / 3);
     let other = cell + offset - 1;
-    let potential = foamPotential[other.y * i32(params.foamMapSize.x) + other.x];
+    let potential = foamPotential[other.y * i32(params.foamMapSize.x) + other.x].x;
     slope += potential * vec2f(slopes[offset.x].x * weights[offset.y].y, weights[offset.x].x * slopes[offset.y].y);
   }
   return -slope / params.foamMapCell;
@@ -266,7 +266,8 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
     // 0 for a lonely speck, 1 inside a raft of foam, which moves as a whole and shields its bubbles.
     let mapCell = min(vec2u(max(particle.position.xy, vec2f(0)) / params.foamMapCell), params.foamMapSize - 1u);
-    let layers = foamLayers[mapCell.y * params.foamMapSize.x + mapCell.x];
+    let index = mapCell.y * params.foamMapSize.x + mapCell.x;
+    let layers = foamLayers[index];
     let held = smooth_ramp(0.10, 0.9, layers);
 
     // Shearing water can stretch a patch before it gathers again.
@@ -324,6 +325,9 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     var ageing = mix(THIN_AGEING, RAFT_AGEING, held) + PILE_AGEING * (1.0 - 0.8 * params.calm) * max(layers - 1.0, 0.0);
     if (COVE_FOAM) {
       let surface = 1.0 - smooth_ramp(0.12, 0.42, abs(fill - 0.45));
+      // A small clump can be dense locally but lacks the shelter of a larger raft.
+      let shelter = smooth_ramp(0.04, 0.22, foamPotential[index].y);
+      ageing *= mix(2.4, 1.0, shelter);
       ageing *= mix(1.25, 0.78, surface * smooth_ramp(0.10, 0.65, layers));
     }
     particle.life -= longDt / params.foamLife * ageing;

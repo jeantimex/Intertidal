@@ -178,8 +178,8 @@ export class Renderer {
       // Takes longest, so it goes first.
       shade: gpu.render([...water, 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR), { constants }),
       rock: gpu.render([...BASE_FILES, ...rock, 'terrain', 'rock'], into(HDR, HDR, HDR, DISTANCE), { constants }),
-      water: gpu.render([...water, 'waterg'], into(HDR, DISTANCE)),
-      post: gpu.render(['post'], into(screenFormat)),
+      water: gpu.render([...water, 'waterg'], into(HDR, DISTANCE), { constants }),
+      post: gpu.render(['post'], into(screenFormat), { constants }),
     });
   }
 

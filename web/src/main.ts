@@ -197,7 +197,7 @@ async function main(): Promise<void> {
 
   /** Run the simulation up to the first surge, then show it. `progressFrom` is what the ring already shows. */
   const fillInlet = async (id: number, progressFrom = 0) => {
-    const totalSteps = Math.round(preset.warmup / sim.quality.dt);
+    const totalSteps = Math.round(preset.warmup(sim.solver) / sim.quality.dt);
     while (sim.steps < totalSteps && id === loadId) {
       for (let i = 0; i < WARMUP_BATCH; i++) {
         sim.step();

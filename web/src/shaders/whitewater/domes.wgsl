@@ -114,11 +114,16 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   if (COVE) {
     // Density attenuates a cap after its size is chosen. Changing the
     // cutoff before the fifth power makes entire groups pop in and out.
-    let bead = 0.00275 * params.bubbleSize * cove_cap_size(id) * smooth_ramp(0.0, 0.55, particle.life);
+    let size = cove_cap_size(id);
+    let bead = 0.00275 * params.bubbleSize * size * smooth_ramp(0.0, 0.55, particle.life);
     let crowd = smooth_ramp(0.48, 1.35, layers);
     single = max(single, bead * (1.0 - 0.44 * crowd)) * smooth_ramp(0.05, 0.32, layers);
     if (single >= fine) {
-      single *= cap_support(projected, single);
+      // Only the largest caps grow, and only where a dense patch can
+      // surround the cap with fine foam. Keep the probe radius independent of growth.
+      let growth = 0.30 * smooth_ramp(0.88, 1.0, size) * smooth_ramp(0.35, 0.95, layers);
+      let support = cap_support(projected, single);
+      single *= support * (1.0 + growth * smooth_ramp(0.40, 1.0, support));
     }
   }
   let isCluster = single < 1.0 * fine;
@@ -275,7 +280,7 @@ fn fs(in: VertexOut) -> Out {
       let count = 1u + u32(hash1(in.seed ^ 0x81abu) * 4.0);
       for (var i = 0u; i < count; i++) {
         let seed = in.seed ^ (0x7f35u + i * 3u);
-        let r = radius * mix(0.52, 0.95, hash1(seed));
+        let r = min(radius, 0.00255 * params.bubbleSize) * mix(0.52, 0.95, hash1(seed));
         let centre = middle + direction * (radius + r) - in.up * dome_sink() * r;
         let neighbour = hit_cap(centre, r, in.up, rayDir, surfaceDistance);
         if (neighbour.z < cap.z) {

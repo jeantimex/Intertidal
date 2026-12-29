@@ -126,7 +126,8 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   // fall apart into lobes. But soft specks reach a little further than bubbles do. Out there the film ends too, or a
   // glassy skin without bubbles would surround all foam.
   let film = isCell * smooth_ramp(0.55, 0.80, foamDensity + 0.16 - 0.45 * rim);
-  if (!COVE || !inside_box(position.xy)) {
+  let coveSheet = COVE && inside_box(position.xy);
+  if (!coveSheet) {
     sheetOpacity = mix(sheetOpacity, film, resolved);
   }
   opacity = sheetOpacity;
@@ -136,8 +137,9 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   sheetNormal = normalize(mix(sheetNormal, mix(flat, bubble.xyz, 0.25 * isCell), resolved));
   foamNormal = sheetNormal;
 
+  // Negative radii encode the projected size of individual fine bubbles.
+  let small = smooth_ramp(0.48, 1.6, -bubble.w);
   if (COVE) {
-    let small = smooth_ramp(0.48, 1.6, -bubble.w);
     foamNormal = normalize(mix(sheetNormal, bubble.xyz, 0.78 * small * isCell));
   }
 
@@ -177,7 +179,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
       sheetNormal,
       foamDensity,
       max(bubble.w, 0.0) * surfaceDistance * view.pixelSize,
-      resolved,
+      select(resolved, small, coveSheet && isWater),
       isCell,
       bump,
       rim,
@@ -204,7 +206,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     }
   }
 
-  // The cap keeps extreme highlights from flooding the bloom. Alpha tells post.wgsl how much foam there is to
-  // sharpen.
-  return vec4f(min(color, vec3f(14)), min(surf.foamOpacity, 1.0) * select(1.0, 0.24, COVE));
+  // Preserve resolved cell walls and cap reflections. Soften the unresolved film.
+  let detail = select(min(surf.foamOpacity, 1.0), surf.sheetOpacity * (1.0 - surf.dome) * (1.0 - 0.48 * small), COVE);
+  return vec4f(min(color, vec3f(14)), detail);
 }

@@ -19,7 +19,7 @@
 
 import type { Camera } from './camera';
 import type { Draw, Gpu, Resources } from '../core/gpu';
-import { MAX_MIST, OpenSea, type Sim } from '../sim/sim';
+import { foamCopies, MAX_MIST, OpenSea, type Sim } from '../sim/sim';
 import { lightBlock, lookBlock, settings } from '../settings';
 import type { Scene } from '../scene';
 import { RockVolume } from './rock';
@@ -405,8 +405,8 @@ export class Renderer {
     // The size of a pixel at a distance of 1 m.
     const pixelSize = (2 * Math.tan(camera.fov / 2)) / this.height;
     const jitter = samples ? [halton(samples, 2) - 0.5, halton(samples, 3) - 0.5] : [0, 0];
-    // With fewer whitewater particles, each one is drawn larger to cover the same area.
-    const speckScale = Math.sqrt(2.5e6 / sim.maxWhitewater);
+    // With fewer whitewater particles, their specks are drawn larger to cover the same area.
+    const speckScale = Math.sqrt(2.5e6 / (sim.maxWhitewater * foamCopies(sim.maxWhitewater)));
     const previousCamera = this.previousCamera ?? cameraBlock(camera);
 
     const data = new Float32Array([

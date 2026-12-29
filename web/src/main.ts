@@ -35,10 +35,24 @@ const SEA_HEIGHT = 0.34;
 const FILM_SPEED = 0.5;
 /** Seconds from sunrise to sunset when the sun moves by itself. */
 const DAY_LENGTH = 60;
+/** How long the notice about the Lite version stays, in milliseconds. */
+const LITE_NOTICE_MS = 15_000;
 /** Pixels drawn per pixel of the screen, in each direction. Without a choice, pace.ts takes care of it. */
 const RESOLUTIONS = [0.5, 0.75, 1];
+/**
+ * Is this a phone? User-Agent Client Hints say so directly. Safari and Firefox do not have them, and that includes every
+ * iPhone, so there the name of the browser has to tell. ?device=phone gives a computer the settings of a phone, for trying
+ * them out.
+ */
+const isPhone = () => {
+  if (new URLSearchParams(location.search).get('device')?.toLowerCase() === 'phone') {
+    return true;
+  }
+  const hints = (navigator as { userAgentData?: { mobile: boolean } }).userAgentData;
+  return hints?.mobile ?? /\biPhone\b|\bAndroid\b.*\bMobile\b/i.test(navigator.userAgent);
+};
+const phone = isPhone();
 /** What visitors get without a choice in the address. The resolution is left to pace.ts then. */
-const phone = /\biPhone\b|\bAndroid\b.*\bMobile\b/i.test(navigator.userAgent);
 const DEFAULT_DETAIL: QualityName = phone ? 'lite' : 'medium';
 const DEFAULT_SOLVER: Solver = 'adaptive';
 /** Screens of phones have three pixels per CSS pixel. On Lite, two are enough. */
@@ -214,6 +228,7 @@ async function main(): Promise<void> {
       ready = true;
       wake();
       setTimeout(dropHint, 9000);
+      showLiteNotice();
     }
   };
 
@@ -387,6 +402,30 @@ async function main(): Promise<void> {
 
   const dropHint = () => $('hint').classList.add('gone');
   canvas.addEventListener('pointerdown', dropHint);
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // On Lite, say that the finer levels look better. Once closed, the notice stays away until the page is loaded again.
+
+  const liteNotice = $('lite');
+  let liteNoticeClosed = false;
+  let liteNoticeTimer = 0;
+  const showLiteNotice = () => {
+    const isShown = quality === 'lite' && !liteNoticeClosed;
+    liteNotice.classList.toggle('gone', !isShown);
+    clearTimeout(liteNoticeTimer);
+    if (isShown) {
+      liteNoticeTimer = window.setTimeout(() => liteNotice.classList.add('gone'), LITE_NOTICE_MS);
+    }
+  };
+  // A phone would struggle with a finer level, so do not send its visitors to the settings.
+  $('lite-advice').textContent = phone
+    ? 'Open this page on a computer for the full effect.'
+    : 'Choose Medium or higher in the settings for the full effect.';
+  $('lite-close').onclick = () => {
+    liteNoticeClosed = true;
+    showLiteNotice();
+    $('lite-close').blur(); // or Space would press it again instead of pausing
+  };
 
   // -------------------------------------------------------------------------------------------------------------------
   // Keyboard

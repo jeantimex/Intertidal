@@ -34,7 +34,7 @@ Links can open a particular configuration. Try [Cove in Clay](https://jeantimex.
 
 Inlet warms up for 1.6 simulated seconds. The whitewater kernels run during warmup so the first wave can leave foam. Cove opens later in the surge. On a slow first visit, the loading preview lets you move the camera while the remaining shaders compile.
 
-The default solver is adaptive PIC/APIC. Phones start on Lite and other devices on Medium. Auto resolution lowers the render size under load. See [grid sizes and particle budgets](../docs/implementation.md#10-numbers).
+The default solver is adaptive PIC/APIC. Phones start on Lite and other devices on Medium. To see the phone settings on a computer, add `device=phone`. Auto resolution lowers the render size under load. See [grid sizes and particle budgets](../docs/implementation.md#10-numbers).
 
 At 1× playback, one real second advances half a simulated second. Desktop playback targets up to 120 distinct water frames per second. Between solver steps the renderer estimates particle positions from velocity. Phones draw at the solver cadence when the view is still, with at most two pictures in flight.
 

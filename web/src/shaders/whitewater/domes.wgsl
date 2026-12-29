@@ -95,8 +95,14 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   out.position = vec4f(2, 2, 2, 1);
 
   var particle = whitewater[domeList[instance]];
-  particle.position = seat_on_calm_sea(particle.position + particle.velocity * params.displayOffset, false);
+  let speck = foam_corner(vertex);
   let id = whitewater_id(particle.bits);
+  particle.position =
+    seat_on_calm_sea(particle.position + particle.velocity * params.displayOffset, false) + foam_scatter(
+      id,
+      speck.x,
+      view.foamRadius,
+    );
   let projected = project_point(particle.position); // pixel position, view depth
   if (projected.z < 0.1 || any(projected.xy < vec2f(0)) || any(projected.xy >= view.resolution)) {
     return out;
@@ -121,7 +127,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
     let bead = cove_bead(size, particle.life);
     let crowd = smooth_ramp(0.48, 1.35, layers);
     single = max(single, bead * (1.0 - 0.44 * crowd)) * smooth_ramp(0.05, 0.32, layers);
-    if (single >= fine) {
+    if (single >= fine && speck.x == 0u) {
       // Only the largest caps grow, and only where a dense patch can
       // surround the cap with fine foam. Keep the probe radius independent of growth.
       let growth = 0.20 * smooth_ramp(0.88, 1.0, size) * smooth_ramp(0.35, 0.95, layers);
@@ -129,7 +135,8 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
       single *= support * (1.0 + growth * smooth_ramp(0.40, 1.0, support));
     }
   }
-  let isCluster = single < fine;
+  // Only the first speck of a particle can be its large bubble. The others are the fine foam around it.
+  let isCluster = single < fine || speck.x > 0u;
   var radius = select(single, fine, isCluster);
 
   // Seat it on the surface that is drawn, which the particle itself only follows to within a cell or so.
@@ -186,11 +193,12 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   let centre = surfacePoint - up * (select(dome_sink(), 0.22, isCluster) * radius);
   let projectedCentre = project_point(centre);
 
-  let uv = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
-  let angle = 6.2832 * hash1(id ^ 0x77a1u);
+  let uv = vec2f(f32(speck.y & 1u), f32(speck.y >> 1u)) * 2.0 - 1.0;
+  let seed = id + speck.x * 0x9e3779u;
+  let angle = 6.2832 * hash1(seed ^ 0x77a1u);
   out.sphere = vec4f(centre - view.eye, radius);
   out.up = up;
-  out.seed = id;
+  out.seed = seed;
   out.fine = select(fine, radius, isCluster);
   // Keep the scale with the particle as the patch drifts and turns.
   let scale = select(1.0, 0.84 + 0.46 * hash1(id ^ 0x4673u), COVE);

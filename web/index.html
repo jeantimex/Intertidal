@@ -104,6 +104,17 @@
 
     <p id="hint">Drag to orbit, scroll to zoom, right-drag to stir the water</p>
 
+    <!-- Tells visitors on Lite that there is a better version. main.ts shows it and writes the advice. -->
+    <div id="lite" class="gone" role="status">
+      <p>
+        <strong>You are viewing the Lite version</strong>
+        It has fewer particles, so water and foam are less detailed. <span id="lite-advice"></span>
+      </p>
+      <button type="button" id="lite-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+
     <!-- Loading screen, also used for errors -->
     <div id="status">
       <img class="backdrop" src="/src/ui/loading/backdrop.webp" alt="" />

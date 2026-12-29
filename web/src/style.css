@@ -708,6 +708,65 @@ svg {
   opacity: 0;
 }
 
+/* Notice for visitors who see the Lite version, above the hint */
+#lite {
+  position: fixed;
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 12px 8px 12px 16px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 14px;
+  background: var(--glass);
+  backdrop-filter: blur(16px);
+  color: var(--dim);
+  font-size: 13px;
+  transition:
+    opacity 0.4s,
+    visibility 0.4s;
+}
+
+/* Hidden from the keyboard and screen readers as well. */
+#lite.gone {
+  opacity: 0;
+  visibility: hidden;
+}
+
+#lite strong {
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#lite-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+#lite-close:hover {
+  background: rgb(255 255 255 / 10%);
+  color: var(--ink);
+}
+
+#lite-close svg {
+  width: 16px;
+  height: 16px;
+}
+
 /* --------------------------------------------------------------------------------------------------------------------
    Comparison divider
    ----------------------------------------------------------------------------------------------------------------- */
@@ -809,7 +868,7 @@ svg {
   cursor: none;
 }
 
-.bare :is(#census, #panel, #hint, #source) {
+.bare :is(#census, #panel, #hint, #lite, #source) {
   display: none;
 }
 
@@ -864,7 +923,7 @@ svg {
   transition: opacity 0.25s;
 }
 
-.loading :is(#census, #panel, #hint, #split) {
+.loading :is(#census, #panel, #hint, #lite, #split) {
   opacity: 0;
   visibility: hidden;
 }
@@ -1030,7 +1089,8 @@ h1 {
     top: 12px;
     left: 12px;
     width: calc(100vw - 24px);
-    max-height: 62dvh;
+    max-height: calc(100dvh - 24px - env(safe-area-inset-bottom));
+    z-index: 2; /* above the credit, which it reaches down to */
   }
 
   #panel.lil-gui.lil-closed {
@@ -1056,6 +1116,20 @@ h1 {
     white-space: normal;
     width: calc(100vw - 48px);
     text-align: center;
+  }
+
+  #lite {
+    bottom: 112px;
+  }
+}
+
+/* A phone on its side: use the full height, and stay clear of the camera cut-out. */
+@media (max-height: 500px) {
+  #panel.lil-gui {
+    top: 12px;
+    left: max(12px, env(safe-area-inset-left));
+    max-height: calc(100dvh - 24px);
+    z-index: 2;
   }
 }
 

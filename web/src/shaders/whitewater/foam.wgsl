@@ -34,15 +34,26 @@ struct VertexOut {
 fn sprite(vertex: u32, instance: u32, points: bool) -> VertexOut {
   let particle = whitewater[foamList[instance]];
   let isBubble = (particle.bits & 3u) == 2u;
-  let place = seat_on_calm_sea(particle.position + particle.velocity * params.displayOffset, isBubble);
-  let projected = project_point(place); // pixel position, view depth
-  let uv = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
-  var out: VertexOut;
   let id = whitewater_id(particle.bits);
-  let random = hash1(id);
+  let speck = foam_corner(vertex);
+  let place =
+    seat_on_calm_sea(particle.position + particle.velocity * params.displayOffset, isBubble) + select(
+      foam_scatter(id, speck.x, view.foamRadius),
+      vec3f(0),
+      points,
+    );
+  let projected = project_point(place); // pixel position, view depth
+  let uv = vec2f(f32(speck.y & 1u), f32(speck.y >> 1u)) * 2.0 - 1.0;
+  var out: VertexOut;
+  let random = hash1(id + speck.x * 0x9e3779u);
 
   // Start outside the picture. Returning early then draws nothing.
   out.position = vec4f(2, 2, 2, 1);
+
+  // The Particles view shows every particle once.
+  if (points && speck.x > 0u) {
+    return out;
+  }
 
   // Off screen, with a margin for sprites that reach in from outside.
   if (projected.z < 0.1 || any(projected.xy < vec2f(-40)) || any(projected.xy > view.resolution + 40.0)) {

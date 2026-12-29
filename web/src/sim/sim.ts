@@ -154,6 +154,9 @@ const PARAM_DISPLAY_OFFSET = 177;
 const PARAM_CALM_SHARE = 178;
 const PARAM_SEA_STEP = 179;
 
+/** Specks drawn for each foam particle. Keep in step with foam_copies() in domesize.wgsl, which explains it. */
+export const foamCopies = (maxWhitewater: number) => Math.max(Math.floor(0.8e6 / maxWhitewater + 0.5), 1);
+
 /** Compiles kernels from shader files, joined with those that all of them need. */
 const compilerFor =
   (gpu: Gpu) =>
@@ -1060,8 +1063,11 @@ export class Sim {
     encoder.clearBuffer(resources.blocksNow as GPUBuffer);
 
     // Four draw calls: droplets, foam, a plain count of spray, foam as domes. Each is vertices, instances and two
-    // offsets. A sprite has four vertices; the kernels below count the instances.
-    const drawArgs = new Uint32Array([4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0]);
+    // offsets. A sprite has four vertices; the kernels below count the instances. Several specks per foam particle take
+    // six vertices each, see foam_corner() in domesize.wgsl.
+    const copies = foamCopies(this.maxWhitewater);
+    const corners = copies === 1 ? 4 : 6 * copies;
+    const drawArgs = new Uint32Array([4, 0, 0, 0, corners, 0, 0, 0, 0, 0, 0, 0, corners, 0, 0, 0]);
     queue.writeBuffer(resources.drawArgs as GPUBuffer, 0, drawArgs);
     // One dispatch per listed block: x is counted on the GPU, y is 2 because a block takes two workgroups.
     queue.writeBuffer(resources.blockArgs as GPUBuffer, 0, new Uint32Array([0, 2, 1, 0]));

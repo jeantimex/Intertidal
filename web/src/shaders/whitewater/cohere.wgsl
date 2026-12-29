@@ -93,28 +93,24 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // Bubbles that touch hold on to each other. So as foam closes up to about half a layer the potential falls, which
   // draws specks together, and beyond that it rises, which pushes crowds apart. Between the two, foam settles into rafts
   // of about one layer with open water around them, much as oil and water part. The strengths were tuned by eye.
-  var packing = min(layers, 3.0) - 0.55;
+  let packing = min(layers, 3.0) - 0.55;
   // Keep sparse bridges from contracting into beads without weakening crowd repulsion.
-  if (COVE_FOAM && packing < 0.0) {
-    packing *= 0.35;
-  }
-  let contact = 9.0e-4 * packing * packing;
+  let compression = select(packing, max(packing, 0.0), COVE_FOAM);
+  let contact = 9.0e-4 * compression * compression;
 
   // Without cohesion only the push is left. On top comes the pull towards foam further away.
-  // A narrower blur has steeper slopes, so reduce the pull to avoid collapsing small patches.
-  let gather = select(GATHER, 8.6e-4, COVE_FOAM);
-  // Weaken the attraction in sparse regions so remnants do not round up into dots.
-  let floorDensity = select(0.02, 0.18, COVE_FOAM);
-  var rough =
-    mix(7.5e-4 * crowding, contact, min(params.cohesion, 1.0)) - gather * params.cohesion * log(blurred + floorDensity);
-
+  let pressure = mix(7.5e-4 * crowding, contact, min(params.cohesion, 1.0));
   if (COVE_FOAM) {
-    // A thin spot surrounded by foam attracts its neighbours. Near the
-    // outside edge the neighbourhood is mostly water, so leave it free.
-    let interior = smooth_ramp(0.18, 0.52, blurred);
-    let deficit = max(blurred - layers, 0.0);
-    rough -= 6.0e-4 * interior * deficit * min(params.cohesion, 1.0);
+    // The log gradient pulls hardest on isolated fragments. Keep the pull
+    // bounded so shear can draw out a trailing strand instead of a disk.
+    let pull = 6.0e-4 * params.cohesion * blurred;
+    // Exchange foam between peaks and thin spots inside the same patch.
+    let interior = smooth_ramp(0.035, 0.24, blurred);
+    let fill = 4.5e-4 * interior * (blurred - min(layers, 0.85)) * min(params.cohesion, 1.0);
+    foamPotential[cell.y * mapSize.x + cell.x] = vec2f(pressure - pull - fill, blurred);
+    return;
   }
+  let rough = pressure - GATHER * params.cohesion * log(blurred + 0.02);
 
   // On calm water foam lies in threads. Everything is drawn towards the middle line of the nearest thread and pushes
   // back only where it is crowded. The two balance in a rounded ridge: thickest along the middle, thinning out to

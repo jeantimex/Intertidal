@@ -63,15 +63,15 @@ fn cove_foam(s: Surf, water: vec3f, thickness: f32, sunVisibility: f32) -> vec3f
   // A fine bubble shows the darker layer underneath through its centre.
   // The longer path along the wall scatters light back towards the eye.
   let facing = clamp(dot(s.foamNormal, -s.rayDirection), 0.0, 1.0);
-  let edgeCell = 1.0 - smooth_ramp(0.34, 0.90, facing);
+  let edgeCell = 1.0 - smooth_ramp(0.31, 0.95, facing);
   let arcCell = smooth_ramp(-0.36, 0.68, dot(s.foamNormal, view.up));
-  let wallLight = 0.43 + 0.095 * layers + edgeCell * (0.50 + 1.95 * arcCell);
+  let wallLight = 0.28 + 0.28 * layers + edgeCell * (0.26 + 2.70 * arcCell);
   let ambient = view.foamTint * ambient_light(s.normal);
-  let cellColor = ambient * vec3f(0.84, 0.75, 0.76) * wallLight * exposure;
+  let cellColor = ambient * vec3f(0.89, 0.78, 0.80) * wallLight * exposure;
   let body = mix(water, foamColor, foamAlpha);
   let cells = mix(water, cellColor, (0.56 + 0.37 * layers) * s.sheetOpacity);
   // Keep the walls visible against deep foam and where they meet a large cap.
-  let contrast = mix(0.61, 0.92, layers) + 0.08 * s.collar;
+  let contrast = mix(0.77, 0.85, layers) + 0.15 * s.collar;
   var color = mix(body, cells, contrast * s.resolved) * foam_contact(s);
   if (s.dome > 0.0) {
     // The middle of a cap looks through to the water. Along its edge
@@ -81,7 +81,8 @@ fn cove_foam(s: Surf, water: vec3f, thickness: f32, sunVisibility: f32) -> vec3f
     let scatter = mix(0.13, 0.52, layers) + 0.10 * large;
     let wall = mix(scatter, 0.75, edge);
     // The film below the cap diffuses the transmitted colour.
-    let backing = mix(water, ambient * 0.180, s.sheetOpacity * 0.95);
+    let opacity = 0.95 - 0.10 * large * (1.0 - edge);
+    let backing = mix(water, ambient * 0.180, s.sheetOpacity * opacity);
     let diffuse = mix(foamColor, ambient * 0.80, 0.90);
     // The foot of the cap picks up scattered light from the surrounding cells.
     let foot = 1.0 - smooth_ramp(dome_sink(), 0.77, dot(s.foamNormal, s.normal));
@@ -91,7 +92,8 @@ fn cove_foam(s: Surf, water: vec3f, thickness: f32, sunVisibility: f32) -> vec3f
     // Reflect diffuse sky only. A direct solar reflection repeats a bright dot on every cap.
     let sky = ambient_light(reflected);
     let arc = max(dot(s.foamNormal, normalize(view.up - view.right * 0.24)), 0.0);
-    let shell = mix(through, sky, rim) + foamColor * (1.53 * edge * arc * arc);
+    let arcLight = mix(1.53, 2.65, large) * edge * arc * arc;
+    let shell = mix(through, sky, rim) + foamColor * arcLight;
     color = mix(color, shell, s.dome);
   }
   return color;

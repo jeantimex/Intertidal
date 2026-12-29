@@ -37,7 +37,8 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   if (COVE && isNear && inside_box(position.xy)) {
     // Bridge small gaps in a patch, but cap the broad contribution so
     // a stretched channel can still expose water.
-    let layer = mix(foamDensity, min(foamWide, 1.24), 0.43);
+    let bridge = smooth_ramp(0.78, 1.55, foamWide);
+    let layer = mix(foamDensity, min(foamWide, 1.42), 0.43 + 0.22 * bridge);
     let specks = smooth_ramp(0.72, 0.94, foam.a) * smooth_ramp(0.34, 0.73, foamWide);
     opacity = max(smooth_ramp(0.71, 0.99, layer), specks) * select(0.12, 1.0, isWater);
   } else if (isNear && foamDensity > 0.02) {
@@ -243,7 +244,8 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     }
   }
 
-  // Soften fine cell walls more than the broader reflections on caps.
-  let detail = select(min(surf.foamOpacity, 1.0), surf.sheetOpacity * (1.0 - 0.36 * surf.dome), COVE);
+  // Preserve the walls of resolved cells, particularly where they meet a cap.
+  let walls = smooth_ramp(1.6, 3.1, -bubble.w) * (0.41 + 0.15 * collar);
+  let detail = select(min(surf.foamOpacity, 1.0), surf.sheetOpacity * (1.0 - 0.36 * surf.dome - walls), COVE);
   return vec4f(min(color, vec3f(14)), detail);
 }

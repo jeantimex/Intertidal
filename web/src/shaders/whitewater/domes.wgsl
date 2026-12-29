@@ -190,7 +190,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   out.seed = id;
   out.fine = select(fine, radius, isCluster);
   // Keep the scale with the particle as the patch drifts and turns.
-  let scale = select(1.0, 0.82 + 0.34 * hash1(id ^ 0x4673u), COVE);
+  let scale = select(1.0, 0.84 + 0.46 * hash1(id ^ 0x4673u), COVE);
   out.turn = vec3f(cos(angle), sin(angle), scale);
 
   // The square is a little larger than the ball: perspective stretches a sphere, and its edge must not be cut.

@@ -256,9 +256,10 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
           * min(12.0, 1.0 / longDt);
     }
 
-    // Strength of the unresolved eddies, m/s. They only stir foam where the water spins, and barely: strong ones would
-    // grind rafts to powder.
-    let eddySpeed = 0.012 * clamp((tearing.y - 6.0) / 29.0, 0.0, 1.0);
+    // Keep a little residual swirl in a retreating wave, even after the resolved
+    // spin subsides. It stretches the edges of fragments without gathering them.
+    let residual = select(0.0, 0.011 * (1.0 - params.calm), COVE_FOAM);
+    let eddySpeed = max(residual, 0.012 * clamp((tearing.y - 6.0) / 29.0, 0.0, 1.0));
 
     // Slide down the slope of the foam potential: away from crowds, towards foam nearby.
     let jitter = vec2f(hash1(id ^ (params.stepIndex * 31u)), hash1(id ^ (params.stepIndex * 57u))) * 2.0 - 1.0;
@@ -326,7 +327,10 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     if (COVE_FOAM) {
       let surface = 1.0 - smooth_ramp(0.12, 0.42, abs(fill - 0.45));
       // A small clump can be dense locally but lacks the shelter of a larger raft.
-      let shelter = smooth_ramp(0.04, 0.22, foamPotential[index].y);
+      let shelter = smooth_ramp(0.06, 0.31, foamPotential[index].y);
+      // Cap the extra drainage of thin strands near a raft. SPH already
+      // drains slowly, so it needs almost no further protection.
+      ageing -= max(THIN_AGEING - 1.15, 0.0) * shelter * (1.0 - held);
       ageing *= mix(2.4, 1.0, shelter);
       ageing *= mix(1.25, 0.78, surface * smooth_ramp(0.10, 0.65, layers));
     }

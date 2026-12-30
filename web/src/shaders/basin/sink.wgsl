@@ -6,7 +6,7 @@
  */
 
 /// Scene coordinates of the lower corner of the solver grid. The same as TANK_ORIGIN in basin/tank.ts.
-const TANK_ORIGIN = vec3f(-2.94, -0.87, -0.24);
+const TANK_ORIGIN = vec3f(-3.04, -1.08, -0.24);
 
 /// Height of the ground.
 const GROUND = -0.187;

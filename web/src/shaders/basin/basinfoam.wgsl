@@ -169,14 +169,16 @@ fn clear_bubble(
   ray: vec3f,
   water: vec3f,
   white: vec3f,
-  radius: f32,
+  pixels: f32,
   transmitted: vec3f,
   fine: vec3f,
 ) -> vec3f {
   let n = bubble.xyz;
+  let radius = bubble.w;
+  let sink = cap_sink(radius);
   // 0 in the middle, 1 at the rim.
   let level = n - up * dot(n, up);
-  let cap = sqrt(1.0 - PIT_SINK * PIT_SINK);
+  let cap = sqrt(1.0 - sink * sink);
   let away = clamp(length(level) / cap, 0.0, 1.0);
 
   // The water below lies in the shade of the foam, and its curved surface no longer mirrors the window as a whole.
@@ -194,7 +196,7 @@ fn clear_bubble(
   let tilt = max(-dot(up, ray), 0.0);
   let height = dot(up, vertical);
   let norm = max(tilt * tilt + height * height, 1e-5);
-  let plane = PIT_SINK - x * dot(up, horizontal);
+  let plane = sink - x * dot(up, horizontal);
   let silhouette = sqrt(max(0.0, 1.0 - x * x));
   let cut = (plane * height + tilt * sqrt(max(0.0, norm * (1.0 - x * x) - plane * plane))) / norm;
   let upper = select(cut, silhouette, height * silhouette > plane);
@@ -214,15 +216,15 @@ fn clear_bubble(
   color = mix(color, wallLight, lip * mix(1.0, controls.lowerLight, large));
 
   // A bright core with a softer shoulder, tapering towards the sides.
-  let taper = smoothstep(0.0, 0.85, 1.0 - pow(abs(x - PIT_SINK * dot(up, horizontal)) / cap, 2.0));
-  let width = max(0.75, controls.arcWidth * bubble.w * mix(0.035, 0.11, taper));
-  let depth = max(upper - y, 0.0) * bubble.w / cap;
+  let taper = smoothstep(0.0, 0.85, 1.0 - pow(abs(x - sink * dot(up, horizontal)) / cap, 2.0));
+  let width = max(0.75, controls.arcWidth * pixels * mix(0.035, 0.11, taper));
+  let depth = max(upper - y, 0.0) * pixels / cap;
   let band = (depth - 0.68 * width) / width;
   let arc = 0.78 * exp(-1.65 * band * band) + 0.22 * exp(-0.24 * band * band);
   color += (fine * 1.88 + room * 0.42) * arc * taper * large * controls.upperLight;
   // Soften the rim and fade subpixel bubbles.
-  let edge = smooth_ramp(0.0, max(1.0, 0.13 * bubble.w), (1.0 - away) * bubble.w + 0.4);
-  return mix(white, color, edge * min(bubble.w, 1.0));
+  let edge = smooth_ramp(0.0, max(1.0, 0.13 * pixels), (1.0 - away) * pixels + 0.4);
+  return mix(white, color, edge * min(pixels, 1.0));
 }
 
 /// From light to colours on the screen.
@@ -264,7 +266,7 @@ fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
     // A shared wall stays bright even where neighbouring pore shadows overlap.
     let rim = specks.b / (1.0 + 0.75 * specks.b);
     let core = min(specks.a, 1.0) * (1.0 - 0.75 * rim);
-    let white = fine_foam(foam, lump, sunlit) * mix(0.764, 0.933, dense);
+    let white = fine_foam(foam, lump, sunlit) * mix(0.764, 0.933, dense) * controls.tint;
     var share = covers(foam.z + 0.15 * lump * smooth_ramp(0.1, 0.4, foam.z), specks.r);
     // A thin edge shows the water underneath. Deeper layers scatter more light.
     // Limit bright reflections so the rim remains brighter than the centre.
@@ -276,19 +278,22 @@ fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
     let bubble = textureLoad(domeTexture, pixel, 0);
     // A dense bed of fine bubbles surrounds the cap and shows through its
     // lower seam. Keep the clear centre and the reflected arc separate.
-    let milk = max(color, FOAM_LIT * (0.82 + controls.detail * (0.30 * rim - 0.37 * core)));
+    let milk = max(color, FOAM_LIT * controls.tint * (0.82 + controls.detail * (0.30 * rim - 0.37 * core)));
     let bed = mix(color, milk, backing);
     if (bubble.w > 0.0) {
       let up = normalize(vec3f(0, 0, 1) + 0.6 * surface.xyz);
-      let radius = bubble.w * away * view.pixelSize;
-      color = clear_bubble(bubble, up, ray, light, white, radius, transmitted, color);
+      let radius = bubble.w;
+      let sink = cap_sink(radius);
+      let cap = sqrt(1.0 - sink * sink);
+      let pixels = radius / (away * dot(ray, view.forward) * view.pixelSize);
+      color = clear_bubble(bubble, up, ray, light, white, pixels, transmitted, color);
       color = mix(color, white, 0.08 * dense + 0.10 * (1.0 - backlit));
       // A bubble is there as a whole, also where the foam around it ends. How well one sees it depends on the foam around its
       // middle: without any it is as clear as the water.
       let level = bubble.xyz - up * dot(bubble.xyz, up);
-      let foot = smoothstep(0.41, 0.60, length(level)) * (1.0 - smoothstep(-0.18, 0.12, dot(level, view.up)));
+      let foot = smoothstep(0.68, 1.0, length(level) / cap) * (1.0 - smoothstep(-0.18, 0.12, dot(level, view.up)));
       color = mix(color, bed, foot * backing * 0.58);
-      let middle = point.xy - level.xy / sqrt(1.0 - PIT_SINK * PIT_SINK) * radius;
+      let middle = point.xy - level.xy / cap * radius;
       share = max(share * 0.5, 0.95 * smooth_ramp(0.08, 0.40, foam_map(middle).z));
     } else {
       color = bed;

@@ -80,13 +80,31 @@ export class Camera {
     this.goal.distance = clamp(this.goal.distance * factor, ...this.limits.distance);
   }
 
+  /** Move the pivot along the view ray without changing the displayed picture. */
+  focusDepth(depth: number): void {
+    const distance = clamp(depth, ...this.limits.distance);
+    const shift = distance - this.current.distance;
+    this.current.target = add(this.current.target, this.forward, shift);
+    this.current.distance = distance;
+    this.goal.target = add(this.goal.target, this.forward, shift);
+    this.goal.distance = clamp(this.goal.distance + shift, ...this.limits.distance);
+  }
+
+  /** Translate in the image plane, in metres at the orbit pivot. */
+  pan(right: number, up: number): void {
+    this.goal.target = add(add(this.goal.target, this.right, right), this.up, up);
+  }
+
   /** Ease toward the goal. Returns true while still moving, because the renderer can keep the rock picture otherwise. */
   update(dt: number): boolean {
     const { goal, current } = this;
     const remaining =
       Math.abs(goal.yaw - current.yaw) +
       Math.abs(goal.pitch - current.pitch) +
-      Math.abs(goal.distance - current.distance);
+      Math.abs(goal.distance - current.distance) +
+      Math.abs(goal.target[0] - current.target[0]) +
+      Math.abs(goal.target[1] - current.target[1]) +
+      Math.abs(goal.target[2] - current.target[2]);
     if (remaining === 0) {
       return false;
     }
@@ -97,6 +115,9 @@ export class Camera {
     current.yaw += (goal.yaw - current.yaw) * share;
     current.pitch += (goal.pitch - current.pitch) * share;
     current.distance += (goal.distance - current.distance) * share;
+    for (let i = 0; i < 3; i++) {
+      current.target[i] = current.target[i]! + (goal.target[i]! - current.target[i]!) * share;
+    }
     if (arrives) {
       this.current = structuredClone(goal);
     }

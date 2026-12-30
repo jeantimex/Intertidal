@@ -92,8 +92,20 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let slower = speed - dot(sample_velocity(ahead, motion.velocity), way);
   // Shallow water, as in the chute, has no room for air to be dragged into.
   let deep = smooth_ramp(0.3, 0.8, fill_at(position + way * 6.0 * params.dx));
-  let plunges = smooth_ramp(PLUNGE.x, PLUNGE.y, slower) * smooth_ramp(0.5, 0.8, fill_at(ahead)) * mix(0.03, 1.0, deep);
-  let trapped = max(plunges, TUMBLING_SHARE * tumbles * mix(0.3, 1.0, deep));
+  let waterAhead = fill_at(ahead);
+  let plunges = smooth_ramp(PLUNGE.x, PLUNGE.y, slower) * smooth_ramp(0.5, 0.8, waterAhead) * mix(0.03, 1.0, deep);
+  var trapped = max(plunges, TUMBLING_SHARE * tumbles * mix(0.3, 1.0, deep));
+
+  // A wave can run ahead of the stirrer and break against slower water.
+  // Measure convergence over the sample distance so grid detail doesn't set the threshold.
+  if (params.push.w > 0.001) {
+    // Waves can break 20–40 cm away, independent of the stirrer's radius.
+    let offset = position - params.pointer.xyz;
+    let reach = 1.0 - smoothstep(0.2 * 0.2, 0.4 * 0.4, dot(offset, offset));
+    let impact = smoothstep(2.0, 8.0, slower / (2.5 * params.dx)) * smoothstep(0.32, 0.72, waterAhead);
+    let breaking = smoothstep(0.20, 0.65, speed) * smoothstep(5.0, 22.0, tumbling);
+    trapped = max(trapped, 1.6 * controls.stirFoam * reach * impact * breaking);
+  }
 
   let litres = params.dx * params.dx * params.dx * 1000.0 / PARTICLES_PER_CELL;
   let expected = BIRTH_RATE * f32(params.maxWhitewater) / 1.4e6 * trapped * litres * params.dt;

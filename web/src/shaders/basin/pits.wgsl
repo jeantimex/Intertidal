@@ -2,11 +2,11 @@
  * Draws the bubbles that one can tell apart in the foam of the basin.
  *
  * Foam is a thick white layer of bubbles too fine to see (basinfoam.wgsl). Set into it are clear ones, from pinpricks to a
- * few large ones. They sit deep, so only a flat cap of each shows. packing.wgsl decides where they are.
+ * few large ones. Larger caps rise further above the film. packing.wgsl decides where they are.
  *
  * When:   while rendering, after the foam pass and before basinfoam.wgsl.
  * Input:  whitewater through domeList (compact.wgsl), depthTexture, normalTexture.
- * Output: domeTexture. xyz: normal of the cap. w: its radius in pixels, 0 where there is none.
+ * Output: domeTexture. xyz: normal of the cap. w: its rim radius in metres, 0 where there is none.
  */
 
 /// All whitewater particles.
@@ -21,7 +21,7 @@ struct VertexOut {
   @builtin(position) position: vec4f,
   @location(0) @interpolate(flat) middle: vec4f, // of the cap's rim, seen from the eye; radius of the rim in w; metres
   @location(1) @interpolate(flat) up: vec3f,
-  @location(2) @interpolate(flat) pixels: f32, // radius of the rim
+  @location(2) @interpolate(flat) sink: f32,
 }
 
 @vertex
@@ -47,7 +47,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   let water = textureLoad(normalTexture, vec2i(place.xy), 0).xyz;
   out.up = normalize(vec3f(0, 0, 1) + 0.6 * water);
   out.middle = vec4f(surface - view.eye, radius);
-  out.pixels = pixels;
+  out.sink = cap_sink(radius);
 
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
   let at = place.xy + corner * (pixels * 1.1 + 1.0);
@@ -61,15 +61,15 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
   let ray = pixel_ray(in.position.xy);
   let radius = in.middle.w;
   // The cap is the top of a larger sphere, most of which lies below the foam.
-  let sphere = radius / sqrt(1.0 - PIT_SINK * PIT_SINK);
-  let centre = in.middle.xyz - in.up * (PIT_SINK * sphere);
+  let sphere = radius / sqrt(1.0 - in.sink * in.sink);
+  let centre = in.middle.xyz - in.up * (in.sink * sphere);
   let along = dot(centre, ray);
   let beside = centre - ray * along;
   let chord = sphere * sphere - dot(beside, beside);
   if (chord > 0.0) {
     let n = (ray * (along - sqrt(chord)) - centre) / sphere;
-    if (dot(n, in.up) > PIT_SINK) {
-      return vec4f(n, in.pixels);
+    if (dot(n, in.up) > in.sink) {
+      return vec4f(n, radius);
     }
   }
   discard;

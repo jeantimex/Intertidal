@@ -11,8 +11,6 @@ const PIT_SPOTS = 3u;
 /// Radius of the largest bubble and of the smallest that is drawn, in metres.
 const LARGEST_PIT = 0.0085;
 const SMALLEST_PIT = 1.0e-3;
-/// How deep they sit: height of the rim above the middle of the sphere, in radii.
-const PIT_SINK = 0.80;
 
 /// Present radius. It is kept in the bits that hold `rest` in the sea, finer for small bubbles.
 fn pit_radius(bits: u32) -> f32 {

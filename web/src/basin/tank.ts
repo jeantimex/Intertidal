@@ -14,9 +14,9 @@ import type { Vec3 } from '../render/camera';
 import { DEFAULTS, motionBlock, type Settings } from '../settings';
 
 /** Scene coordinates of the lower corner of the grid. The same as in sink.wgsl. */
-export const TANK_ORIGIN: Vec3 = [-2.94, -0.87, -0.24];
-/** Size of the grid in metres. It leaves room for puddles around the basin and the chute. */
-export const TANK_SIZE: Vec3 = [4, 1.74, 1.92];
+export const TANK_ORIGIN: Vec3 = [-3.04, -1.08, -0.24];
+/** Extra space for splashes and puddles. Keep Medium within 512 padded voxels across. */
+export const TANK_SIZE: Vec3 = [4.2, 2.16, 2.04];
 
 /** What a level of detail costs and gives. */
 export interface TankQuality {
@@ -66,7 +66,7 @@ const OVER_RELAXATION = 1.8;
  */
 const DRIFT_TIME = 1 / 30;
 /** Radius in metres of the patch of water that the pointer stirs. */
-const STIR_RADIUS = 0.1;
+const STIR_RADIUS = 0.06;
 
 /** Side of the maps in still.wgsl. */
 const STILL_SIDE = 192;
@@ -111,6 +111,7 @@ const count = (size: readonly number[]) => size.reduce((product, n) => product *
 
 export class Tank {
   readonly foam = {
+    color: [1, 1, 1],
     birthRate: 1,
     mergeRate: 1,
     largeGrowth: 2.1,
@@ -121,6 +122,8 @@ export class Tank {
     detail: 1,
     arcWidth: 1,
     backing: 1,
+    capHeight: 0.28,
+    stirFoam: 1,
   };
 
   updateFoam(): void {
@@ -139,6 +142,9 @@ export class Tank {
         detail,
         this.foam.arcWidth,
         this.foam.backing,
+        this.foam.capHeight,
+        this.foam.stirFoam,
+        ...this.foam.color.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)),
       ]),
     );
   }
@@ -232,7 +238,7 @@ export class Tank {
     const volumeCells = count(this.volumeSize);
     const binGroups = Math.ceil(this.binCount / 256);
     resources.params = gpu.uniform('params', PARAMS_BYTES);
-    resources.controls = gpu.uniform('controls', 48);
+    resources.controls = gpu.uniform('controls', 64);
     this.updateFoam();
     this.foamParams = gpu.uniform('foamParams', PARAMS_BYTES);
     resources.tap = gpu.uniform('tap', 32);
@@ -337,7 +343,7 @@ export class Tank {
       pressureSweep: compile(['matrixlists', 'sor']),
       applyPressure: compile(['tile', 'freesurface', 'project']),
       transfer: compile(['sink', 'solid', 'transfer'], 'main', { APIC: Number(method === 'apic') }),
-      trapAir: compile(['gather', 'plunge']),
+      trapAir: compile(['gather', 'foamcontrols', 'plunge']),
       countWhitewater: compile(['domesize', 'scatter'], 'main'),
       foamLayers: compile(['raft']),
       foamBlur: compile(['threads', 'cohere'], 'across', foam),
@@ -384,6 +390,7 @@ export class Tank {
 
   /** An empty basin, and the tap just opened. */
   reset(): void {
+    const replay = this.steps > 0;
     this.time = 0;
     this.steps = 0;
     this.tapOpen = true;
@@ -397,15 +404,22 @@ export class Tank {
       encoder.clearBuffer(this.resources[name] as GPUBuffer);
     }
 
-    // Have the next step visit the whole grid, because any cell can hold old values.
-    const [width, , height] = this.tileGridSize;
-    const all = Uint32Array.from({ length: count(this.tileGridSize) }, (_, i) => {
-      const column = Math.floor(i / height);
-      return (column % width) | (Math.floor(column / width) << 10) | ((i % height) << 20);
-    });
-    queue.writeBuffer(this.resources.tileList as GPUBuffer, 0, all);
-    queue.writeBuffer(this.resources.tilesBefore as GPUBuffer, 0, all.fill(1));
-    queue.writeBuffer(this.resources.tileArgs as GPUBuffer, 0, new Uint32Array([all.length, 1, 1, 0]));
+    // High has more than 65535 tiles. Clear stale cells directly on replay
+    // instead of dispatching the entire tank as one list of active tiles.
+    if (replay) {
+      for (const name of [
+        'gridSums',
+        'cellCounts',
+        'fillLevels',
+        'activeCells',
+        'gridVelocity',
+        'velocityBefore',
+        'tilesBefore',
+      ]) {
+        encoder.clearBuffer(this.resources[name] as GPUBuffer);
+      }
+    }
+    queue.writeBuffer(this.resources.tileArgs as GPUBuffer, 0, new Uint32Array([0, 1, 1, 0]));
 
     const pass = encoder.beginComputePass();
     this.gpu.run(pass, this.kernels.emptyTank!, this.resources, linear(this.maxParticles));

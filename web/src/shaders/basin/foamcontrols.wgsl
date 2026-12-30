@@ -10,6 +10,16 @@ struct FoamControls {
   detail: f32,
   arcWidth: f32,
   backing: f32,
+  capHeight: f32,
+  stirFoam: f32,
+  tint: vec3f,
 }
 
 @group(0) @binding(7) var<uniform> controls: FoamControls;
+
+// Height as a fraction of the rim diameter. Keep tiny caps low and
+// the footprint fixed: sink = (r² - h²) / (r² + h²) for a spherical cap.
+fn cap_sink(radius: f32) -> f32 {
+  let ratio = mix(1.0 / 3.0, 2.0 * controls.capHeight, smoothstep(0.0014, 0.0032, radius));
+  return (1.0 - ratio * ratio) / (1.0 + ratio * ratio);
+}

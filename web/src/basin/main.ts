@@ -9,11 +9,12 @@ import { Gpu } from '../core/gpu';
 import { clamp } from '../core/math';
 import { Camera, type Limits, type Vec3 } from '../render/camera';
 import { filmView, type View } from './film';
+import { connectPointer } from './navigation';
 import { foamPanel } from './panel';
 import { FIELD_OF_VIEW, Picture } from './picture';
 import { Tank, TANK_QUALITY, type TankQualityName } from './tank';
 
-const LIMITS: Limits = { yaw: [-Infinity, Infinity], pitch: [0.06, 1.5], distance: [0.6, 9] };
+const LIMITS: Limits = { yaw: [-Infinity, Infinity], pitch: [0.06, 1.5], distance: [0.18, 9] };
 /** Steps that may be made up for in one frame. A slower computer shows slow motion instead. */
 const MAX_STEPS = 8;
 /**
@@ -44,6 +45,7 @@ const FADE_TIME = 600;
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = element<HTMLCanvasElement>('view');
+const play = element<HTMLButtonElement>('play');
 const query = new URLSearchParams(location.search);
 const isPhone = /Android|iPhone|iPad|Mobile/.test(navigator.userAgent);
 
@@ -87,6 +89,10 @@ class App {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
+    const action = paused ? 'Play' : 'Pause';
+    play.classList.toggle('paused', paused);
+    play.setAttribute('aria-label', action);
+    play.title = action + ' (Space)';
   }
 
   togglePause(): void {
@@ -108,8 +114,10 @@ class App {
 
   restart(): void {
     this.tank.reset();
+    this.tank.stir.strength = 0;
     this.camera = undefined;
     this.pending = 0;
+    this.setPaused(false);
   }
 
   /** Hand the camera over at the place where it is now. */
@@ -180,7 +188,7 @@ class App {
     for (let i = 0; i < steps; i++) {
       this.tank.step();
     }
-    this.tank.stir.strength *= 0.8;
+    this.tank.stir.strength *= Math.exp(-interval / 65);
     const cameraMoved = this.camera?.update(interval / 1000) ?? false;
     if (steps === 0 && !cameraMoved && !this.picture.isSettling && this.paused && !this.redraw) {
       return;
@@ -190,64 +198,6 @@ class App {
     this.inFlight++;
     void this.gpu.device.queue.onSubmittedWorkDone().then(() => this.inFlight--);
   };
-}
-
-/** Dragging turns the camera, the wheel or two fingers zoom, and the right button stirs the water. */
-function connectPointer(app: App): void {
-  const pointers = new Map<number, { x: number; y: number }>();
-  const spread = () => {
-    const [a, b] = [...pointers.values()];
-    return Math.hypot(a!.x - b!.x, a!.y - b!.y);
-  };
-
-  canvas.addEventListener('pointerdown', (event) => {
-    canvas.setPointerCapture(event.pointerId);
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  });
-  canvas.addEventListener('pointermove', (event) => {
-    const last = pointers.get(event.pointerId);
-    if (!last) {
-      return;
-    }
-    const spreadBefore = pointers.size === 2 ? spread() : 0;
-    const [dx, dy] = [event.clientX - last.x, event.clientY - last.y];
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    const camera = app.takeCamera();
-    if (pointers.size === 2) {
-      camera.zoom(spreadBefore / Math.max(spread(), 1));
-    } else if (event.buttons & 2) {
-      stir(app, camera, event, dx, dy);
-    } else {
-      camera.orbit(dx, dy);
-    }
-  });
-  for (const type of ['pointerup', 'pointercancel'] as const) {
-    canvas.addEventListener(type, (event) => pointers.delete(event.pointerId));
-  }
-  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-  canvas.addEventListener(
-    'wheel',
-    (event) => {
-      event.preventDefault();
-      app.takeCamera().zoom(Math.exp(event.deltaY * 0.0012));
-    },
-    { passive: false },
-  );
-}
-
-/** Pull the water in the basin along with the pointer. */
-function stir(app: App, camera: Camera, event: PointerEvent, dx: number, dy: number): void {
-  const { clientWidth, clientHeight } = canvas;
-  const aspect = clientWidth / clientHeight;
-  camera.fov = 2 * Math.atan(Picture.tanHalfHeight(aspect));
-  const at = (x: number, y: number) => camera.hit((x / clientWidth) * 2 - 1, 1 - (y / clientHeight) * 2, aspect, 0.04);
-  const here = at(event.clientX, event.clientY);
-  const before = at(event.clientX - dx, event.clientY - dy);
-  if (here && before) {
-    // The pointer has moved this far since the last event, about 1/60 s ago.
-    const velocity = here.map((p, i) => clamp((p - before[i]!) * 60, -2.5, 2.5)) as Vec3;
-    app.tank.stir = { position: here, velocity, strength: 0.5 };
-  }
 }
 
 async function start(): Promise<void> {
@@ -264,9 +214,14 @@ async function start(): Promise<void> {
     const app = new App(gpu, await tank, picture);
     Object.assign(window, { app }); // for the console and for tests
 
-    connectPointer(app);
+    connectPointer(canvas, app);
+    play.addEventListener('click', () => app.togglePause());
+    element('replay').addEventListener('click', () => app.restart());
     addEventListener('keydown', (event) => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement) {
+      if (
+        event.target instanceof HTMLInputElement ||
+        (event.target instanceof HTMLButtonElement && event.key === ' ')
+      ) {
         return;
       }
       const actions: Record<string, () => void> = {

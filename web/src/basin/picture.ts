@@ -107,7 +107,7 @@ export class Picture {
         ],
         sprite,
       ),
-      gpu.render([...foam, 'pits'], [{ format: HDR }], {
+      gpu.render([...foam, 'foamcontrols', 'pits'], [{ format: HDR }], {
         ...sprite,
         depth: true,
       }),
@@ -178,7 +178,10 @@ export class Picture {
         label,
         size: [Math.ceil(width / divisor), Math.ceil(height / divisor)],
         format,
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+        usage:
+          GPUTextureUsage.RENDER_ATTACHMENT |
+          GPUTextureUsage.TEXTURE_BINDING |
+          (label === 'depthTexture' ? GPUTextureUsage.COPY_SRC : 0),
       });
       this.resources[label] = this.targets[label]!.createView();
     };
@@ -190,6 +193,24 @@ export class Picture {
     create('domesDepth', 'depth32float');
     create('lightTexture', HDR);
     create('finishedTexture', navigator.gpu.getPreferredCanvasFormat());
+  }
+
+  /** Read a single ray distance at gesture start, even at reduced resolution. */
+  async pick(u: number, v: number): Promise<number> {
+    const texture = this.targets.depthTexture!;
+    const { device } = this.gpu;
+    const pixel = device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      const x = Math.max(0, Math.min(texture.width - 1, Math.floor(u * texture.width)));
+      const y = Math.max(0, Math.min(texture.height - 1, Math.floor(v * texture.height)));
+      const encoder = device.createCommandEncoder();
+      encoder.copyTextureToBuffer({ texture, origin: [x, y] }, { buffer: pixel }, [1, 1]);
+      device.queue.submit([encoder.finish()]);
+      await pixel.mapAsync(GPUMapMode.READ);
+      return new Float32Array(pixel.getMappedRange())[0]!;
+    } finally {
+      pixel.destroy();
+    }
   }
 
   /** Record one pass that draws into `outputs`. */

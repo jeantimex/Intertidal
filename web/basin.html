@@ -23,6 +23,28 @@
 
     <a id="source" href="https://github.com/jeantimex/Intertidal" target="_blank" rel="noopener">jeantimex</a>
 
+    <div id="playback" role="group" aria-label="Playback">
+      <button id="play" type="button" aria-label="Pause" title="Pause (Space)">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path class="pause" d="M5 4h5v16H5zm9 0h5v16h-5z" />
+          <path class="play" d="M6 3v18l15-9z" />
+        </svg>
+      </button>
+      <button id="replay" type="button" aria-label="Replay" title="Replay (R)">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1.4 7" />
+        </svg>
+      </button>
+    </div>
+
     <div id="status">
       <h1>Basin</h1>
       <p id="message" role="status">Real-time water in WebGPU</p>

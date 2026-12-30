@@ -45,10 +45,58 @@ body {
 #source {
   position: fixed;
   left: 20px;
-  bottom: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom));
   color: inherit;
   opacity: 0.8;
   text-decoration: none;
+}
+
+#playback {
+  position: fixed;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 28px;
+  background: rgb(22 34 43 / 80%);
+  box-shadow: 0 3px 14px rgb(0 0 0 / 20%);
+}
+
+#playback button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#playback button:hover {
+  background: rgb(255 255 255 / 13%);
+}
+
+#playback button:focus-visible {
+  outline: 2px solid #afe1e4;
+}
+
+#playback svg {
+  width: 21px;
+  height: 21px;
+}
+
+.loading #playback,
+#play:not(.paused) .play,
+#play.paused .pause {
+  display: none;
 }
 
 #status {

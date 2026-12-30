@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- The basin demo: a tap, a chute and a basin. Everything on this page is made by src/basin/main.ts. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Basin: Clear Water in WebGPU by Yong Su</title>
+    <meta
+      name="description"
+      content="Water from a tap runs down a chute and fills a basin, simulated with APIC and ray traced live in your browser with WebGPU. By Yong Su (jeantimex)."
+    />
+    <meta name="author" content="Yong Su (jeantimex)" />
+    <meta name="theme-color" content="#3c5560" />
+    <link rel="canonical" href="https://jeantimex.github.io/Intertidal/basin.html" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M0 10q4-6 8 0t8 0v6H0z' fill='%236fb0dc'/></svg>"
+    />
+    <link rel="stylesheet" href="/src/basin/basin.css" />
+  </head>
+  <body class="loading">
+    <canvas id="view" aria-label="Real-time simulation of water that runs down a chute into a basin"></canvas>
+
+    <nav>
+      <button type="button" id="tap" title="T">Close tap</button>
+      <button type="button" id="restart" title="R">Restart</button>
+      <button type="button" id="pause" title="Space">Pause</button>
+    </nav>
+    <a id="source" href="https://github.com/jeantimex/Intertidal" target="_blank" rel="noopener">jeantimex</a>
+
+    <div id="status">
+      <h1>Basin</h1>
+      <p id="message" role="status">Real-time water in WebGPU</p>
+      <div class="track"><div id="bar"></div></div>
+    </div>
+    <script type="module" src="/src/basin/main.ts"></script>
+  </body>
+</html>

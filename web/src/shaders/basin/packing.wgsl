@@ -2,8 +2,8 @@
  * Second half of packing the bubbles in the foam of the basin: they grow where there is room, and make way for each other.
  *
  * Of two bubbles, the one of higher rank stays and the other gives way. Ranks also decide about size, so the few large ones
- * find their place first, far from each other, and small ones fill the gaps. A bubble never shrinks. It ends by bursting,
- * all at once, here if a stronger one runs into it, and in diffuse.wgsl for other reasons.
+ * find their place first, far from each other, and small ones fill the gaps. At the edge of a patch only small caps
+ * remain exposed. A stronger neighbour can burst a bubble, as can ageing in diffuse.wgsl.
  *
  * When:   several times per step of the foam, each time after claim.wgsl.
  * Input:  pits, pitSpots, foamLayers. Output: position and bits of the foam in whitewater.
@@ -29,6 +29,19 @@ const PATIENCE = 0.08;
 
 /// Runs per step of the foam.
 override RUNS: f32 = 1.0;
+
+// Check the thinnest side two map cells (12 mm) from the centre.
+// A narrow strand can be dense at the centre and have open water on either side.
+fn foam_support(cell: vec2u) -> f32 {
+  let x = params.foamMapSize.x;
+  if (any(cell < vec2u(2)) || any(cell + 2u >= params.foamMapSize)) {
+    return 0.0;
+  }
+  let i = cell.y * x + cell.x;
+  let across = min(foamLayers[i - 2u], foamLayers[i + 2u]);
+  let along = min(foamLayers[i - 2u * x], foamLayers[i + 2u * x]);
+  return smoothstep(0.10, 0.44, min(across, along));
+}
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) invocation: vec3u) {
@@ -57,7 +70,13 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     return;
   }
   let rank = pit_rank(id);
-  let grown = max(radius, min(max(radius + GROWTH * time, SMALLEST_PIT), wish));
+  // Keep the particle's individual size near the rim, but compress its range.
+  // Retreat faster than growth when a cap drifts out of the patch.
+  let support = foam_support(mapCell);
+  let rim = SMALLEST_PIT * (1.0 + 0.45 * rank * rank);
+  let limit = mix(rim, LARGEST_PIT, support * support);
+  let goal = min(max(radius, wish), limit);
+  let grown = max(SMALLEST_PIT, clamp(goal, radius - 4.0 * GROWTH * time, radius + GROWTH * time));
 
   // Look at everything that could be near enough.
   let side = vec2i(params.foamMapSize * PIT_SPOTS);
@@ -102,7 +121,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     }
   }
 
-  if (canGrow && grown > radius) {
+  if (grown < radius || (canGrow && grown > radius)) {
     whitewater[index].bits = whitewater_bits(1u, id, pit_root(grown, hash1(random + 1u)));
   }
   // At most a third of a millimetre at a time.

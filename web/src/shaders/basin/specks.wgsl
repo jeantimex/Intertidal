@@ -34,6 +34,7 @@ struct VertexOut {
   @location(3) @interpolate(flat) lumps: vec2f, // height of its wide and of its small lump
   @location(4) @interpolate(flat) pore: f32, // radius of its pore, metres
   @location(5) @interpolate(flat) offset: vec2f, // centre of the smaller pore, metres
+  @location(6) @interpolate(flat) cap: vec3f, // cap radius, spread and strength of the surrounding foam
 }
 
 @vertex
@@ -51,8 +52,13 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   // More of them stick out than are sunk in.
   let height = 1.5 * hash1(random + 2u) - 0.5;
   out.lumps = vec2f(2.8 * f32(hash1(random) < WIDE_LUMPS), 0.84 * f32(hash1(random + 1u) < SMALL_LUMPS)) * height;
-  // Only what carries a wide lump needs a wide disc.
-  let radius = select(SPECK, WIDE_LUMP, out.lumps.x != 0.0);
+  // Packing pushes fine foam out of the cap's footprint. Keep a soft layer
+  // around its base, fading into the neighbouring specks over a few mm.
+  let cap = select(0.0, pit_radius(particle.bits), (particle.bits & 3u) == 1u);
+  let spread = min(1.65 * cap, WIDE_LUMP - cap);
+  let backing = controls.backing * smoothstep(0.0, 0.0036, cap);
+  out.cap = vec3f(cap, spread, backing);
+  let radius = max(select(SPECK, WIDE_LUMP, out.lumps.x != 0.0), cap + spread);
   let corner = (vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0) * radius;
   out.place = corner;
   // Seen at a low angle the disc is flat.
@@ -68,8 +74,13 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   return out;
 }
 
+struct SpeckOut {
+  @location(0) foam: vec4f,
+  @location(1) backing: f32,
+}
+
 @fragment
-fn fs(in: VertexOut) -> @location(0) vec4f {
+fn fs(in: VertexOut) -> SpeckOut {
   let away = length(in.place);
   let disc = max(1.0 - (away * away) / (WIDE_LUMP * WIDE_LUMP), 0.0);
   let small = max(1.0 - (away * away) / (SMALL_LUMP * SMALL_LUMP), 0.0);
@@ -91,11 +102,28 @@ fn fs(in: VertexOut) -> @location(0) vec4f {
   let behind = in.depth - surface;
   let seen = select(exp(-max(behind - 0.024, 0.0) * 150.0), 0.0, behind < -0.03) * in.strength;
   let speck = max(1.0 - (away * away) / (SPECK * SPECK), 0.0);
-  return
-    vec4f(
-      speck * speck * seen,
-      (in.lumps.x * disc * disc + in.lumps.y * small * small) * seen,
-      rim * visible * seen,
-      pores * visible * seen,
-    );
+  let foot = smoothstep(0.48 * in.cap.x, 0.90 * in.cap.x + 0.0001, away);
+  let fade = 1.0 - smoothstep(0.12, 1.0, (away - in.cap.x) / max(in.cap.y, 1e-6));
+  // The smallest pores share the film of their parent speck.
+  var backing = in.cap.z * foot * fade;
+  var flecks = vec2f(0);
+  if (backing > 0.0) {
+    // Small cells in the film travel with the cap. Lose the pores at a distance.
+    let cell = 0.00125;
+    let p = (in.place + in.offset) / cell;
+    let tile = vec2i(floor(p));
+    let seed = hash3(tile.x, tile.y, 13);
+    let centre = 0.30 + 0.40 * vec2f(hash1(seed), hash1(seed + 1u));
+    let r = mix(0.16, 0.38, hash1(seed + 2u));
+    let dist = length(fract(p) - centre) / r;
+    let resolve = smoothstep(1.0, 3.5, cell / (in.depth * view.pixelSize));
+    flecks =
+      vec2f(1.0 - smoothstep(0.0, 0.48, abs(dist - 1.0)), 0.68 * (1.0 - smoothstep(0.1, 1.0, dist)))
+        * backing
+        * resolve;
+    backing *= 1.0 - 0.12 * flecks.y;
+  }
+  backing += controls.backing * 0.14 * in.pore / PORE * rim * visible;
+  let lumps = in.lumps.x * disc * disc + in.lumps.y * small * small;
+  return SpeckOut(vec4f(speck * speck, lumps, vec2f(rim, pores) * visible + flecks) * seen, backing * seen);
 }

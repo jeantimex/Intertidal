@@ -28,6 +28,20 @@ body {
   cursor: grabbing;
 }
 
+.lil-gui.lil-root {
+  --background-color: rgba(25, 35, 42, 0.94);
+  --title-background-color: #253741;
+  --widget-color: #3a4b53;
+  --number-color: #afe1e4;
+  --font-size: 12px;
+  --widget-height: 24px;
+  --name-width: 49%;
+  margin-top: max(12px, env(safe-area-inset-top));
+  border-radius: 9px;
+  overflow: hidden;
+  max-width: calc(100vw - 30px);
+}
+
 #source {
   position: fixed;
   left: 20px;

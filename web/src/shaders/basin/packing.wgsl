@@ -12,9 +12,6 @@
 /// Each cap chooses at most one neighbour. Zero means no contact.
 @group(0) @binding(5) var<storage, read_write> partners: array<u32>;
 
-/// Width of the wall of fine foam between two caps, in metres.
-const WALL = 0.65e-3;
-
 // Check the thinnest side two map cells (12 mm) from the centre.
 // A narrow strand can be dense at the centre and have open water on either side.
 fn foam_support(cell: vec2u) -> f32 {
@@ -43,7 +40,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   let radius = pits[index].w;
   let isNew = radius == 0.0;
   let random = hash3(i32(id), i32(params.stepIndex), 17);
-  if (isNew && hash1(random) > params.dt / 0.15) {
+  if (isNew && hash1(random) >= controls.birthRate * params.dt / 0.15) {
     return;
   }
 
@@ -57,7 +54,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   let cellSize = params.foamMapCell / f32(PIT_SPOTS);
   let side = vec2i(params.foamMapSize * PIT_SPOTS);
   let centre = vec2i(particle.position.xy / cellSize);
-  let reach = i32(ceil((size + LARGEST_PIT + WALL) / cellSize));
+  let reach = i32(ceil((size + LARGEST_PIT + controls.wallSpacing) / cellSize));
   var shift = vec2f(0);
   var compression = 0.0;
   var strongest = 0.0;
@@ -76,7 +73,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         continue;
       }
       let distance = length(offset.xy);
-      let overlap = size + pit.w + WALL - distance;
+      let overlap = size + pit.w + controls.wallSpacing - distance;
       if (overlap <= 0.0) {
         continue;
       }
@@ -112,7 +109,9 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     let large = max(radius, pits[other].w);
     let resistance = 1.0 + pow(large / 0.0021, 3.0);
     let squeeze = smoothstep(0.004, 0.045, closing);
-    let rate = support * squeeze * (15.0 * compression + 155.0 * closing) / resistance;
+    // Allow mid-sized caps to coalesce further without accelerating new seeds.
+    let growth = mix(1.0, controls.largeGrowth, smoothstep(0.0014, 0.0024, large));
+    let rate = controls.mergeRate * growth * support * squeeze * (15.0 * compression + 155.0 * closing) / resistance;
     let pair = hash3(i32(min(index, other)), i32(max(index, other)), i32(params.stepIndex));
     if (hash1(pair) < rate * params.dt && radius < limit * 0.95) {
       partners[index] = partner;

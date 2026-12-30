@@ -110,6 +110,39 @@ const PARAM_SETTINGS = 160;
 const count = (size: readonly number[]) => size.reduce((product, n) => product * n, 1);
 
 export class Tank {
+  readonly foam = {
+    birthRate: 1,
+    mergeRate: 1,
+    largeGrowth: 2.1,
+    wallSpacing: 0.65,
+    opacity: 1,
+    upperLight: 1,
+    lowerLight: 0.24,
+    detail: 1,
+    arcWidth: 1,
+    backing: 1,
+  };
+
+  updateFoam(): void {
+    const { birthRate, mergeRate, largeGrowth, wallSpacing, opacity, upperLight, lowerLight, detail } = this.foam;
+    this.gpu.device.queue.writeBuffer(
+      this.resources.controls as GPUBuffer,
+      0,
+      new Float32Array([
+        birthRate,
+        mergeRate,
+        largeGrowth,
+        wallSpacing * 0.001,
+        opacity,
+        upperLight,
+        lowerLight,
+        detail,
+        this.foam.arcWidth,
+        this.foam.backing,
+      ]),
+    );
+  }
+
   readonly gridSize: Vec3;
   /** Voxels of the drawn water surface, twice as fine as the grid. The first number is padded for texture copies. */
   readonly surfaceSize: Vec3;
@@ -199,6 +232,8 @@ export class Tank {
     const volumeCells = count(this.volumeSize);
     const binGroups = Math.ceil(this.binCount / 256);
     resources.params = gpu.uniform('params', PARAMS_BYTES);
+    resources.controls = gpu.uniform('controls', 48);
+    this.updateFoam();
     this.foamParams = gpu.uniform('foamParams', PARAMS_BYTES);
     resources.tap = gpu.uniform('tap', 32);
 
@@ -316,8 +351,8 @@ export class Tank {
         BOX_Z: TANK_SIZE[2],
       }),
       claimSpots: compile(['pitsize', 'claim']),
-      packBubbles: compile(['pitsize', 'packing']),
-      mergeBubbles: compile(['pitsize', 'packing'], 'merge'),
+      packBubbles: compile(['pitsize', 'foamcontrols', 'packing']),
+      mergeBubbles: compile(['pitsize', 'foamcontrols', 'packing'], 'merge'),
       volume: compile(['volume']),
       listWhitewater: compile(['waves', 'compact'], 'white'),
       splat: compile(['splat']),

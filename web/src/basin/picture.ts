@@ -99,13 +99,20 @@ export class Picture {
       gpu.compute([...scene, 'bounce']),
       gpu.compute([...scene, 'tankwater', 'photons']),
       gpu.render([...scene, 'tankwater', 'front'], [{ format: HDR }, { format: 'r32float' }]),
-      gpu.render([...foam, 'specks'], [{ format: HDR, blend: addKeepHighest }], sprite),
+      gpu.render(
+        [...foam, 'foamcontrols', 'specks'],
+        [
+          { format: HDR, blend: addKeepHighest },
+          { format: 'r8unorm', blend: { color: addKeepHighest.alpha, alpha: addKeepHighest.alpha } },
+        ],
+        sprite,
+      ),
       gpu.render([...foam, 'pits'], [{ format: HDR }], {
         ...sprite,
         depth: true,
       }),
       gpu.render([...scene, 'tankwater', 'milk', 'basinview'], [{ format: HDR }]),
-      gpu.render([...foam, 'sink', 'surroundings', 'basinfoam'], [{ format }]),
+      gpu.render([...foam, 'sink', 'surroundings', 'foamcontrols', 'basinfoam'], [{ format }]),
       gpu.render(['smooth'], [{ format }], { vs: 'vs', fs: 'fs' }),
     ]);
     const names = ['front', 'foam', 'pits', 'look', 'finish', 'smooth'];
@@ -178,6 +185,7 @@ export class Picture {
     create('normalTexture', HDR);
     create('depthTexture', 'r32float');
     create('foamTexture', HDR);
+    create('backingTexture', 'r8unorm');
     create('domeTexture', HDR);
     create('domesDepth', 'depth32float');
     create('lightTexture', HDR);
@@ -260,7 +268,7 @@ export class Picture {
     }
     // The nearest surface, where foam is seen on it, and the clear bubbles in the foam.
     this.pass(encoder, 'front', resources, ['normalTexture', 'depthTexture']);
-    this.pass(encoder, 'foam', resources, ['foamTexture'], { sprites: FOAM_ARGS });
+    this.pass(encoder, 'foam', resources, ['foamTexture', 'backingTexture'], { sprites: FOAM_ARGS });
     this.pass(encoder, 'pits', resources, ['domeTexture'], { sprites: DOMES_ARGS, depth: 'domesDepth' });
 
     this.pass(encoder, 'look', resources, ['lightTexture']);

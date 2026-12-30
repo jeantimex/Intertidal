@@ -9,6 +9,7 @@ import { Gpu } from '../core/gpu';
 import { clamp } from '../core/math';
 import { Camera, type Limits, type Vec3 } from '../render/camera';
 import { filmView, type View } from './film';
+import { foamPanel } from './panel';
 import { FIELD_OF_VIEW, Picture } from './picture';
 import { Tank, TANK_QUALITY, type TankQualityName } from './tank';
 
@@ -55,6 +56,7 @@ function chooseQuality(): TankQualityName {
 class App {
   ready = false;
   private paused = false;
+  private redraw = false;
   private view: View = filmView(0);
   /** The visitor's camera. Until there is one, the film runs. */
   camera?: Camera;
@@ -89,6 +91,11 @@ class App {
 
   togglePause(): void {
     this.setPaused(!this.paused);
+  }
+
+  updateFoam(): void {
+    this.tank.updateFoam();
+    this.redraw = true;
   }
 
   /** Simulate a number of seconds at once and draw the result. */
@@ -175,9 +182,10 @@ class App {
     }
     this.tank.stir.strength *= 0.8;
     const cameraMoved = this.camera?.update(interval / 1000) ?? false;
-    if (steps === 0 && !cameraMoved && !this.picture.isSettling && this.paused) {
+    if (steps === 0 && !cameraMoved && !this.picture.isSettling && this.paused && !this.redraw) {
       return;
     }
+    this.redraw = false;
     this.draw(steps > 0);
     this.inFlight++;
     void this.gpu.device.queue.onSubmittedWorkDone().then(() => this.inFlight--);
@@ -258,6 +266,9 @@ async function start(): Promise<void> {
 
     connectPointer(app);
     addEventListener('keydown', (event) => {
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement) {
+        return;
+      }
       const actions: Record<string, () => void> = {
         ' ': () => app.togglePause(),
         r: () => app.restart(),
@@ -272,6 +283,11 @@ async function start(): Promise<void> {
       await gpu.device.queue.onSubmittedWorkDone();
     }
     app.ready = true;
+    foamPanel(
+      app.tank.foam,
+      () => app.updateFoam(),
+      () => app.togglePause(),
+    );
     document.body.classList.remove('loading');
     // The first drop should not fall behind the loading screen.
     setTimeout(() => requestAnimationFrame(app.frame), FADE_TIME);

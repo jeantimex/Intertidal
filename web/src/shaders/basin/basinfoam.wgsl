@@ -161,7 +161,15 @@ fn fine_foam(foam: vec3f, lump: f32, sunlit: f32) -> vec3f {
 }
 
 /// A clear bubble set into foam of the colour `white`, `bubble` is from pits.wgsl.
-fn clear_bubble(bubble: vec4f, up: vec3f, ray: vec3f, water: vec3f, white: vec3f, radius: f32) -> vec3f {
+fn clear_bubble(
+  bubble: vec4f,
+  up: vec3f,
+  ray: vec3f,
+  water: vec3f,
+  white: vec3f,
+  radius: f32,
+  transmitted: vec3f,
+) -> vec3f {
   let n = bubble.xyz;
   // 0 in the middle, 1 at the rim.
   let level = n - up * dot(n, up);
@@ -169,9 +177,10 @@ fn clear_bubble(bubble: vec4f, up: vec3f, ray: vec3f, water: vec3f, white: vec3f
 
   // The water below lies in the shade of the foam, and its curved surface no longer mirrors the window as a whole.
   let calm = (water * 0.20 + white * 0.072) / (0.30 + dot(water, vec3f(0.3, 0.6, 0.1)));
-  // Under small bubbles there is more foam.
+  // Small caps transmit the local water colour through the thin film.
   let open = smooth_ramp(0.0010, 0.0045, radius);
-  let floor = mix(white * 0.36, calm, mix(0.0, 0.9, open));
+  let base = mix(white * 0.36, calm, 0.9 * open);
+  let floor = mix(transmitted, base, smoothstep(0.0010, 0.0026, radius));
   // The wall of foam around it. Light from the window falls on the far side, where it shows as a crescent. The near side stays
   // dark. In small bubbles all of this runs together.
   let rim = level / sqrt(1.0 - PIT_SINK * PIT_SINK);
@@ -186,7 +195,7 @@ fn clear_bubble(bubble: vec4f, up: vec3f, ray: vec3f, water: vec3f, white: vec3f
   color = mix(color, min(soft_surroundings(reflect(ray, n)), vec3f(1.5)), mirror);
   // The wall scatters light all around the cap, even opposite the window.
   let lip = smoothstep(mix(0.39, 0.62, open), 0.89, away);
-  let wallLight = white * (1.17 + 0.40 * crescent);
+  let wallLight = max(white, floor) * (1.17 + 0.40 * crescent);
   color = mix(color, wallLight, lip);
   // Soften the rim and fade subpixel bubbles.
   let edge = smooth_ramp(0.0, max(1.0, 0.13 * bubble.w), (1.0 - away) * bubble.w + 0.4);
@@ -231,15 +240,19 @@ fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
     // A shared wall stays bright even where neighbouring pore shadows overlap.
     let rim = specks.b / (1.0 + 0.75 * specks.b);
     let core = min(specks.a, 1.0) * (1.0 - 0.75 * rim);
-    let micro = 1.0 + 0.44 * rim - (mix(0.55, 0.47, dense) + 0.06 * backlit) * core;
     let white = fine_foam(foam, lump, sunlit) * mix(0.764, 0.933, dense);
     var share = covers(foam.z + 0.15 * lump * smooth_ramp(0.1, 0.4, foam.z), specks.r);
-    var color = white * micro;
+    // A thin edge shows the water underneath. Deeper layers scatter more light.
+    // Limit bright reflections so the rim remains brighter than the centre.
+    let film = smoothstep(0.24, 1.18, foam.z);
+    let through = min(light, white * mix(1.45, 1.0, film));
+    let transmitted = mix(through, white * 0.62, mix(0.08, 0.64, film));
+    var color = mix(white, transmitted, core) + white * (0.44 * rim);
     let bubble = textureLoad(domeTexture, pixel, 0);
     if (bubble.w > 0.0) {
       let up = normalize(vec3f(0, 0, 1) + 0.6 * surface.xyz);
       let radius = bubble.w * away * view.pixelSize;
-      color = clear_bubble(bubble, up, ray, light, white, radius);
+      color = clear_bubble(bubble, up, ray, light, white, radius, transmitted);
       color = mix(color, white, 0.08 * dense + 0.10 * (1.0 - backlit));
       // A bubble is there as a whole, also where the foam around it ends. How well one sees it depends on the foam around its
       // middle: without any it is as clear as the water.

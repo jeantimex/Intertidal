@@ -229,20 +229,48 @@ fn clear_bubble(
 
 /// From light to colours on the screen.
 fn finish(light: vec3f, place: vec2f) -> vec4f {
+  if (view_mode_at(place) == 1.0) {
+    return vec4f(pow(clamp(light, vec3f(0), vec3f(1)), vec3f(1.0 / 2.2)), 1);
+  }
   // Interleaved gradient noise hides steps between two brightnesses.
   let noise = (fract(52.9829189 * fract(dot(floor(place), vec2f(0.06711056, 0.00583715)))) - 0.5) / 255.0;
   return vec4f(vec3f(develop(light.r), develop(light.g), develop(light.b)) + noise, 1);
 }
 
+// A cap is analytic. Project a triangular lattice onto its curved surface,
+// keeping only the outline when the triangles are smaller than a few pixels.
+fn cap_wire(bubble: vec4f, surface: vec3f, pixels: f32) -> f32 {
+  let up = normalize(vec3f(0, 0, 1) + 0.6 * surface);
+  let x = normalize(cross(vec3f(0, 1, 0), up));
+  let sink = cap_sink(bubble.w);
+  let p = vec2f(dot(bubble.xyz, x), dot(bubble.xyz, cross(up, x))) / sqrt(1.0 - sink * sink);
+  let grid = vec3f(p.y, 0.866 * p.x + 0.5 * p.y, 0.866 * p.x - 0.5 * p.y) * 2.0;
+  let d = abs(grid - round(grid));
+  let edge = min(d.x, min(d.y, d.z)) * 0.5 * pixels;
+  let line = (1.0 - smoothstep(0.0, 1.0, edge)) * smoothstep(5.0, 10.0, pixels);
+  let rim = 1.0 - smoothstep(0.0, 1.25, (1.0 - length(p)) * pixels);
+  return max(line, rim * smoothstep(0.6, 2.5, pixels));
+}
+
 @fragment
 fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
   let pixel = vec2i(place.xy);
-  var light = textureLoad(lightTexture, pixel, 0).rgb;
+  let scene = textureLoad(lightTexture, pixel, 0);
+  var light = scene.rgb;
+  let mode = view_mode_at(place.xy);
+  if (mode == 2.0 || mode == 3.0 || view.foamCover == 0.0) {
+    return finish(light, place.xy);
+  }
   let surface = textureLoad(normalTexture, pixel, 0);
-  let specks = textureLoad(foamTexture, pixel, 0);
+  // Density changes where gaps open in the film. Keep the simulated cap
+  // positions and sizes intact, even when scrubbing on a paused frame.
+  let specks = textureLoad(foamTexture, pixel, 0) * view.foamCover;
   // The map knows nothing about height. The specks tell whether its foam is at this surface or above or below it.
-  let backing = textureLoad(backingTexture, pixel, 0).r;
-  let here = max(smooth_ramp(0.3, 0.9, specks.r), smoothstep(0.0, 0.4, backing)) * smooth_ramp(0.35, 0.65, surface.z);
+  let backing = min(1.0, textureLoad(backingTexture, pixel, 0).r * view.foamCover);
+  let here =
+    min(1.0, sqrt(view.foamCover))
+      * max(smooth_ramp(0.3, 0.9, specks.r), smoothstep(0.0, 0.4, backing))
+      * smooth_ramp(0.35, 0.65, surface.z);
   if (surface.w > 0.5 && here > 0.0) {
     let ray = pixel_ray(place.xy);
     let away = textureLoad(depthTexture, pixel, 0).r;
@@ -250,11 +278,35 @@ fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
     if (any(point.xy < ROOM_LOW) || any(point.xy > ROOM_HIGH)) {
       return finish(light, place.xy);
     }
-    let foam = foam_map(point.xy);
+    let bubble = textureLoad(domeTexture, pixel, 0);
+    if (mode == 4.0) {
+      var line = scene.a;
+      var n = surface.xyz;
+      if (bubble.w > 0.0) {
+        let pixels = bubble.w / (away * dot(ray, view.forward) * view.pixelSize);
+        line = cap_wire(bubble, n, pixels);
+        n = bubble.xyz;
+      }
+      let face = 0.17 * clay_light(n);
+      let mesh = vec3f(mix(face, 1.65, line));
+      let film = max(smoothstep(0.8, 3.0, specks.r), backing);
+      return finish(mix(light, mesh, here * select(film, 1.0, bubble.w > 0.0)), place.xy);
+    }
+    let foam = foam_map(point.xy) * view.foamCover;
+    if (mode == 1.0) {
+      // Use the actual cap normals and the slope of the foam layer under them.
+      let slope = foam.xy * FOAM_HEIGHT * 1.3 * exp(-1.3 * foam.z);
+      let n = select(normalize(surface.xyz - vec3f(slope, 0)), bubble.xyz, bubble.w > 0.0);
+      let film = max(covers(foam.z, specks.r), backing);
+      let share = select(film, 1.0, bubble.w > 0.0);
+      let relief = 1.0 + clamp(0.10 * specks.g + 0.12 * specks.b - 0.14 * specks.a, -0.22, 0.18);
+      let clay = CLAY_FOAM * clay_light(n) * select(relief, 1.0, bubble.w > 0.0);
+      return finish(mix(light, vec3f(clay), share * here), place.xy);
+    }
     let sunlit = clamp(surface.w - 1.0, 0.0, 1.0);
 
     // The layer keeps some light from the water beside it.
-    let beside = foam_map(point.xy + normalize(view.sunDirection.xy) * 0.007).z;
+    let beside = foam_map(point.xy + normalize(view.sunDirection.xy) * 0.007).z * view.foamCover;
     let shadow = covers(beside, 7.0 * beside);
     light *= 1.0 - controls.shadow * shadow * here;
 
@@ -278,7 +330,6 @@ fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
     let transmitted = mix(through, bubbleLight * 0.62, mix(0.08, 0.64, film));
     var color = mix(filmLight, transmitted, core) + bubbleLight * (0.44 * rim);
     color = mix(filmLight, color, controls.detail);
-    let bubble = textureLoad(domeTexture, pixel, 0);
     // A dense bed of fine bubbles surrounds the cap and shows through its
     // lower seam. Keep the clear centre and the reflected arc separate.
     let milk = max(color, FOAM_LIT * filmTint * (0.82 + controls.detail * (0.30 * rim - 0.37 * core)));
@@ -297,7 +348,7 @@ fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
       let foot = smoothstep(0.68, 1.0, length(level) / cap) * (1.0 - smoothstep(-0.18, 0.12, dot(level, view.up)));
       color = mix(color, bed, foot * backing * 0.58);
       let middle = point.xy - level.xy / cap * radius;
-      share = max(share * 0.5, 0.95 * smooth_ramp(0.08, 0.40, foam_map(middle).z));
+      share = max(share * 0.5, 0.95 * smooth_ramp(0.08, 0.40, foam_map(middle).z * view.foamCover));
     } else {
       color = bed;
       share += (1.0 - share) * backing * 0.93;

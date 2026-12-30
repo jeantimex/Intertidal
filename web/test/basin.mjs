@@ -1,10 +1,61 @@
-/** Check droplet contact and bubble merging in the Basin solver. */
+/** Check view comparisons, droplet contact and bubble merging in Basin. */
 import assert from 'node:assert/strict';
 import { start } from './harness.mjs';
 
 const session = await start({ baseline: null });
 try {
   const page = await session.open('new', 'detail=lite', [640, 360], 'basin.html');
+  const views = await page.evaluate(async () => {
+    app.advance(0.25);
+    const time = app.tank.time;
+    const buttons = [...document.querySelectorAll('.basin-views button')];
+    const selected = [];
+    const sizes = [];
+    const adjust = (name, value) => {
+      const input = document.querySelector(`input[aria-describedby="foam-help-${name}"]`);
+      input.value = String(value);
+      input.dispatchEvent(new Event('input'));
+    };
+    const divider = document.getElementById('split');
+    for (const button of buttons) {
+      button.click();
+      if (app.picture.mode === 2) {
+        for (const size of [0, 0.25, 0.45]) {
+          adjust('particleSize', size);
+          app.advance(0);
+          sizes.push(app.tank.water.particleSize);
+        }
+      }
+      app.advance(0);
+      await app.gpu.device.queue.onSubmittedWorkDone();
+      selected.push([app.picture.mode, button.textContent, button.getAttribute('aria-pressed'), divider.hidden]);
+    }
+    const splits = [];
+    for (const key of ['End', 'Home', 'ArrowRight']) {
+      divider.dispatchEvent(new KeyboardEvent('keydown', { key }));
+      splits.push(app.picture.split);
+      app.advance(0);
+    }
+    divider.dispatchEvent(new MouseEvent('dblclick'));
+    splits.push(app.picture.split);
+    buttons[0].click();
+    const coverage = [0, 0.5, 2, 1].map((amount) => {
+      adjust('coverage', amount);
+      app.advance(0);
+      return app.tank.foam.coverage;
+    });
+    await app.gpu.device.queue.onSubmittedWorkDone();
+    return { selected, splits, sizes, coverage, hidden: divider.hidden, elapsed: app.tank.time - time };
+  });
+  assert.deepEqual(views.sizes, [0, 0.25, 0.45]);
+  assert.deepEqual(views.coverage, [0, 0.5, 2, 1]);
+  assert.deepEqual(views.splits, [1, 0, 0.02, 0.5]);
+  assert.ok(views.hidden);
+  assert.equal(views.elapsed, 0);
+  assert.deepEqual(
+    views.selected,
+    ['Beauty', 'Clay', 'Particles', 'Wetness', 'Mesh'].map((name, i) => [i, name, 'true', i === 0]),
+  );
   // Isolated drops on the chute and floor should settle, but still respond to a push.
   const drops = await page.evaluate(async () => {
     const { tank, gpu } = app;

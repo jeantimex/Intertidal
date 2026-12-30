@@ -231,11 +231,6 @@ fn fine_radius() -> f32 {
   return 0.4 * view.foamRadius;
 }
 
-/// Brightness of a plain grey surface, for the clay view: a little light from above and a lamp from the side.
-fn clay_light(n: vec3f) -> f32 {
-  return 0.50 + 0.22 * n.z + 0.62 * max(dot(n, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0);
-}
-
 /// Match the size cutoff used by the foam coverage and dome passes.
 fn patch_radius(id: u32, life: f32) -> f32 {
   return fine_radius() * (0.75 + 0.45 * hash1(id ^ 0x2c1bu)) * clamp(0.4 + 1.5 * life, 0.0, 1.0);

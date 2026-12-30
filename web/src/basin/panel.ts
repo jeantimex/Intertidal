@@ -1,7 +1,10 @@
 import GUI from 'lil-gui';
+import { MODES } from '../ui/views';
 import type { Tank } from './tank';
 
-const descriptions: Record<keyof Tank['foam'] | keyof Tank['water'] | 'pause' | 'reset', string> = {
+const descriptions: Record<keyof Tank['foam'] | keyof Tank['water'] | 'reset', string> = {
+  particleSize:
+    'Particles view only. Shrink blue water dots to see mint foam and pale bubbles. Zero hides the water dots.',
   waterColor: 'Tints deeper water more strongly than shallow drops. White leaves clear water untinted.',
   transparency: 'Lower this to obscure the bottom. At 1, only the tint and trapped bubbles affect clarity.',
   reflections: 'Scales surface reflections. Lower it to see through glare on the water.',
@@ -11,6 +14,7 @@ const descriptions: Record<keyof Tank['foam'] | keyof Tank['water'] | 'pause' | 
   pressureSteps: 'More iterations keep water volume steadier but cost more GPU time per step.',
   wallDrag: 'Slows fast water as it runs along the steel chute and walls.',
   filmDrag: 'Slows thin sheets of water on steel as the stream drains away.',
+  coverage: '0 hides foam and bubbles, 1 is the original look, 2 adds coverage. Works while paused.',
   filmColor: 'Tints the thin layer of foam between bubbles. White keeps the natural lighting.',
   filmBrightness: 'Brightens or darkens the foam layer without changing its opacity.',
   opacity: 'Lower this to see more water through the foam and bubble caps.',
@@ -36,13 +40,33 @@ const descriptions: Record<keyof Tank['foam'] | keyof Tank['water'] | 'pause' | 
   mergeRate: 'Higher values make bubbles more likely to merge when pressed together.',
   largeGrowth: 'Helps larger bubbles merge in dense foam. Try 5–8 during playback. The original setting was 2.1.',
   wallSpacing: 'Sets the target gap between bubble rims in millimetres. Lower it to pack them closer.',
-  pause: 'Freeze the water to compare appearance settings. Resume to see bubbles grow.',
   reset: 'Restore the initial water, solver and foam settings without restarting the simulation.',
 };
 
 /** Shading can be compared on a paused frame. Growth needs moving water. */
-export function basinPanel({ water, foam }: Tank, update: () => void, pause: () => void): void {
-  const gui = new GUI({ title: 'Basin', width: 278 });
+export function basinPanel({ water, foam }: Tank, update: () => void, onView: (index: number) => void) {
+  const gui = new GUI({ title: 'Basin', width: 300 });
+  const views = document.createElement('div');
+  views.className = 'basin-views';
+  views.setAttribute('role', 'group');
+  views.setAttribute('aria-label', 'View');
+  gui.$children.append(views);
+  const buttons = MODES.map((name, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = name;
+    button.title = `${name} (${index + 1})`;
+    button.style.setProperty('--i', String(index));
+    button.addEventListener('click', () => selectView(index));
+    views.append(button);
+    return button;
+  });
+  function selectView(index: number) {
+    buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
+    size.domElement.toggleAttribute('hidden', index !== 2);
+    onView(index);
+  }
+  const size = gui.add(water, 'particleSize', 0, 1.5, 0.01).name('Water particle size');
   const liquid = gui.addFolder('Water').close();
   liquid.addColor(water, 'waterColor').name('Water color');
   liquid.add(water, 'transparency', 0, 1, 0.01).name('Transparency');
@@ -61,6 +85,7 @@ export function basinPanel({ water, foam }: Tank, update: () => void, pause: () 
   liquid.add(water, 'filmDrag', 0, 30, 0.5).name('Water film drag');
 
   const look = gui.addFolder('Foam appearance');
+  look.add(foam, 'coverage', 0, 2, 0.01).name('Foam & bubbles');
   look.addColor(foam, 'filmColor').name('Film color');
   look.add(foam, 'filmBrightness', 0, 2, 0.01).name('Film brightness');
   look.add(foam, 'opacity', 0, 1.3, 0.01).name('Film opacity');
@@ -93,7 +118,6 @@ export function basinPanel({ water, foam }: Tank, update: () => void, pause: () 
   growth.add(foam, 'largeGrowth', 0, 10, 0.05).name('Large bubble growth');
   growth.add(foam, 'wallSpacing', 0.2, 1.5, 0.01).name('Gap (mm)');
   gui.onChange(update);
-  gui.add({ pause }, 'pause').name('Pause / resume');
   gui.add({ reset: () => gui.reset() }, 'reset').name('Reset settings');
   for (const controller of gui.controllersRecursive()) {
     const help = document.createElement('div');
@@ -106,4 +130,5 @@ export function basinPanel({ water, foam }: Tank, update: () => void, pause: () 
     }
   }
   gui.close();
+  return selectView;
 }

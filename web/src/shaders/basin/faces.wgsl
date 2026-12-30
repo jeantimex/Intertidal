@@ -26,6 +26,15 @@ struct Shot {
   basinFaceCount: u32,
   /// Number of passes that bounce.wgsl has made.
   bouncePass: u32,
+  mode: u32,
+  split: f32,
+  splitSlope: f32,
+  foamCover: f32,
+}
+
+fn shot_mode_at(pixel: vec2f) -> u32 {
+  let divider = shot.split + (0.5 * shot.resolution.y - pixel.y) * shot.splitSlope;
+  return select(shot.mode, 0u, pixel.x < divider);
 }
 
 /// A flat rectangle of steel: one corner and two edges.

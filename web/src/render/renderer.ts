@@ -23,9 +23,9 @@ import { foamCopies, MAX_MIST, OpenSea, type Sim } from '../sim/sim';
 import { lightBlock, lookBlock, settings } from '../settings';
 import type { Scene } from '../scene';
 import { RockVolume } from './rock';
+import { splitSlope } from '../ui/split';
 
-/** The views, in the order of their numbers. The shaders use the same numbers. */
-export const MODES = ['Beauty', 'Clay', 'Particles', 'Wetness', 'Mesh'] as const;
+export { MODES } from '../ui/views';
 const PARTICLES_VIEW = 2;
 
 /** Slightly shifted rock samples that are averaged while the camera rests, to smooth edges. */
@@ -34,8 +34,6 @@ const ROCK_SAMPLES = 24;
 const HISTORY = 6;
 /** Each frame shades one rock tile in this many (see rock.wgsl); at rest every tile still gets all its samples. */
 const TURNS = 8;
-/** Largest lean of the split line, as horizontal per vertical: 17 degrees. */
-const SPLIT_LEAN = Math.tan((17 * Math.PI) / 180);
 
 /** Colours before tone mapping. Half floats, because glints are many times brighter than white. */
 const HDR: GPUTextureFormat = 'rgba16float';
@@ -177,7 +175,7 @@ export class Renderer {
     const constants = { COVE: Number(terrain === 'cove') };
     const rock = ['rockbox', 'rockfield', 'pebbles', 'mineral'];
     const water = [...BASE_FILES, 'grid', 'waves', ...rock, 'water'];
-    const views = ['beauty', 'clay', 'particles', 'wetness', 'mesh'];
+    const views = ['beauty', 'clay', 'particles', 'wetness', 'wireframe', 'mesh'];
 
     return collect({
       // Takes longest, so it goes first.
@@ -272,16 +270,6 @@ export class Renderer {
 
   get hasWhitewater(): boolean {
     return 'foam' in this.pipelines;
-  }
-
-  /**
-   * Lean of the split line (horizontal per vertical): to the right on the left half, to the left on the right half. It
-   * swings through upright in the middle, and straightens near the sides so either view can fill the screen.
-   */
-  slope(aspect: number): number {
-    const most = 2 * aspect * Math.min(this.split, 1 - this.split);
-    const lean = SPLIT_LEAN * Math.sin(2 * Math.PI * this.split);
-    return Math.max(-most, Math.min(most, lean));
   }
 
   /** Create the textures anew when the size of the picture changes. */
@@ -424,7 +412,7 @@ export class Renderer {
       0.00095 * speckScale * settings.foam.size, // radius of a foam speck in metres
       0.85 * settings.spray.size, // factor on the radius of droplets
       this.split * this.width,
-      this.slope(this.width / this.height),
+      splitSlope(this.split, this.width / this.height),
       ...previousCamera.with(3, this.history).with(7, tilePhase).with(15, this.tileTurns),
       ...lookBlock(settings),
       ...light,
@@ -481,7 +469,7 @@ export class Renderer {
         ...outputSize,
         preview ? 0 : this.mode,
         this.split,
-        this.slope(outputSize[0] / outputSize[1]),
+        splitSlope(this.split, outputSize[0] / outputSize[1]),
         0,
         0,
         0,

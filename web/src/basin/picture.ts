@@ -8,9 +8,10 @@ import { linear } from '../core/gpu';
 import { DEGREE } from '../core/math';
 import { DEFAULTS, lightBlock, lookBlock } from '../settings';
 import { loadEnvironment, loadWood } from './environment';
+import { splitSlope } from '../ui/split';
 import type { View } from './film';
 import { BASIN_FACE_COUNT, FACE_COUNT, faceData } from './sink';
-import { FOAM_SETTINGS, TANK_ORIGIN, TANK_SIZE, type Tank } from './tank';
+import { FOAM_SETTINGS, FOAM_SLOTS, TANK_ORIGIN, TANK_SIZE, type Tank } from './tank';
 
 /** Vertical field of view of a wide picture. A narrow one keeps the width instead, up to a point. */
 export const FIELD_OF_VIEW = 22.9 * DEGREE;
@@ -35,6 +36,8 @@ const DOMES_ARGS = 48;
 const SUN = [0.19968, 0.84865, 0.48982] as const;
 
 export class Picture {
+  mode = 0;
+  split = 0.36;
   /** Rays per pixel. */
   samples = 2;
   /** Distance between photons in metres. */
@@ -111,11 +114,15 @@ export class Picture {
         ...sprite,
         depth: true,
       }),
-      gpu.render([...scene, 'tankwater', 'milk', 'watercontrols', 'basinview'], [{ format: HDR }]),
+      gpu.render(
+        [...scene, 'tankwater', 'milk', 'watercontrols', 'wireframe', 'inspect', 'basinview'],
+        [{ format: HDR }],
+      ),
       gpu.render([...foam, 'sink', 'surroundings', 'foamcontrols', 'basinfoam'], [{ format }]),
       gpu.render(['smooth'], [{ format }], { vs: 'vs', fs: 'fs' }),
+      gpu.render([...foam, 'grains'], [{ format: HDR }], { ...sprite, depth: true }),
     ]);
-    const names = ['front', 'foam', 'pits', 'look', 'finish', 'smooth'];
+    const names = ['front', 'foam', 'pits', 'look', 'finish', 'smooth', 'grains'];
     const byName = Object.fromEntries(names.map((name, i) => [name, draws[i]!]));
     return new Picture(gpu, ready, context, environment, wood, bounce, photons, byName);
   }
@@ -146,7 +153,8 @@ export class Picture {
     floats.set([...camera.up, this.photonSpacing, ...camera.forward], 8);
     ints[15] = this.samples;
     floats.set([width, height], 16);
-    ints.set([...photonGrid, FACE_COUNT, BASIN_FACE_COUNT, this.bouncePass], 18);
+    ints.set([...photonGrid, FACE_COUNT, BASIN_FACE_COUNT, this.bouncePass, this.mode], 18);
+    floats.set([this.split * width, splitSlope(this.split, aspect), this.tank.foam.coverage], 24);
     this.gpu.device.queue.writeBuffer(this.resources.shot as GPUBuffer, 0, this.shotBytes);
   }
 
@@ -157,10 +165,12 @@ export class Picture {
     const pixelSize = (2 * Picture.tanHalfHeight(width / height)) / height;
     const data = new Float32Array(VIEW_BYTES / 4);
     data.set([...camera.eye.map((p, i) => p - TANK_ORIGIN[i]!), time]);
-    data.set([...camera.forward, 0, ...camera.right, pixelSize, ...camera.up, 0], 4);
-    data.set([width, height, 0, 0, 0, 1], 16);
+    data.set([...camera.forward, this.mode, ...camera.right, pixelSize, ...camera.up, 0], 4);
+    data.set([width, height, 0, 0, 0, this.tank.water.particleSize], 16);
+    data.set([this.split * width, splitSlope(this.split, width / height)], 22);
     // Light of the same colour as in the sea, but from where the sun stands here.
-    data.set([...lookBlock(FOAM_SETTINGS), ...SUN, ...lightBlock(DEFAULTS).slice(3)], 40);
+    const foam = { ...FOAM_SETTINGS.foam, coverage: this.tank.foam.coverage };
+    data.set([...lookBlock({ ...FOAM_SETTINGS, foam }), ...SUN, ...lightBlock(DEFAULTS).slice(3)], 40);
     this.gpu.device.queue.writeBuffer(this.resources.view as GPUBuffer, 0, data);
   }
 
@@ -219,13 +229,13 @@ export class Picture {
     draw: string,
     bindings: Resources,
     outputs: (string | GPUTextureView)[],
-    options: { sprites?: number; depth?: string } = {},
+    options: { sprites?: number; depth?: string; instances?: number } = {},
   ): void {
-    const { sprites, depth } = options;
+    const { sprites, depth, instances } = options;
     const pass = encoder.beginRenderPass({
       colorAttachments: outputs.map((output) => ({
         view: typeof output === 'string' ? (this.resources[output] as GPUTextureView) : output,
-        loadOp: 'clear' as const,
+        loadOp: instances ? ('load' as const) : ('clear' as const),
         storeOp: 'store' as const,
         clearValue: [0, 0, 0, 0],
       })),
@@ -240,7 +250,9 @@ export class Picture {
     });
     pass.setPipeline(this.draws[draw]!.pipeline);
     this.gpu.bind(pass, this.draws[draw]!, bindings);
-    if (sprites === undefined) {
+    if (instances) {
+      pass.draw(4, instances);
+    } else if (sprites === undefined) {
       pass.draw(3); // one triangle that covers the picture
     } else {
       pass.drawIndirect(this.tank.resources.drawArgs as GPUBuffer, sprites);
@@ -289,10 +301,17 @@ export class Picture {
     }
     // The nearest surface, where foam is seen on it, and the clear bubbles in the foam.
     this.pass(encoder, 'front', resources, ['normalTexture', 'depthTexture']);
-    this.pass(encoder, 'foam', resources, ['foamTexture', 'backingTexture'], { sprites: FOAM_ARGS });
-    this.pass(encoder, 'pits', resources, ['domeTexture'], { sprites: DOMES_ARGS, depth: 'domesDepth' });
-
+    if (tank.foam.coverage > 0 && (this.mode <= 1 || this.mode === 4 || this.split > 0)) {
+      this.pass(encoder, 'foam', resources, ['foamTexture', 'backingTexture'], { sprites: FOAM_ARGS });
+      this.pass(encoder, 'pits', resources, ['domeTexture'], { sprites: DOMES_ARGS, depth: 'domesDepth' });
+    }
     this.pass(encoder, 'look', resources, ['lightTexture']);
+    if (this.mode === 2 && this.split < 1) {
+      this.pass(encoder, 'grains', resources, ['lightTexture'], {
+        instances: tank.maxParticles + (tank.foam.coverage > 0 ? FOAM_SLOTS : 0),
+        depth: 'domesDepth',
+      });
+    }
     this.pass(encoder, 'finish', resources, ['finishedTexture']);
     this.pass(encoder, 'smooth', resources, [this.context.getCurrentTexture().createView()]);
     gpu.device.queue.submit([encoder.finish()]);

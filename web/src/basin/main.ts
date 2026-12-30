@@ -2,12 +2,14 @@
  * The basin demo: water from a tap runs down a chute and fills a basin. This file starts it, runs the frame loop and
  * connects mouse and keyboard: T turns the tap, R starts again, and the space bar pauses.
  *
- * It opens with a camera move that follows the water. As soon as somebody drags, the camera is theirs.
+ * It waits for Play before following the water. As soon as somebody drags, the camera is theirs.
  */
 
 import { Gpu } from '../core/gpu';
 import { clamp } from '../core/math';
 import { Camera, type Limits, type Vec3 } from '../render/camera';
+import { MODES } from '../ui/views';
+import { connectSplit } from '../ui/split';
 import { filmView, type View } from './film';
 import { connectPointer } from './navigation';
 import { basinPanel } from './panel';
@@ -40,12 +42,10 @@ const QUICK_FRAME = 17.5;
 /** How often a better effort is tried. Otherwise a computer on the edge would change back and forth for ever. */
 const MOST_TRIES = 4;
 
-/** Milliseconds until the loading screen has faded, as in basin.css. */
-const FADE_TIME = 600;
-
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = element<HTMLCanvasElement>('view');
 const play = element<HTMLButtonElement>('play');
+const divider = element('split');
 const query = new URLSearchParams(location.search);
 const isPhone = /Android|iPhone|iPad|Mobile/.test(navigator.userAgent);
 
@@ -97,6 +97,17 @@ class App {
 
   togglePause(): void {
     this.setPaused(!this.paused);
+  }
+
+  setView(index: number): void {
+    this.picture.mode = index;
+    divider.hidden = index === 0;
+    element('split-name').textContent = MODES[index]!;
+    this.redraw = true;
+  }
+
+  requestDraw(): void {
+    this.redraw = true;
   }
 
   updateSettings(): void {
@@ -220,13 +231,34 @@ async function start(): Promise<void> {
     Object.assign(window, { app }); // for the console and for tests
 
     connectPointer(canvas, app);
+    connectSplit(divider, picture, () => app.requestDraw());
+    const selectView = basinPanel(
+      app.tank,
+      () => app.updateSettings(),
+      (index) => app.setView(index),
+    );
+    const requested = query.get('view')?.toLowerCase();
+    selectView(
+      Math.max(
+        0,
+        MODES.findIndex((name) => name.toLowerCase() === requested),
+      ),
+    );
     play.addEventListener('click', () => app.togglePause());
     element('replay').addEventListener('click', () => app.restart());
     addEventListener('keydown', (event) => {
       if (
         event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLSelectElement ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
         (event.target instanceof HTMLButtonElement && event.key === ' ')
       ) {
+        return;
+      }
+      if (/^[1-5]$/.test(event.key)) {
+        selectView(Number(event.key) - 1);
         return;
       }
       const actions: Record<string, () => void> = {
@@ -242,15 +274,10 @@ async function start(): Promise<void> {
       app.advance(0);
       await gpu.device.queue.onSubmittedWorkDone();
     }
+    app.setPaused(true);
     app.ready = true;
-    basinPanel(
-      app.tank,
-      () => app.updateSettings(),
-      () => app.togglePause(),
-    );
     document.body.classList.remove('loading');
-    // The first drop should not fall behind the loading screen.
-    setTimeout(() => requestAnimationFrame(app.frame), FADE_TIME);
+    requestAnimationFrame(app.frame);
   } catch (error) {
     fail(error);
   }

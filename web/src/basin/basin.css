@@ -1,3 +1,5 @@
+@import '../ui/split.css';
+
 /*
  * The page around the basin demo. The body has the class .loading until the first picture is ready, and .failed when
  * the simulation cannot run.
@@ -28,6 +30,25 @@ body {
   cursor: grabbing;
 }
 
+#split {
+  --accent: #afe1e4;
+  --on-accent: #0a2226;
+  --ease: 0.18s ease-out;
+  --glass: rgb(9 19 23 / 72%);
+}
+
+#split svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.loading #split {
+  display: none;
+}
+
 .lil-gui.lil-root {
   --background-color: rgba(25, 35, 42, 0.94);
   --title-background-color: #253741;
@@ -41,6 +62,54 @@ body {
   overflow: hidden;
   max-width: calc(100vw - 30px);
   max-height: calc(100dvh - 32px);
+}
+
+.basin-views {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 12px 10px 10px;
+}
+
+.basin-views button {
+  display: grid;
+  gap: 7px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #b4c9d2;
+  font:
+    600 11px/1.2 system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+.basin-views button::before {
+  content: '';
+  aspect-ratio: 28 / 19;
+  width: 100%;
+  border-radius: 9px;
+  background: url('./views.webp') calc(var(--i) * 25%) 0 / 500% 100%;
+  opacity: 0.72;
+}
+
+.basin-views button:is(:hover, :focus-visible, [aria-pressed='true']) {
+  color: white;
+}
+
+.basin-views button:is(:hover, :focus-visible, [aria-pressed='true'])::before {
+  opacity: 1;
+}
+
+.basin-views button[aria-pressed='true']::before {
+  box-shadow:
+    0 0 0 2px #0d1519,
+    0 0 0 3.5px #afe1e4;
+}
+
+.lil-gui .lil-controller[hidden],
+.lil-gui [hidden] + .foam-help {
+  display: none;
 }
 
 .lil-gui .foam-help {

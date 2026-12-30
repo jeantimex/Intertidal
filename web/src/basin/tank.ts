@@ -81,7 +81,7 @@ export const FOAM_SETTINGS: Settings = {
  * Slots for foam and bubbles. Far fewer than `whitewater` of a quality, which tells how much foam one particle stands for:
  * a tap makes less foam than a sea.
  */
-const FOAM_SLOTS = 2 ** 18;
+export const FOAM_SLOTS = 2 ** 18;
 /** Seconds between two steps of the foam. It is slow, so it does not need the short steps of the water on High. */
 const FOAM_STEP = 1 / 120;
 
@@ -110,6 +110,7 @@ const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055
 
 export class Tank {
   readonly water = {
+    particleSize: 0.45,
     waterColor: [1, 1, 1],
     transparency: 1,
     reflections: 1,
@@ -122,6 +123,7 @@ export class Tank {
   };
 
   readonly foam = {
+    coverage: 1,
     color: [1, 1, 1],
     filmColor: [1, 1, 1],
     filmBrightness: 1,
@@ -416,7 +418,7 @@ export class Tank {
       claimSpots: compile(['pitsize', 'claim']),
       packBubbles: compile(['pitsize', 'foamcontrols', 'packing']),
       mergeBubbles: compile(['pitsize', 'foamcontrols', 'packing'], 'merge'),
-      volume: compile(['volume']),
+      volume: compile(['volume'], 'main', { START_DRY: 1 }),
       listWhitewater: compile(['waves', 'compact'], 'white'),
       splat: compile(['splat']),
       listBlocks: compile(['blocks']),
@@ -457,7 +459,7 @@ export class Tank {
     this.openFor = 0;
     const { queue } = this.gpu.device;
     const encoder = this.gpu.device.createCommandEncoder();
-    for (const name of ['pressure', 'whitewater', 'whitewaterHead', 'whitewaterCounts']) {
+    for (const name of ['pressure', 'whitewater', 'whitewaterHead', 'whitewaterCounts', 'wetness']) {
       encoder.clearBuffer(this.resources[name] as GPUBuffer);
     }
 

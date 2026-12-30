@@ -299,6 +299,9 @@ fn look(eye: vec3f, view: vec3f, jitter: f32, turn: f32) -> vec3f {
 
 @fragment
 fn main(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+  if (shot_mode_at(pixel.xy) != 0u) {
+    return inspect_view(pixel);
+  }
   // Interleaved gradient noise: neighbouring pixels get values that are far apart.
   let random = fract(52.9829189 * fract(dot(floor(pixel.xy), vec2f(0.06711056, 0.00583715))));
   var sum = vec3f(0);

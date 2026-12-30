@@ -14,13 +14,17 @@ const MILK_LIGHT = vec3f(0.36, 0.45, 0.50);
 
 /// What a stretch of milky water adds to a ray, and in w the share of light from behind that still gets through.
 fn milk(origin: vec3f, direction: vec3f, distance: f32, jitter: f32) -> vec4f {
+  if (shot.foamCover == 0.0) {
+    return vec4f(0, 0, 0, 1);
+  }
   let size = vec3f(textureDimensions(volumeTexture)) * 2.0 * params.dx;
   let reach = min(distance, MILK_REACH);
   var color = vec3f(0);
   var left = 1.0;
   for (var i = 0; i < 8; i++) {
     let p = origin + direction * (reach * (f32(i) + jitter) / 8.0);
-    let count = 0.4 * textureSampleLevel(volumeTexture, linearSampler, (p - TANK_ORIGIN) / size, 0.0).r;
+    let count =
+      0.4 * shot.foamCover * textureSampleLevel(volumeTexture, linearSampler, (p - TANK_ORIGIN) / size, 0.0).r;
     // It levels off, so that dense clouds do not turn into solid white.
     let through = exp(-count / (1.0 + 0.012 * count) * reach / 8.0);
     color += left * (1.0 - through) * MILK_LIGHT;

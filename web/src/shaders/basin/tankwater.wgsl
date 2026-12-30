@@ -19,6 +19,19 @@ fn water_density(p: vec3f) -> f32 {
   return textureSampleLevel(surfaceTexture, linearSampler, (p - TANK_ORIGIN) / size, 0.0).r;
 }
 
+// Near a drop's contact line, a single trilinear sample exposes the voxel
+// corners. Average four staggered samples with a common centre of mass.
+fn edge_density(p: vec3f, d: f32) -> f32 {
+  if (d <= 0.0) {
+    return water_density(p);
+  }
+  return
+    0.25 * (water_density(p + vec3f(d, d, d))
+      + water_density(p + vec3f(d, -d, -d))
+      + water_density(p + vec3f(-d, d, -d))
+      + water_density(p + vec3f(-d, -d, d)));
+}
+
 /// Follow a ray to the next surface of the water, and return the distance or `farthest`. From inside the water, that
 /// is the way out. A ray that starts on the surface leaves out the first `skipped` metres.
 fn hit_water(origin: vec3f, direction: vec3f, farthest: f32, inside: bool, skipped: f32) -> f32 {
@@ -29,8 +42,8 @@ fn hit_water(origin: vec3f, direction: vec3f, farthest: f32, inside: bool, skipp
   let end = min(range.y, farthest);
   let blockSize = 8.0 * params.voxel;
   var before = t;
-  var valueBefore = select(-1.0, 1.0, inside);
   let side = select(1.0, -1.0, inside);
+  let radius = select(0.32 * params.voxel * (1.0 - smoothstep(1.1, 1.6, farthest)), 0.0, inside);
 
   for (var i = 0; i < 220 && t < end; i++) {
     // Skip a whole block if the surface cannot be in it: jump to where the ray leaves it.
@@ -43,14 +56,15 @@ fn hit_water(origin: vec3f, direction: vec3f, farthest: f32, inside: bool, skipp
       continue;
     }
 
-    let value = side * (water_density(origin + direction * t) - WATER_EDGE);
+    let d = radius * (1.0 - smoothstep(3.0, 5.0, (farthest - t) / params.voxel));
+    let value = side * (edge_density(origin + direction * t, d) - WATER_EDGE);
     if (value > 0.0) {
       // Crossed. Halve the interval a few times.
       var low = before;
       var high = t;
       for (var n = 0; n < 6; n++) {
         let middle = 0.5 * (low + high);
-        if (side * (water_density(origin + direction * middle) - WATER_EDGE) > 0.0) {
+        if (side * (edge_density(origin + direction * middle, d) - WATER_EDGE) > 0.0) {
           high = middle;
         } else {
           low = middle;
@@ -60,7 +74,9 @@ fn hit_water(origin: vec3f, direction: vec3f, farthest: f32, inside: bool, skipp
     }
     before = t;
     // Smaller steps where the surface is near.
-    t += params.voxel * clamp(-1.6 * value / WATER_EDGE, 0.35, 0.9);
+    let next = t + params.voxel * clamp(-1.6 * value / WATER_EDGE, select(0.35, 0.15, d > 0.0), 0.9);
+    // Always sample the last sliver against the solid, even between march steps.
+    t = select(next, end - 1e-5, d > 0.0 && next >= end && t < end - 1e-5);
   }
   return farthest;
 }

@@ -2,8 +2,8 @@
  * The picture of the basin demo. For every pixel it follows light backwards: through the water, where each surface
  * bends it and mirrors a part, until it ends on steel, on the ground or in the surroundings.
  *
- * Clear water has no colour of its own. Everything one sees in it is something else, bent or mirrored, so there are no
- * shortcuts here: the surface has to be crossed again and again. Foam comes on top in basinfoam.wgsl.
+ * Water defaults to clear. Tint and scattering accumulate along submerged rays.
+ * Foam comes on top in basinfoam.wgsl.
  */
 
 /// Light from all around on the steel (bounce.wgsl).
@@ -242,7 +242,7 @@ fn look(eye: vec3f, view: vec3f, jitter: f32, turn: f32) -> vec3f {
   var origin = eye;
   var direction = view;
   var inside = false;
-  var share = 1.0;
+  var share = vec3f(1);
   var color = vec3f(0);
 
   for (var i = 0; i < MOST_CROSSINGS; i++) {
@@ -253,9 +253,16 @@ fn look(eye: vec3f, view: vec3f, jitter: f32, turn: f32) -> vec3f {
     let water = hit_water_before(origin, direction, hit, solid, inside, skipped);
 
     if (inside) {
-      let cloud = milk(origin, direction, min(water, solid), jitter);
+      let path = min(water, solid);
+      let cloud = milk(origin, direction, path, jitter);
       color += share * cloud.rgb;
       share *= cloud.a;
+      let tint = waterControls.tint;
+      if (waterControls.transparency < 1.0 || any(tint < vec3f(1))) {
+        let transmission = pow(waterControls.transparency, max(path * 6.0, 0.0001));
+        color += share * (1.0 - transmission) * tint * 0.32;
+        share *= transmission * exp((tint - 1.0) * (path * 7.0));
+      }
     }
 
     if (water >= solid) {
@@ -277,10 +284,11 @@ fn look(eye: vec3f, view: vec3f, jitter: f32, turn: f32) -> vec3f {
     let bent = bend(direction, n, inside);
     if (!inside) {
       let out = reflect(direction, select(n, -n, dot(n, direction) > 0.0));
-      if (share * bent.mirrored > 0.004) {
-        color += share * bent.mirrored * simple_scene(p + n * params.voxel, out);
+      let reflection = min(1.0, bent.mirrored * waterControls.reflections);
+      if (any(share * reflection > vec3f(0.004))) {
+        color += share * reflection * simple_scene(p + n * params.voxel, out);
       }
-      share *= 1.0 - bent.mirrored;
+      share *= 1.0 - reflection;
     }
     origin = p;
     direction = bent.direction;

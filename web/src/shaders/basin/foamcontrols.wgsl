@@ -1,4 +1,4 @@
-// Basin-only settings, in the order uploaded by Tank.updateFoam.
+// Basin-only settings, in the order uploaded by Tank.updateSettings.
 struct FoamControls {
   birthRate: f32,
   mergeRate: f32,
@@ -12,7 +12,14 @@ struct FoamControls {
   backing: f32,
   capHeight: f32,
   stirFoam: f32,
-  tint: vec3f,
+  bubbleTint: vec3f,
+  shadow: f32,
+  filmTint: vec3f,
+  filmBrightness: f32,
+  airRate: f32,
+  impactThreshold: f32,
+  tumbleRate: f32,
+  seedDensity: f32,
 }
 
 @group(0) @binding(7) var<uniform> controls: FoamControls;

@@ -10,7 +10,7 @@ import { clamp } from '../core/math';
 import { Camera, type Limits, type Vec3 } from '../render/camera';
 import { filmView, type View } from './film';
 import { connectPointer } from './navigation';
-import { foamPanel } from './panel';
+import { basinPanel } from './panel';
 import { FIELD_OF_VIEW, Picture } from './picture';
 import { Tank, TANK_QUALITY, type TankQualityName } from './tank';
 
@@ -99,8 +99,8 @@ class App {
     this.setPaused(!this.paused);
   }
 
-  updateFoam(): void {
-    this.tank.updateFoam();
+  updateSettings(): void {
+    this.tank.updateSettings();
     this.redraw = true;
   }
 
@@ -209,7 +209,12 @@ async function start(): Promise<void> {
       element('bar').style.width = `${(done / requested) * 100}%`;
     };
     void gpu.device.lost.then(({ message: reason }) => fail(new Error(`The graphics device was lost. ${reason}`)));
-    const tank = Tank.create(gpu, TANK_QUALITY[chooseQuality()], query.get('solver') === 'flip' ? 'flip' : 'apic');
+    const solver = query.get('solver');
+    const tank = Tank.create(
+      gpu,
+      TANK_QUALITY[chooseQuality()],
+      solver === 'flip' || solver === 'pic' ? solver : 'apic',
+    );
     const picture = await Picture.create(gpu, tank, canvas);
     const app = new App(gpu, await tank, picture);
     Object.assign(window, { app }); // for the console and for tests
@@ -238,9 +243,9 @@ async function start(): Promise<void> {
       await gpu.device.queue.onSubmittedWorkDone();
     }
     app.ready = true;
-    foamPanel(
-      app.tank.foam,
-      () => app.updateFoam(),
+    basinPanel(
+      app.tank,
+      () => app.updateSettings(),
       () => app.togglePause(),
     );
     document.body.classList.remove('loading');

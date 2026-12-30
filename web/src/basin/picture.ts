@@ -111,7 +111,7 @@ export class Picture {
         ...sprite,
         depth: true,
       }),
-      gpu.render([...scene, 'tankwater', 'milk', 'basinview'], [{ format: HDR }]),
+      gpu.render([...scene, 'tankwater', 'milk', 'watercontrols', 'basinview'], [{ format: HDR }]),
       gpu.render([...foam, 'sink', 'surroundings', 'foamcontrols', 'basinfoam'], [{ format }]),
       gpu.render(['smooth'], [{ format }], { vs: 'vs', fs: 'fs' }),
     ]);

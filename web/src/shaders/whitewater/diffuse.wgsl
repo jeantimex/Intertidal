@@ -342,18 +342,19 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         0.0,
       );
 
-    if (PACKED_FOAM) {
-      // On still water nothing pushes foam about any more.
-      drift = vec3f(drift.xy * smooth_ramp(0.006, 0.05, length(flow)), drift.z);
-    }
-
     // Bubbles that touch make room for each other, at no more than 0.15 m/s.
     if (!PACKED_FOAM) {
       let away = elbow(particle.position, contact_radius(particle.bits, particle.life)) * 16.0;
       drift += vec3f(away * min(1.0, 0.15 / max(length(away), 1e-6)), 0.0);
     }
 
-    if (COVE_FOAM) {
+    if (PACKED_FOAM) {
+      // Match the calm surface in still.wgsl. Carry the damped velocity through
+      // both steps so the intervening step cannot undo the correction.
+      let motion = smooth_ramp(0.05, 0.18, length(flow.xy));
+      particle.velocity = vec3f(drift.xy * motion, drift.z);
+      particle.position += particle.velocity * dt;
+    } else if (COVE_FOAM) {
       // Carry the full drift through the intervening step. Applying both
       // steps of lateral motion at once makes caps lurch every other frame.
       if (previousKind == 1u) {

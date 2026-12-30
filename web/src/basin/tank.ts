@@ -38,7 +38,7 @@ export const TANK_QUALITY = {
   high: { dx: 0.0125, dt: 1 / 240, sweeps: 36, smoothing: 4, whitewater: 0.55e6 },
 } satisfies Record<string, TankQuality>;
 /** How particles take their velocity from the grid, see transfer.wgsl. */
-export type TransferMethod = 'apic' | 'flip';
+export type TransferMethod = 'pic' | 'apic' | 'flip';
 export type TankQualityName = keyof typeof TANK_QUALITY;
 
 /** Opening of the tap: its middle in the scene, its radius in metres, and the speed of the water in m/s. */
@@ -65,8 +65,6 @@ const OVER_RELAXATION = 1.8;
  * water. Much faster, at 240 steps per second, and the water would never come to rest.
  */
 const DRIFT_TIME = 1 / 30;
-/** Radius in metres of the patch of water that the pointer stirs. */
-const STIR_RADIUS = 0.06;
 
 /** Side of the maps in still.wgsl. */
 const STILL_SIDE = 192;
@@ -108,13 +106,38 @@ const PARAM_POINTER = 24;
 const PARAM_SETTINGS = 160;
 
 const count = (size: readonly number[]) => size.reduce((product, n) => product * n, 1);
+const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 
 export class Tank {
+  readonly water = {
+    waterColor: [1, 1, 1],
+    transparency: 1,
+    reflections: 1,
+    solver: 'apic' as TransferMethod,
+    apic: 1,
+    flipDamping: 18,
+    wallDrag: 2.5,
+    filmDrag: 10,
+    pressureSteps: 30,
+  };
+
   readonly foam = {
     color: [1, 1, 1],
+    filmColor: [1, 1, 1],
+    filmBrightness: 1,
+    shadow: 0.2,
+    stirRadiusCm: 6,
+    surfaceLife: 1,
+    bubbleLife: 1,
+    bubbleRise: 1,
+    spread: 1,
+    airRate: 1,
+    impactThreshold: 1,
+    tumbleRate: 1,
+    seedDensity: 0.35,
     birthRate: 1,
     mergeRate: 1,
-    largeGrowth: 2.1,
+    largeGrowth: 3.5,
     wallSpacing: 0.65,
     opacity: 1,
     upperLight: 1,
@@ -126,7 +149,31 @@ export class Tank {
     stirFoam: 1,
   };
 
-  updateFoam(): void {
+  updateSettings(): void {
+    const water = this.water;
+    const apic = water.solver === 'apic' ? water.apic : 0;
+    this.gpu.device.queue.writeBuffer(
+      this.resources.waterControls as GPUBuffer,
+      0,
+      new Float32Array([
+        ...water.waterColor.map(toLinear),
+        water.transparency,
+        water.reflections,
+        water.solver === 'flip' ? water.flipDamping : -1,
+        water.wallDrag,
+        water.filmDrag,
+      ]),
+    );
+    const { surfaceLife, bubbleLife, bubbleRise, spread } = this.foam;
+    this.paramFloats.set(
+      motionBlock({
+        ...FOAM_SETTINGS,
+        motion: { ...FOAM_SETTINGS.motion, apic },
+        foam: { ...FOAM_SETTINGS.foam, lifetime: FOAM_SETTINGS.foam.lifetime * surfaceLife, spread },
+        bubbles: { ...FOAM_SETTINGS.bubbles, lifetime: bubbleLife, rise: bubbleRise },
+      }),
+      PARAM_SETTINGS,
+    );
     const { birthRate, mergeRate, largeGrowth, wallSpacing, opacity, upperLight, lowerLight, detail } = this.foam;
     this.gpu.device.queue.writeBuffer(
       this.resources.controls as GPUBuffer,
@@ -144,7 +191,14 @@ export class Tank {
         this.foam.backing,
         this.foam.capHeight,
         this.foam.stirFoam,
-        ...this.foam.color.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)),
+        ...this.foam.color.map(toLinear),
+        this.foam.shadow,
+        ...this.foam.filmColor.map(toLinear),
+        this.foam.filmBrightness,
+        this.foam.airRate,
+        this.foam.impactThreshold,
+        this.foam.tumbleRate,
+        this.foam.seedDensity,
       ]),
     );
   }
@@ -189,7 +243,10 @@ export class Tank {
     private readonly gpu: Gpu,
     private readonly kernels: Record<string, Kernel>,
     readonly quality: TankQuality,
+    method: TransferMethod,
   ) {
+    this.water.solver = method;
+    this.water.pressureSteps = quality.sweeps;
     const { dx, dt } = quality;
     this.gridSize = TANK_SIZE.map((length) => Math.ceil(length / dx - 1e-3)) as Vec3;
     this.surfaceSize = this.gridSize.map((n) => n * 2) as Vec3;
@@ -205,7 +262,6 @@ export class Tank {
     this.paramInts.set(this.foamMapSize, PARAM_FOAM_MAP);
     this.paramFloats.set([FOAM_MAP_CELL, dx, dt, 1 / dx, dx / 2], PARAM_CELL);
     this.paramFloats.set([0, 0, 1, 1], PARAM_SWELL);
-    this.paramFloats.set(motionBlock(FOAM_SETTINGS), PARAM_SETTINGS);
 
     this.createBuffers();
     this.surfaceTexture = this.createVolume('surface', this.surfaceSize, 'r16float');
@@ -238,8 +294,9 @@ export class Tank {
     const volumeCells = count(this.volumeSize);
     const binGroups = Math.ceil(this.binCount / 256);
     resources.params = gpu.uniform('params', PARAMS_BYTES);
-    resources.controls = gpu.uniform('controls', 64);
-    this.updateFoam();
+    resources.controls = gpu.uniform('controls', 96);
+    resources.waterControls = gpu.uniform('waterControls', 32);
+    this.updateSettings();
     this.foamParams = gpu.uniform('foamParams', PARAMS_BYTES);
     resources.tap = gpu.uniform('tap', 32);
 
@@ -342,7 +399,7 @@ export class Tank {
       sweepArgs: compile(['matrixlists', 'args']),
       pressureSweep: compile(['matrixlists', 'sor']),
       applyPressure: compile(['tile', 'freesurface', 'project']),
-      transfer: compile(['sink', 'solid', 'transfer'], 'main', { APIC: Number(method === 'apic') }),
+      transfer: compile(['sink', 'solid', 'watercontrols', 'transfer']),
       trapAir: compile(['gather', 'foamcontrols', 'plunge']),
       countWhitewater: compile(['domesize', 'scatter'], 'main'),
       foamLayers: compile(['raft']),
@@ -374,7 +431,7 @@ export class Tank {
     };
     const names = Object.keys(pending);
     const kernels = await Promise.all(Object.values(pending));
-    const tank = new Tank(gpu, Object.fromEntries(kernels.map((kernel, i) => [names[i]!, kernel])), quality);
+    const tank = new Tank(gpu, Object.fromEntries(kernels.map((kernel, i) => [names[i]!, kernel])), quality, method);
 
     tank.upload();
     const encoder = gpu.device.createCommandEncoder();
@@ -437,7 +494,7 @@ export class Tank {
     this.paramInts[PARAM_STEP_INDEX] = this.steps;
     this.paramFloats[PARAM_TIME] = this.time;
     this.paramFloats.set(
-      [...position.map((p, i) => p - TANK_ORIGIN[i]!), STIR_RADIUS, ...velocity, strength],
+      [...position.map((p, i) => p - TANK_ORIGIN[i]!), this.foam.stirRadiusCm / 100, ...velocity, strength],
       PARAM_POINTER,
     );
     this.gpu.device.queue.writeBuffer(this.resources.params as GPUBuffer, 0, this.paramBytes);
@@ -548,7 +605,7 @@ export class Tank {
     runOnTiles('gravity');
     runOnTiles('pressureRows');
     run('sweepArgs', [1]);
-    for (let i = 0; i < this.quality.sweeps; i++) {
+    for (let i = 0; i < this.water.pressureSteps; i++) {
       this.sweeps.forEach((sweep, color) => {
         const bindings = { ...resources, sweep };
         gpu.runIndirect(pass, kernels.pressureSweep!, bindings, resources.sweepArgs as GPUBuffer, color * 16);

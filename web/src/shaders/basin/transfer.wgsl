@@ -11,9 +11,6 @@
  * Runs after project.wgsl. It also keeps particles out of the steel and removes those that have left the scene.
  */
 
-/// APIC or FLIP.
-override APIC: bool = true;
-
 /// Input and output.
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
 /// Final velocities on the cell faces, m/s, with validity bits in w (project.wgsl).
@@ -31,17 +28,10 @@ override APIC: bool = true;
 /// Input and output.
 @group(0) @binding(8) var<storage, read_write> motions: array<Motion>;
 
-/// Only for FLIP: share of PIC per second, whatever the length of a step. At 240 steps per second it is 7.5 % in each.
-const CALMING = 18.0;
-
 /// Friction of fast water on steel, per metre of way. The thin turbulent layer that causes it is much smaller than a
 /// cell. It grows with the speed above CALM_SPEED (m/s): it tames a jet, but lets the last water run off the chute.
-const WALL_DRAG = 2.5;
 const CALM_SPEED = 0.9;
 
-/// Plastic holds back the last thin layer of water. Its friction grows as the layer gets thinner, so a stream runs off
-/// while what it leaves behind creeps, in 1/s.
-const FILM_DRAG = 10.0;
 /// No surface is the same everywhere. On spots of this size in metres that hold water better, drops slower than
 /// CLING_SPEED (m/s) stay. CLING_SHARE: share of the surface that does so.
 const CLING_SPOT = 0.035;
@@ -193,33 +183,48 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var gridVelocityHere = vec3f(alongX.x, alongY.x, alongZ.x);
   var change = vec3f(alongX.y, alongY.y, alongZ.y);
   let unknown = gridVelocityHere > vec3f(1e8);
-  var drag = 0.0;
+  let clearance = sample_solid(position);
+  let nearWall = !any(unknown) && clearance < 1.8 * params.dx;
+  var normal = vec3f(0);
   // Close to the steel, take the part that points towards it or away from it from all faces.
-  if (!any(unknown) && sample_solid(position) < 1.8 * params.dx) {
-    let normal = solid_normal(position);
+  if (nearWall) {
+    normal = solid_normal(position);
     gridVelocityHere += normal * dot(vec3f(alongX.z, alongY.z, alongZ.z) - gridVelocityHere, normal);
     change += normal * dot(vec3f(alongX.w, alongY.w, alongZ.w) - change, normal);
-    drag = WALL_DRAG;
   }
   let kept = motions[i].velocity + change;
   // Where the grid knows nothing (1e9), the particle is on its own.
-  let gridShare = select(min(CALMING * params.dt, 1.0), 1.0, APIC);
+  let damping = waterControls.flipDamping;
+  let gridShare = select(min(damping * params.dt, 1.0), 1.0, damping < 0.0);
   var velocity = select(mix(kept, gridVelocityHere, gridShare), kept, unknown);
   var gradient = mat3x3f();
-  if (APIC && !any(unknown)) {
+  if (params.apic > 0.0 && !any(unknown)) {
     gradient = mat3x3f(gradient_around(position, 0u), gradient_around(position, 1u), gradient_around(position, 2u));
   }
-  velocity /= 1.0 + drag * max(length(velocity) - CALM_SPEED, 0.0) * params.dt;
 
+  let onFloor = position.z + TANK_ORIGIN.z < GROUND + FLOOR_REACH * params.dx;
   // The steel holds back a thin layer: one with no water above it, seen from the wall.
   var isFilm = false;
-  if (drag > 0.0) {
-    let above = position + solid_normal(position) * 1.6 * params.dx;
+  if (nearWall) {
+    velocity /= 1.0 + waterControls.wallDrag * max(length(velocity) - CALM_SPEED, 0.0) * params.dt;
+    let above = position + normal * 1.6 * params.dx;
     let isThin = particle_count(cellCounts[cell_index(vec3u(above * params.invDx))]) == 0u;
+    // Static contact must also stop the normal bounce and APIC shear.
+    // Recheck the incoming grid velocity each step so a stream can lift the drop.
+    let contact = onFloor || (isThin && clearance < 0.55 * params.dx && normal.z > 0.8);
+    if (contact && crowd <= PARTICLES_PER_CELL && clearance >= 0.0) {
+      let lift = dot(velocity, normal);
+      let slide = length(velocity - normal * lift);
+      let hold = select(CLING_SPEED, FLOOR_HOLD, onFloor);
+      if (slide < hold && lift < hold && lift > -0.16) {
+        motions[i] = Motion();
+        return;
+      }
+    }
     if (isThin) {
       isFilm = true;
       let thinness = 1.0 - smooth_ramp(2.0, 7.0, crowd);
-      velocity *= exp(-FILM_DRAG * thinness * params.dt);
+      velocity *= exp(-waterControls.filmDrag * thinness * params.dt);
       if (cling_at(position) > 1.0 - CLING_SHARE && length(velocity) < CLING_SPEED * thinness) {
         velocity = vec3f(0);
       }
@@ -227,7 +232,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
 
   // The floor holds puddles.
-  let onFloor = position.z + TANK_ORIGIN.z < GROUND + FLOOR_REACH * params.dx;
   if (onFloor) {
     let sliding = length(velocity.xy);
     let slower = max(sliding - FLOOR_GRIP * params.dt, 0.0) * exp(-FLOOR_DRAG * params.dt);

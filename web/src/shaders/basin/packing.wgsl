@@ -46,7 +46,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
 
   let mapCell = min(vec2u(max(particle.position.xy, vec2f(0)) / params.foamMapCell), params.foamMapSize - 1u);
   let layers = foamLayers[mapCell.y * params.foamMapSize.x + mapCell.x];
-  if (isNew && layers < 0.35) {
+  if (isNew && layers < controls.seedDensity) {
     return;
   }
   let seed = SMALLEST_PIT * (1.0 + 0.38 * hash1(id ^ 0x7c15u));
@@ -107,7 +107,11 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     // Large caps have more neighbours. Require stronger compression to
     // keep one cap from consuming the entire patch.
     let large = max(radius, pits[other].w);
-    let resistance = 1.0 + pow(large / 0.0021, 3.0);
+    // Ease the cubic slowdown only for established caps surrounded by foam.
+    // Keep the original response through the old default of 2.1.
+    let relief =
+      smoothstep(2.1, 8.0, controls.largeGrowth) * smoothstep(0.0024, 0.004, large) * smoothstep(0.55, 0.95, support);
+    let resistance = 1.0 + pow(large / 0.0021, 3.0) * (1.0 - 0.9 * relief);
     let squeeze = smoothstep(0.004, 0.045, closing);
     // Allow mid-sized caps to coalesce further without accelerating new seeds.
     let growth = mix(1.0, controls.largeGrowth, smoothstep(0.0014, 0.0024, large));

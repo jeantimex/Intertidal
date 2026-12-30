@@ -89,12 +89,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Compare with the water ahead.
   let way = motion.velocity / max(speed, 1e-3);
   let ahead = position + way * 2.5 * params.dx;
-  let slower = speed - dot(sample_velocity(ahead, motion.velocity), way);
+  let slower = (speed - dot(sample_velocity(ahead, motion.velocity), way)) / controls.impactThreshold;
   // Shallow water, as in the chute, has no room for air to be dragged into.
   let deep = smooth_ramp(0.3, 0.8, fill_at(position + way * 6.0 * params.dx));
   let waterAhead = fill_at(ahead);
   let plunges = smooth_ramp(PLUNGE.x, PLUNGE.y, slower) * smooth_ramp(0.5, 0.8, waterAhead) * mix(0.03, 1.0, deep);
-  var trapped = max(plunges, TUMBLING_SHARE * tumbles * mix(0.3, 1.0, deep));
+  var trapped = max(plunges, controls.tumbleRate * TUMBLING_SHARE * tumbles * mix(0.3, 1.0, deep));
 
   // A wave can run ahead of the stirrer and break against slower water.
   // Measure convergence over the sample distance so grid detail doesn't set the threshold.
@@ -108,7 +108,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
 
   let litres = params.dx * params.dx * params.dx * 1000.0 / PARTICLES_PER_CELL;
-  let expected = BIRTH_RATE * f32(params.maxWhitewater) / 1.4e6 * trapped * litres * params.dt;
+  let expected = controls.airRate * BIRTH_RATE * f32(params.maxWhitewater) / 1.4e6 * trapped * litres * params.dt;
   let random = hash3(i32(i), i32(params.stepIndex), 29);
   let count = min(u32(expected + hash1(random)), 8u);
   for (var n = 0u; n < count; n++) {

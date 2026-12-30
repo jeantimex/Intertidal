@@ -1,10 +1,50 @@
-/** Hold foam density fixed while varying the speed of two approaching caps. */
+/** Check droplet contact and bubble merging in the Basin solver. */
 import assert from 'node:assert/strict';
 import { start } from './harness.mjs';
 
 const session = await start({ baseline: null });
 try {
   const page = await session.open('new', 'detail=lite', [640, 360], 'basin.html');
+  // Isolated drops on the chute and floor should settle, but still respond to a push.
+  const drops = await page.evaluate(async () => {
+    const { tank, gpu } = app;
+    tank.reset();
+    tank.tapOpen = false;
+    const { queue } = gpu.device;
+    const seeds = new Float32Array([1.45, 1.08, 0.788, 1, 3.9, 1.08, 0.057, 2]);
+    queue.writeBuffer(tank.resources.particles, 0, seeds);
+    queue.writeBuffer(tank.resources.motions, 0, new Float32Array(24));
+    async function positions() {
+      const particles = new Float32Array(await readBuffer(tank.resources.particles));
+      const points = [];
+      for (let i = 0; i < particles.length; i += 4) {
+        if (particles[i] > 0) {
+          points[particles[i + 3] - 1] = Array.from(particles.slice(i, i + 3));
+        }
+      }
+      return points;
+    }
+    for (let i = 0; i < 30; i++) {
+      tank.step();
+    }
+    const settled = await positions();
+    for (let i = 0; i < 30; i++) {
+      tank.step();
+    }
+    const still = await positions();
+    for (const [x, y, z] of still) {
+      tank.stir = { position: [x - 3.04, y - 1.08, z - 0.24], velocity: [1, 0, 0], strength: 0.5 };
+      for (let i = 0; i < 4; i++) {
+        tank.step();
+      }
+    }
+    return { settled, still, moved: await positions() };
+  });
+  assert.equal(drops.still.length, 2);
+  assert.deepEqual(drops.settled, drops.still);
+  for (const i of [0, 1]) {
+    assert.ok(drops.moved[i][0] > drops.still[i][0] + 0.001);
+  }
   const counts = await page.evaluate(async () => {
     const { tank, gpu } = app;
     const { device } = gpu;
@@ -50,10 +90,10 @@ try {
       return merged;
     }
 
-    async function growthTrial(growth) {
+    async function growthTrial(growth, root = 34, spacing = 0.005) {
       tank.foam.largeGrowth = growth;
-      tank.updateFoam();
-      return trial(0.06, 0.005, 1, 34);
+      tank.updateSettings();
+      return trial(0.06, spacing, 1, root);
     }
 
     return {
@@ -66,12 +106,18 @@ try {
       disabled: await growthTrial(0),
       normal: await growthTrial(1),
       boosted: await growthTrial(4),
+      large: await growthTrial(5, 44, 0.0085),
+      largeBoosted: await growthTrial(8, 44, 0.0085),
+      largeStill: await trial(0, 0.0085, 1, 44),
+      largeThin: await trial(0.06, 0.0085, 0.05, 44),
     };
   });
   console.log(counts);
   assert.equal(counts.still + counts.separating + counts.apart + counts.thin, 0);
   assert.ok(counts.fast > counts.gentle && counts.gentle > 0);
   assert.ok(counts.disabled === 0 && counts.boosted > counts.normal && counts.normal > 0);
+  assert.ok(counts.largeBoosted > 2 * counts.large && counts.large > 0);
+  assert.equal(counts.largeStill + counts.largeThin, 0);
   assert.deepEqual(session.errors, []);
 } finally {
   await session.close();

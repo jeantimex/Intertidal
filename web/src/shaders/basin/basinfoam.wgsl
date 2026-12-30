@@ -256,7 +256,7 @@ fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
     // The layer keeps some light from the water beside it.
     let beside = foam_map(point.xy + normalize(view.sunDirection.xy) * 0.007).z;
     let shadow = covers(beside, 7.0 * beside);
-    light *= 1.0 - 0.20 * shadow * here;
+    light *= 1.0 - controls.shadow * shadow * here;
 
     let lump = clamp(specks.g, -0.8, 1.6);
     // Multiple layers fill in the shadows inside the smallest bubbles.
@@ -266,19 +266,22 @@ fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
     // A shared wall stays bright even where neighbouring pore shadows overlap.
     let rim = specks.b / (1.0 + 0.75 * specks.b);
     let core = min(specks.a, 1.0) * (1.0 - 0.75 * rim);
-    let white = fine_foam(foam, lump, sunlit) * mix(0.764, 0.933, dense) * controls.tint;
+    let scatter = fine_foam(foam, lump, sunlit) * mix(0.764, 0.933, dense);
+    let filmTint = controls.filmTint * controls.filmBrightness;
+    let filmLight = scatter * filmTint;
+    let bubbleLight = scatter * controls.bubbleTint;
     var share = covers(foam.z + 0.15 * lump * smooth_ramp(0.1, 0.4, foam.z), specks.r);
     // A thin edge shows the water underneath. Deeper layers scatter more light.
     // Limit bright reflections so the rim remains brighter than the centre.
     let film = smoothstep(0.24, 1.18, foam.z);
-    let through = min(light, white * mix(1.45, 1.0, film));
-    let transmitted = mix(through, white * 0.62, mix(0.08, 0.64, film));
-    var color = mix(white, transmitted, core) + white * (0.44 * rim);
-    color = mix(white, color, controls.detail);
+    let through = min(light, scatter * mix(1.45, 1.0, film));
+    let transmitted = mix(through, bubbleLight * 0.62, mix(0.08, 0.64, film));
+    var color = mix(filmLight, transmitted, core) + bubbleLight * (0.44 * rim);
+    color = mix(filmLight, color, controls.detail);
     let bubble = textureLoad(domeTexture, pixel, 0);
     // A dense bed of fine bubbles surrounds the cap and shows through its
     // lower seam. Keep the clear centre and the reflected arc separate.
-    let milk = max(color, FOAM_LIT * controls.tint * (0.82 + controls.detail * (0.30 * rim - 0.37 * core)));
+    let milk = max(color, FOAM_LIT * filmTint * (0.82 + controls.detail * (0.30 * rim - 0.37 * core)));
     let bed = mix(color, milk, backing);
     if (bubble.w > 0.0) {
       let up = normalize(vec3f(0, 0, 1) + 0.6 * surface.xyz);
@@ -286,8 +289,8 @@ fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
       let sink = cap_sink(radius);
       let cap = sqrt(1.0 - sink * sink);
       let pixels = radius / (away * dot(ray, view.forward) * view.pixelSize);
-      color = clear_bubble(bubble, up, ray, light, white, pixels, transmitted, color);
-      color = mix(color, white, 0.08 * dense + 0.10 * (1.0 - backlit));
+      color = clear_bubble(bubble, up, ray, light, bubbleLight, pixels, transmitted, color);
+      color = mix(color, bubbleLight, 0.08 * dense + 0.10 * (1.0 - backlit));
       // A bubble is there as a whole, also where the foam around it ends. How well one sees it depends on the foam around its
       // middle: without any it is as clear as the water.
       let level = bubble.xyz - up * dot(bubble.xyz, up);

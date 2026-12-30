@@ -40,10 +40,22 @@ body {
   border-radius: 9px;
   overflow: hidden;
   max-width: calc(100vw - 30px);
+  max-height: calc(100dvh - 32px);
+}
+
+.lil-gui .foam-help {
+  padding: 3px var(--spacing) 8px;
+  color: #b4c9d2;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 #source {
   position: fixed;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  fill: currentColor;
   left: 20px;
   bottom: calc(24px + env(safe-area-inset-bottom));
   color: inherit;

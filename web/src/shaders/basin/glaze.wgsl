@@ -10,7 +10,7 @@
 @group(0) @binding(1) var<storage, read_write> densitySums: array<u32>;
 /// Smoothed share of each solver cell that is filled with water.
 @group(0) @binding(2) var<storage, read> fillLevels: array<f32>;
-/// Distance to the plastic at the nodes of the solver grid, metres; negative inside it.
+/// Distance to the steel at the nodes of the solver grid, metres; negative inside it.
 @group(0) @binding(3) var<storage, read> solidDistance: array<f32>;
 /// The result, one value per voxel, x fastest.
 @group(0) @binding(4) var<storage, read_write> surfaceDensity: array<f32>;
@@ -24,7 +24,7 @@ const PUDDLE_HEIGHT = 0.4;
 const PUDDLE_REACH = 4.5;
 
 /// How much more a particle counts when it is alone. A single one is smaller than a voxel and would not be seen at all.
-const LONE_GAIN = 9.0;
+const LONE_GAIN = 5.5;
 
 /// Interpolate the fill level. `position` is in solver cells, counted from cell centres.
 fn sample_fill(position: vec3f) -> f32 {

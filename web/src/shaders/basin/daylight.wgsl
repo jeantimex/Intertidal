@@ -1,24 +1,14 @@
 /*
- * Where light comes from: the surroundings, which are a photograph of a sky and a landscape, and the sun.
+ * Where light comes from: the surroundings, which are a photograph of a room, and the sun, which shines in
+ * through its window.
  */
-
-/// The surroundings, once around and from top to bottom. The smaller versions serve as blurred ones.
-@group(1) @binding(5) var environmentTexture: texture_2d<f32>;
-/// Repeats sideways.
-@group(1) @binding(2) var wrapSampler: sampler;
 
 /// Direction towards the sun.
 const SUN = vec3f(0.19968, 0.84865, 0.48982);
 /// Its light on a surface that faces it.
-const SUNLIGHT = 5.0 * vec3f(1.0, 0.9204, 0.8288);
-/// Share of the light that the plastic throws back.
-const PLASTIC = vec3f(0.1908, 0.3342, 0.6038);
-
-/// Light from the surroundings in a direction. `blur` halves the resolution with every whole number.
-fn surroundings(direction: vec3f, blur: f32) -> vec3f {
-  let uv = vec2f(0.5 - atan2(direction.y, direction.x) / (2.0 * PI), 0.5 - asin(clamp(direction.z, -1.0, 1.0)) / PI);
-  return textureSampleLevel(environmentTexture, wrapSampler, uv, blur).rgb;
-}
+const SUNLIGHT = 2.6 * vec3f(1.0, 0.9204, 0.8288);
+/// Share of the light that stainless steel throws back.
+const STEEL = vec3f(0.62, 0.62, 0.61);
 
 /// Two unit vectors that form a right angle with n and with each other.
 fn tangents(n: vec3f) -> mat2x3f {
@@ -29,7 +19,7 @@ fn tangents(n: vec3f) -> mat2x3f {
 
 // ---- Gloss ----
 
-/// Share of light that plastic and ground mirror when seen from straight above.
+/// Share of light that steel and ground mirror when seen from straight above.
 const GLOSS = 0.0337;
 const GROUND_ROUGHNESS = 0.5;
 
@@ -49,13 +39,31 @@ fn highlight(n: vec3f, toEye: vec3f, toLight: vec3f, roughness: f32) -> f32 {
 
 /// The sun, mirrored by the ground.
 fn ground_sun(p: vec3f, direction: vec3f) -> vec3f {
-  if (hit_plastic(p, SUN, FAR).distance < FAR) {
+  if (hit_steel(p, SUN, FAR).distance < FAR) {
     return vec3f(0);
   }
   return SUNLIGHT * highlight(vec3f(0, 0, 1), -direction, SUN, GROUND_ROUGHNESS);
 }
 
-/// The black, slightly glossy ground, as other things see it: without plastic mirrored in it.
+/// Mean light of the room on a level surface.
+fn sky_light() -> vec3f {
+  // In the smallest picture but one, the upper row is everything above the horizon.
+  let level = f32(textureNumLevels(environmentTexture) - 2u);
+  return PI * textureSampleLevel(environmentTexture, wrapSampler, vec2f(0.5, 0.25), level).rgb;
+}
+
+/// Light on the ground from all sides. Close to the sink a part of it is hidden.
+fn ground_light(p: vec3f) -> vec3f {
+  var open = 1.0;
+  for (var i = 0; i < 4; i++) {
+    let height = 0.05 * exp2(f32(i) * 1.1);
+    open -= 0.24 * clamp(1.0 - sink_distance(p + vec3f(0, 0, height)) / height, 0.0, 1.0);
+  }
+  let sunny = select(SUN.z, 0.0, hit_steel(p + vec3f(0, 0, 2e-4), SUN, FAR).distance < FAR);
+  return sky_light() * open + SUNLIGHT * sunny;
+}
+
+/// The ground as other things see it: without steel mirrored in it.
 fn ground_glow(p: vec3f, direction: vec3f) -> vec3f {
   // Mean share of light that a surface of this roughness mirrors at this angle, after Karis 2014.
   let steepness = max(-direction.z, 0.0);
@@ -63,5 +71,6 @@ fn ground_glow(p: vec3f, direction: vec3f) -> vec3f {
   let a = min(r.x * r.x, exp2(-9.28 * steepness)) * r.x + r.y;
   let share = GLOSS * (-1.04 * a + r.z) + 1.04 * a + r.w;
   let start = p + vec3f(0, 0, 2e-4);
-  return share * surroundings(direction * vec3f(1, 1, -1), 5.0) + ground_sun(start, direction);
+  let matt = boards(p, 3.0) * ground_light(p) / PI;
+  return matt + share * surroundings(direction * vec3f(1, 1, -1), 5.0) + ground_sun(start, direction);
 }

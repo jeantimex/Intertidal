@@ -17,7 +17,7 @@ fn box_distance(p: vec3f, half: vec3f) -> f32 {
   return length(max(q, vec3f(0))) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
 
-/// Distance to the plastic at a point of the scene, negative inside it.
+/// Distance to the steel at a point of the scene, negative inside it.
 fn sink_distance(p: vec3f) -> f32 {
   // Each part is a block with a smaller, open block taken out of it.
   let basinPlace = p - vec3f(-0.0237, 0.0, 0.0);

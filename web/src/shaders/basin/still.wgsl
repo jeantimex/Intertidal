@@ -14,8 +14,8 @@ const ROOM_LOW = vec3f(-0.5544, -0.5307, -0.0957);
 const ROOM_HIGH = vec3f(0.507, 0.5307, 0.18);
 
 /// Mean speeds in m/s at which the small dents are gone, and at which the surface is left alone.
-const STILL = 0.03;
-const LIVELY = 0.16;
+const STILL = 0.05;
+const LIVELY = 0.22;
 /// Width of the blur in metres (standard deviation).
 const BLUR = 0.045;
 /// How fast the density falls across the surface, per voxel. About as in the smoothed water.
@@ -120,11 +120,20 @@ fn flatten(@builtin(global_invocation_id) id: vec3u) {
   let nearest = vec2u(clamp(place, vec2i(0), vec2i(size.xy) - 1));
   let height = stillness.heights[nearest.y * SIDE + nearest.x];
   // A thin layer has no waves to calm.
-  if (lively >= 1.0 || height < 6.0) {
+  if (height < 6.0) {
     return;
   }
   let low = room_low();
   let first = u32(max(height - 6.0, 0.0));
+  // Small gaps between the particles deep in the water are not air. They would show as pale outlines.
+  let solid = 1.0 - smooth_ramp(0.25, 0.7, speed);
+  for (var z = 0u; z < first; z++) {
+    let index = voxel_index(vec3u(vec2u(vec2i(low.xy) + place), low.z + z));
+    surfaceDensity[index] = max(surfaceDensity[index], solid);
+  }
+  if (lively >= 1.0) {
+    return;
+  }
   for (var z = first; z < min(u32(height) + 7u, size.z); z++) {
     let index = voxel_index(vec3u(vec2u(vec2i(low.xy) + place), low.z + z));
     let level = clamp(EDGE + SLOPE * (height + 0.5 - f32(z)), 0.0, 1.0);

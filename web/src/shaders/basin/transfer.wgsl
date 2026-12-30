@@ -8,7 +8,7 @@
  * FLIP: a particle adds only the change of the grid velocity to the velocity it has already. That keeps the smallest
  * ripples alive, but also noise, so a small share of the grid velocity itself (PIC) is mixed in.
  *
- * Runs after project.wgsl. It also keeps particles out of the plastic and removes those that have left the scene.
+ * Runs after project.wgsl. It also keeps particles out of the steel and removes those that have left the scene.
  */
 
 /// APIC or FLIP.
@@ -20,7 +20,7 @@ override APIC: bool = true;
 @group(0) @binding(2) var<storage, read> gridVelocity: array<vec4f>;
 /// Velocities before gravity and pressure (gravity.wgsl).
 @group(0) @binding(3) var<storage, read> velocityBefore: array<vec4f>;
-/// Signed distance to the plastic, metres.
+/// Signed distance to the steel, metres.
 @group(0) @binding(4) var<storage, read> solidDistance: array<f32>;
 /// w: open fraction of a cell's volume.
 @group(0) @binding(5) var<storage, read> openFractions: array<vec4f>;
@@ -34,10 +34,19 @@ override APIC: bool = true;
 /// Only for FLIP: share of PIC per second, whatever the length of a step. At 240 steps per second it is 7.5 % in each.
 const CALMING = 18.0;
 
-/// Friction of fast water on plastic, per metre of way. The thin turbulent layer that causes it is much smaller than a
+/// Friction of fast water on steel, per metre of way. The thin turbulent layer that causes it is much smaller than a
 /// cell. It grows with the speed above CALM_SPEED (m/s): it tames a jet, but lets the last water run off the chute.
 const WALL_DRAG = 2.5;
 const CALM_SPEED = 0.9;
+
+/// Plastic holds back the last thin layer of water. Its friction grows as the layer gets thinner, so a stream runs off
+/// while what it leaves behind creeps, in 1/s.
+const FILM_DRAG = 10.0;
+/// No surface is the same everywhere. On spots of this size in metres that hold water better, drops slower than
+/// CLING_SPEED (m/s) stay. CLING_SHARE: share of the surface that does so.
+const CLING_SPOT = 0.035;
+const CLING_SPEED = 0.08;
+const CLING_SHARE = 0.12;
 
 /// Grip of the floor on a puddle. A drop on a real floor stops at some point, because its rim clings to the ground. So
 /// water there loses this much speed per second (m/s²), whatever its speed, and a share of the rest.
@@ -52,7 +61,7 @@ const FLOOR_REACH = 1.2;
 
 /// Particles in one open cell beyond which some move to emptier water nearby.
 const JAM = 18.0;
-/// Farthest way without looking for plastic, in cells.
+/// Farthest way without looking for steel, in cells.
 const LONGEST_MOVE = 0.8;
 
 /// Sums over the faces around a particle, for one velocity component. Each holds a weighted sum and its weights.
@@ -78,7 +87,7 @@ fn result_of(sums: Around) -> vec2f {
 /// One velocity component around a particle, xy: from the open faces only; zw: from all faces. Each pair is as in
 /// result_of().
 ///
-/// Faces inside the plastic have velocity zero. That is right for the flow through the plastic, but not for the flow
+/// Faces inside the steel have velocity zero. That is right for the flow through the steel, but not for the flow
 /// along it: a thin layer of water on the chute would take part of that zero and stick to the slope.
 fn velocity_around(position: vec3f, axis: u32) -> vec4f {
   var shift = vec3f(0.5);
@@ -116,7 +125,7 @@ fn velocity_around(position: vec3f, axis: u32) -> vec4f {
 }
 
 /// How one velocity component changes around a particle, in 1/s along each axis. Faces that hold no final velocity and
-/// those inside the plastic take the mean of the others, so neither air nor a wall looks like a sudden stop.
+/// those inside the steel take the mean of the others, so neither air nor a wall looks like a sudden stop.
 fn gradient_around(position: vec3f, axis: u32) -> vec3f {
   var shift = vec3f(0.5);
   shift[axis] = 0.0;
@@ -145,6 +154,22 @@ fn gradient_around(position: vec3f, axis: u32) -> vec3f {
   return gradient * params.invDx;
 }
 
+/// How well the steel holds water at a point, 0 to 1: smooth random spots.
+fn cling_at(position: vec3f) -> f32 {
+  let place = position / CLING_SPOT;
+  let base = floor(place);
+  let fraction = place - base;
+  let blend = fraction * fraction * (3.0 - 2.0 * fraction);
+  var sum = 0.0;
+  for (var i = 0u; i < 8u; i++) {
+    let offset = vec3u(i & 1u, (i >> 1u) & 1u, i >> 2u);
+    let corner = vec3u(base) + offset;
+    let share = mix(1.0 - blend, blend, vec3f(offset));
+    sum += share.x * share.y * share.z * hash1(corner.x + corner.y * 193u + corner.z * 37199u);
+  }
+  return smooth_ramp(0.25, 0.75, sum);
+}
+
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = list_index(id);
@@ -169,7 +194,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var change = vec3f(alongX.y, alongY.y, alongZ.y);
   let unknown = gridVelocityHere > vec3f(1e8);
   var drag = 0.0;
-  // Close to the plastic, take the part that points towards it or away from it from all faces.
+  // Close to the steel, take the part that points towards it or away from it from all faces.
   if (!any(unknown) && sample_solid(position) < 1.8 * params.dx) {
     let normal = solid_normal(position);
     gridVelocityHere += normal * dot(vec3f(alongX.z, alongY.z, alongZ.z) - gridVelocityHere, normal);
@@ -185,6 +210,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     gradient = mat3x3f(gradient_around(position, 0u), gradient_around(position, 1u), gradient_around(position, 2u));
   }
   velocity /= 1.0 + drag * max(length(velocity) - CALM_SPEED, 0.0) * params.dt;
+
+  // The steel holds back a thin layer: one with no water above it, seen from the wall.
+  var isFilm = false;
+  if (drag > 0.0) {
+    let above = position + solid_normal(position) * 1.6 * params.dx;
+    let isThin = particle_count(cellCounts[cell_index(vec3u(above * params.invDx))]) == 0u;
+    if (isThin) {
+      isFilm = true;
+      let thinness = 1.0 - smooth_ramp(2.0, 7.0, crowd);
+      velocity *= exp(-FILM_DRAG * thinness * params.dt);
+      if (cling_at(position) > 1.0 - CLING_SHARE && length(velocity) < CLING_SPEED * thinness) {
+        velocity = vec3f(0);
+      }
+    }
+  }
 
   // The floor holds puddles.
   let onFloor = position.z + TANK_ORIGIN.z < GROUND + FLOOR_REACH * params.dx;
@@ -212,15 +252,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
   if (onFloor) {
     way = vec3f(velocity.xy, way.z);
+  } else if (isFilm) {
+    way = velocity;
   }
   let pieces = clamp(ceil(length(way) * params.dt * params.invDx / LONGEST_MOVE), 1.0, 8.0);
   var depth = 0.0;
   for (var n = 0.0; n < pieces; n += 1.0) {
     position += way * params.dt / pieces;
-    // Distance to the plastic with a margin of 0.12 cells.
+    // Distance to the steel with a margin of 0.12 cells.
     let distance = sample_solid(position) - 0.12 * params.dx;
     if (distance < 0.0) {
-      // Push it out, and take away the part of the velocity that points inwards. Water slides along plastic freely.
+      // Push it out, and take away the part of the velocity that points inwards. Water slides along steel freely.
       let normal = solid_normal(position);
       position += normal * min(-distance, 1.5 * params.dx);
       velocity -= normal * min(dot(velocity, normal), 0.0);

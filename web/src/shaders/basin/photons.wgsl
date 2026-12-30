@@ -27,7 +27,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var energy = 1.0;
 
   for (var i = 0; i <= MOST_SURFACES; i++) {
-    let hit = hit_plastic(origin, direction, FAR);
+    let hit = hit_steel(origin, direction, FAR);
     let skipped = select(0.0, 0.5 * params.voxel, i > 0);
     let water = hit_water_before(origin, direction, hit, hit.distance, inside, skipped);
     if (water >= hit.distance) {
@@ -38,7 +38,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       return;
     }
     let p = origin + direction * water;
-    // Where water ends right on the plastic, rounding errors could carry a photon through it.
+    // Where water ends right on the steel, rounding errors could carry a photon through it.
     if (sink_distance(p) < 0.0005) {
       return;
     }

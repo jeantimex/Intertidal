@@ -1,15 +1,16 @@
 /*
- * Draws the basin demo: light on the plastic, sunlight through the water, and then the picture itself, in which every
- * pixel follows rays through the water (basinview.wgsl).
+ * Draws the basin demo: light on the steel, sunlight through the water, and then the picture itself, in which every
+ * pixel follows rays through the water (basinview.wgsl). Foam lies on top (basinfoam.wgsl).
  */
 
 import type { Draw, Gpu, Kernel, Resources } from '../core/gpu';
 import { linear } from '../core/gpu';
 import { DEGREE } from '../core/math';
-import { loadEnvironment } from './environment';
+import { DEFAULTS, lightBlock, lookBlock } from '../settings';
+import { loadEnvironment, loadWood } from './environment';
 import type { View } from './film';
 import { BASIN_FACE_COUNT, FACE_COUNT, faceData } from './sink';
-import { TANK_SIZE, type Tank } from './tank';
+import { FOAM_SETTINGS, TANK_ORIGIN, TANK_SIZE, type Tank } from './tank';
 
 /** Vertical field of view of a wide picture. A narrow one keeps the width instead, up to a point. */
 export const FIELD_OF_VIEW = 22.9 * DEGREE;
@@ -24,6 +25,12 @@ const SHOT_BYTES = 112;
 const BOUNCE_PASSES = 96;
 const BOUNCE_PASSES_PER_PICTURE = 8;
 
+// Formats of the pictures in between, and places in `drawArgs`: see renderer.ts.
+const HDR: GPUTextureFormat = 'rgba16float';
+const VIEW_BYTES = 304;
+const FOAM_ARGS = 16;
+const DOMES_ARGS = 48;
+
 /** Direction towards the sun, as in daylight.wgsl. */
 const SUN = [0.19968, 0.84865, 0.48982] as const;
 
@@ -34,6 +41,8 @@ export class Picture {
   photonSpacing = 0.004;
 
   private bouncePass = 0;
+  private targets: Record<string, GPUTexture> = {};
+  private targetSize = '';
   private readonly resources: Resources;
   private readonly shotBytes = new ArrayBuffer(SHOT_BYTES);
 
@@ -42,20 +51,29 @@ export class Picture {
     private readonly tank: Tank,
     private readonly context: GPUCanvasContext,
     environmentTexture: GPUTextureView,
+    woodTexture: GPUTextureView,
     private readonly bounce: Kernel,
     private readonly photons: Kernel,
-    private readonly view: Draw,
+    private readonly draws: Record<string, Draw>,
   ) {
     const { device } = gpu;
-    const sampler = (addressModeU: GPUAddressMode) =>
-      device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU });
+    const sampler = (addressMode: GPUAddressMode) =>
+      device.createSampler({
+        magFilter: 'linear',
+        minFilter: 'linear',
+        mipmapFilter: 'linear',
+        addressModeU: addressMode,
+        addressModeV: addressMode,
+      });
     const faces = faceData();
     this.resources = {
       shot: gpu.uniform('shot', SHOT_BYTES),
+      view: gpu.uniform('view', VIEW_BYTES),
       faces: gpu.buffer('faces', faces.byteLength),
       bounceSums: gpu.buffer('bounceSums', FACE_COUNT * BOUNCE_TILE ** 2 * 16),
       photonSums: gpu.buffer('photonSums', FACE_COUNT * PHOTON_TILE ** 2 * 4),
       environmentTexture,
+      woodTexture,
       wrapSampler: sampler('repeat'),
       linearSampler: sampler('clamp-to-edge'),
     };
@@ -66,15 +84,33 @@ export class Picture {
     const context = canvas.getContext('webgpu')!;
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device: gpu.device, format });
-    const scene = ['common', 'records', 'grid', 'sink', 'faces', 'daylight'];
-    const [ready, environment, bounce, photons, view] = await Promise.all([
+    const scene = ['common', 'records', 'grid', 'sink', 'faces', 'surroundings', 'boards', 'daylight'];
+    const foam = ['common', 'view', 'records', 'grid', 'pitsize'];
+    const sprite = { vs: 'vs', fs: 'fs', strip: true };
+    // Foam adds up in colour, and keeps the nearest speck in alpha.
+    const addKeepHighest: GPUBlendState = {
+      color: { srcFactor: 'one', dstFactor: 'one' },
+      alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+    };
+    const [ready, environment, wood, bounce, photons, ...draws] = await Promise.all([
       tank,
       loadEnvironment(gpu),
+      loadWood(gpu),
       gpu.compute([...scene, 'bounce']),
       gpu.compute([...scene, 'tankwater', 'photons']),
-      gpu.render([...scene, 'tankwater', 'basinview'], [{ format }]),
+      gpu.render([...scene, 'tankwater', 'front'], [{ format: HDR }, { format: 'r32float' }]),
+      gpu.render([...foam, 'specks'], [{ format: HDR, blend: addKeepHighest }], sprite),
+      gpu.render([...foam, 'pits'], [{ format: HDR }], {
+        ...sprite,
+        depth: true,
+      }),
+      gpu.render([...scene, 'tankwater', 'milk', 'basinview'], [{ format: HDR }]),
+      gpu.render([...foam, 'sink', 'surroundings', 'basinfoam'], [{ format }]),
+      gpu.render(['smooth'], [{ format }], { vs: 'vs', fs: 'fs' }),
     ]);
-    return new Picture(gpu, ready, context, environment, bounce, photons, view);
+    const names = ['front', 'foam', 'pits', 'look', 'finish', 'smooth'];
+    const byName = Object.fromEntries(names.map((name, i) => [name, draws[i]!]));
+    return new Picture(gpu, ready, context, environment, wood, bounce, photons, byName);
   }
 
   /** Photons along both sides of a window that covers the whole tank, seen from the sun. */
@@ -107,12 +143,88 @@ export class Picture {
     this.gpu.device.queue.writeBuffer(this.resources.shot as GPUBuffer, 0, this.shotBytes);
   }
 
-  /** Whether the light on the plastic is still being worked out. */
+  /** The same camera for the shaders of the sea, in the order of `View` in view.wgsl. Their origin is the tank's corner. */
+  private uploadFoamView(camera: View): void {
+    const { width, height } = this.context.canvas;
+    const { time } = this.tank;
+    const pixelSize = (2 * Picture.tanHalfHeight(width / height)) / height;
+    const data = new Float32Array(VIEW_BYTES / 4);
+    data.set([...camera.eye.map((p, i) => p - TANK_ORIGIN[i]!), time]);
+    data.set([...camera.forward, 0, ...camera.right, pixelSize, ...camera.up, 0], 4);
+    data.set([width, height, 0, 0, 0, 1], 16);
+    // Light of the same colour as in the sea, but from where the sun stands here.
+    data.set([...lookBlock(FOAM_SETTINGS), ...SUN, ...lightBlock(DEFAULTS).slice(3)], 40);
+    this.gpu.device.queue.writeBuffer(this.resources.view as GPUBuffer, 0, data);
+  }
+
+  /** Create the pictures in between anew when the size changes. */
+  private resize(): void {
+    const { width, height } = this.context.canvas;
+    if (this.targetSize === `${width}x${height}`) {
+      return;
+    }
+    this.targetSize = `${width}x${height}`;
+    Object.values(this.targets).forEach((texture) => texture.destroy());
+    this.gpu.forgetBindGroups();
+    const create = (label: string, format: GPUTextureFormat, divisor = 1) => {
+      this.targets[label] = this.gpu.device.createTexture({
+        label,
+        size: [Math.ceil(width / divisor), Math.ceil(height / divisor)],
+        format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      this.resources[label] = this.targets[label]!.createView();
+    };
+    create('normalTexture', HDR);
+    create('depthTexture', 'r32float');
+    create('foamTexture', HDR);
+    create('domeTexture', HDR);
+    create('domesDepth', 'depth32float');
+    create('lightTexture', HDR);
+    create('finishedTexture', navigator.gpu.getPreferredCanvasFormat());
+  }
+
+  /** Record one pass that draws into `outputs`. */
+  private pass(
+    encoder: GPUCommandEncoder,
+    draw: string,
+    bindings: Resources,
+    outputs: (string | GPUTextureView)[],
+    options: { sprites?: number; depth?: string } = {},
+  ): void {
+    const { sprites, depth } = options;
+    const pass = encoder.beginRenderPass({
+      colorAttachments: outputs.map((output) => ({
+        view: typeof output === 'string' ? (this.resources[output] as GPUTextureView) : output,
+        loadOp: 'clear' as const,
+        storeOp: 'store' as const,
+        clearValue: [0, 0, 0, 0],
+      })),
+      depthStencilAttachment: depth
+        ? {
+            view: this.resources[depth] as GPUTextureView,
+            depthClearValue: 1,
+            depthLoadOp: 'clear',
+            depthStoreOp: 'discard',
+          }
+        : undefined,
+    });
+    pass.setPipeline(this.draws[draw]!.pipeline);
+    this.gpu.bind(pass, this.draws[draw]!, bindings);
+    if (sprites === undefined) {
+      pass.draw(3); // one triangle that covers the picture
+    } else {
+      pass.drawIndirect(this.tank.resources.drawArgs as GPUBuffer, sprites);
+    }
+    pass.end();
+  }
+
+  /** Whether the light on the steel is still being worked out. */
   get isSettling(): boolean {
     return this.bouncePass < BOUNCE_PASSES;
   }
 
-  /** Improve the light on the plastic. */
+  /** Improve the light on the steel. */
   private bounceLight(camera: View): void {
     const { gpu } = this;
     for (let i = 0; i < BOUNCE_PASSES_PER_PICTURE && this.isSettling; i++) {
@@ -129,12 +241,14 @@ export class Picture {
   /** Draw. `waterMoved` says that the particles have changed since the last picture. */
   draw(camera: View, waterMoved: boolean): void {
     const { gpu, tank } = this;
-    const resources = { ...tank.resources, ...this.resources };
+    this.resize();
+    const resources: Resources = { ...tank.resources, ...this.resources };
     if (this.isSettling) {
       this.bounceLight(camera);
     }
     const photonGrid = this.photonGrid();
     this.upload(camera, photonGrid);
+    this.uploadFoamView(camera);
 
     const encoder = gpu.device.createCommandEncoder();
     if (waterMoved) {
@@ -144,20 +258,14 @@ export class Picture {
       gpu.run(pass, this.photons, resources, photonGrid);
       pass.end();
     }
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: this.context.getCurrentTexture().createView(),
-          loadOp: 'clear',
-          storeOp: 'store',
-          clearValue: [0, 0, 0, 1],
-        },
-      ],
-    });
-    pass.setPipeline(this.view.pipeline);
-    gpu.bind(pass, this.view, resources);
-    pass.draw(3);
-    pass.end();
+    // The nearest surface, where foam is seen on it, and the clear bubbles in the foam.
+    this.pass(encoder, 'front', resources, ['normalTexture', 'depthTexture']);
+    this.pass(encoder, 'foam', resources, ['foamTexture'], { sprites: FOAM_ARGS });
+    this.pass(encoder, 'pits', resources, ['domeTexture'], { sprites: DOMES_ARGS, depth: 'domesDepth' });
+
+    this.pass(encoder, 'look', resources, ['lightTexture']);
+    this.pass(encoder, 'finish', resources, ['finishedTexture']);
+    this.pass(encoder, 'smooth', resources, [this.context.getCurrentTexture().createView()]);
     gpu.device.queue.submit([encoder.finish()]);
   }
 }

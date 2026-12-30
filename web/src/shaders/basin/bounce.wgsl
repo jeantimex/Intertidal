@@ -1,6 +1,6 @@
 /*
- * Light that reaches the plastic from all around: from the surroundings, and from other plastic. The corners of the
- * basin are a deeper blue than its rim because light there has bounced off blue walls several times.
+ * Light that reaches the steel from all around: from the surroundings, and from other steel. It is darker in
+ * the corners of the basin, which see little of the room.
  *
  * Nothing of this changes, so it is worked out once, by following random paths. Each pass adds a few paths to every
  * texel, and the picture can already use the mean of those made so far. Direct sunlight has sharp shadows and is added
@@ -53,7 +53,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     for (var bounce = 0; bounce < BOUNCES; bounce++) {
       let direction = matt_direction(n);
       let origin = p + n * 1e-4;
-      let hit = hit_plastic(origin, direction, FAR);
+      let hit = hit_steel(origin, direction, FAR);
       if (hit.distance >= FAR) {
         if (direction.z > 0.0) {
           sum += share * surroundings(direction, 3.0);
@@ -65,9 +65,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       p = origin + direction * hit.distance;
       n = faces[hit.face].normal;
       n = select(n, -n, dot(n, direction) > 0.0);
-      share *= PLASTIC;
+      share *= STEEL;
       let sunny = dot(n, SUN);
-      if (sunny > 0.0 && hit_plastic(p + n * 1e-4, SUN, FAR).distance >= FAR) {
+      if (sunny > 0.0 && hit_steel(p + n * 1e-4, SUN, FAR).distance >= FAR) {
         sum += share * SUNLIGHT * sunny / PI;
       }
     }

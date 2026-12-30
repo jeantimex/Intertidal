@@ -1,24 +1,24 @@
 /*
  * The picture of the basin demo. For every pixel it follows light backwards: through the water, where each surface
- * bends it and mirrors a part, until it ends on plastic, on the ground or in the surroundings.
+ * bends it and mirrors a part, until it ends on steel, on the ground or in the surroundings.
  *
  * Clear water has no colour of its own. Everything one sees in it is something else, bent or mirrored, so there are no
- * shortcuts here: the surface has to be crossed again and again.
+ * shortcuts here: the surface has to be crossed again and again. Foam comes on top in basinfoam.wgsl.
  */
 
-/// Light from all around on the plastic (bounce.wgsl).
+/// Light from all around on the steel (bounce.wgsl).
 @group(1) @binding(6) var<storage, read> bounceSums: array<vec4f>;
-/// Sunlight on the plastic that came through water (photons.wgsl).
+/// Sunlight on the steel that came through water (photons.wgsl).
 @group(1) @binding(7) var<storage, read> photonSums: array<u32>;
 
 /// Water surfaces that a ray may cross.
 const MOST_CROSSINGS = 8;
-/// Of the light that matt plastic sends up through water, the surface throws this share back down.
+/// Of the light that steel sends up through water, the surface throws this share back down.
 const TRAPPED = 0.475;
 /// Brightest sunlight behind water, relative to the open sun.
 const BRIGHTEST = 2.5;
 
-/// Light that arrives at a place on the plastic from all around.
+/// Light that arrives at a place on the steel from all around.
 fn bounced_light(face: u32, uv: vec2f) -> vec3f {
   let place = clamp(uv * f32(BOUNCE_TILE) - 0.5, vec2f(0), vec2f(f32(BOUNCE_TILE) - 1.001));
   let base = vec2u(place);
@@ -30,7 +30,7 @@ fn bounced_light(face: u32, uv: vec2f) -> vec3f {
   return PI * sum.xyz / max(sum.w, 1.0);
 }
 
-/// Sunlight at a place on the plastic that came through water, smoothed over 3 x 3 texels.
+/// Sunlight at a place on the steel that came through water, smoothed over 3 x 3 texels.
 fn sun_through_water(face: u32, uv: vec2f) -> vec3f {
   let size = f32(PHOTON_TILE);
   let place = clamp(uv * size, vec2f(1), vec2f(size - 1.01));
@@ -50,11 +50,11 @@ fn sun_through_water(face: u32, uv: vec2f) -> vec3f {
   return SUNLIGHT * min(light, BRIGHTEST);
 }
 
-/// Sunlight on a surface that is not in the shadow of plastic. Water in the way counts as shadow, because its light is
+/// Sunlight on a surface that is not in the shadow of steel. Water in the way counts as shadow, because its light is
 /// in the photon map.
 fn direct_sun(p: vec3f, n: vec3f, checkWater: bool) -> f32 {
   let sunny = dot(n, SUN);
-  if (sunny <= 0.0 || hit_plastic(p, SUN, FAR).distance < FAR) {
+  if (sunny <= 0.0 || hit_steel(p, SUN, FAR).distance < FAR) {
     return 0.0;
   }
   if (checkWater && (water_density(p) > WATER_EDGE || hit_water(p, SUN, FAR, false, 0.0) < FAR)) {
@@ -63,34 +63,51 @@ fn direct_sun(p: vec3f, n: vec3f, checkWater: bool) -> f32 {
   return sunny;
 }
 
-/// Light of plastic without its gloss.
-fn matt_plastic(hit: Hit, p: vec3f, n: vec3f, inWater: bool, careful: bool) -> vec3f {
+/// Light of steel that is as rough as can be. Where steel is seen in other steel or in water, nobody can tell.
+fn matt_steel(hit: Hit, p: vec3f, n: vec3f, inWater: bool, careful: bool) -> vec3f {
   var light = bounced_light(hit.face, hit.uv) + SUNLIGHT * direct_sun(p + n * 2e-4, n, careful);
   if (careful) {
     light += sun_through_water(hit.face, hit.uv);
   }
-  var color = PLASTIC;
+  var color = STEEL;
   if (inWater) {
-    // Under water plastic looks darker and more colourful, like anything wet: a part of its light is mirrored back at
+    // Under water it looks darker, like anything wet: a part of its light is mirrored back at
     // the surface and hits it again.
-    color *= 0.934 / (WATER_INDEX * WATER_INDEX) / (1.0 - TRAPPED * PLASTIC);
+    color *= 0.934 / (WATER_INDEX * WATER_INDEX) / (1.0 - TRAPPED * STEEL);
   }
   return color * light / PI;
 }
 
-/// Normal of the plastic on the side a ray comes from.
-fn plastic_normal(face: u32, direction: vec3f) -> vec3f {
+/// Normal of the steel on the side a ray comes from.
+fn steel_normal(face: u32, direction: vec3f) -> vec3f {
   let n = faces[face].normal;
   return select(n, -n, dot(n, direction) > 0.0);
 }
 
-/// What a glossy surface mirrors, as the mean of a few directions. `jitter` turns them, by up to
-/// one full turn for 1.
-fn gloss(p: vec3f, n: vec3f, direction: vec3f, roughness: f32, count: u32, blur: f32, jitter: f32) -> vec3f {
-  let frame = tangents(n);
+/// How a surface mirrors.
+struct Finish {
+  /// Two directions along the surface.
+  frame: mat2x3f,
+  /// How rough it is in both.
+  roughness: vec2f,
+  /// Share of light that it mirrors when seen from straight above.
+  base: vec3f,
+}
+
+/// What a surface mirrors, as the mean of a few directions. `jitter` turns them, by up to one full turn for 1.
+fn gloss(
+  p: vec3f,
+  n: vec3f,
+  direction: vec3f,
+  finish: Finish,
+  count: u32,
+  blur: f32,
+  jitter: f32,
+  inWater: bool,
+) -> vec3f {
   let toEye = -direction;
-  let a = roughness * roughness;
-  let local = vec3f(dot(toEye, frame[0]), dot(toEye, frame[1]), max(dot(toEye, n), 1e-3));
+  let a = finish.roughness;
+  let local = vec3f(toEye * finish.frame, max(dot(toEye, n), 1e-3));
   // Pick facets that the eye can see, in proportion to how much of them it sees (Dupuy and Benyoub 2023).
   let stretched = normalize(vec3f(a * local.xy, local.z));
   var sum = vec3f(0);
@@ -100,20 +117,30 @@ fn gloss(p: vec3f, n: vec3f, direction: vec3f, roughness: f32, count: u32, blur:
     let ring = sqrt(max(1.0 - z * z, 0.0));
     let cap = vec3f(ring * cos(angle), ring * sin(angle), z) + stretched;
     let facet = normalize(vec3f(a * cap.xy, max(cap.z, 1e-4)));
-    let halfway = frame * facet.xy + n * facet.z;
+    let halfway = finish.frame * facet.xy + n * facet.z;
     let out = reflect(direction, halfway);
     let nl = dot(out, n);
     if (nl <= 0.0) {
       continue;
     }
-    let a2 = a * a;
-    let masking = 2.0 * nl / (nl + sqrt(a2 + (1.0 - a2) * nl * nl));
-    let fresnel = GLOSS + (1.0 - GLOSS) * pow(1.0 - max(dot(toEye, halfway), 0.0), 5.0);
-    let hit = hit_plastic(p, out, FAR);
+    let slope = a * (out * finish.frame) / nl;
+    let masking = 2.0 / (1.0 + sqrt(1.0 + dot(slope, slope)));
+    let fresnel = finish.base + (1.0 - finish.base) * pow(1.0 - max(dot(toEye, halfway), 0.0), 5.0);
+    let hit = hit_steel(p, out, FAR);
     var light = vec3f(0);
     if (hit.distance < FAR) {
       let there = p + out * hit.distance;
-      light = matt_plastic(hit, there, plastic_normal(hit.face, out), false, false);
+      // Only the ground, which is very rough, needs to know where the sun falls on the steel.
+      light =
+        select(
+          matt_steel(hit, there, steel_normal(hit.face, out), false, false),
+          STEEL * bounced_light(hit.face, hit.uv) / PI,
+          finish.base.x > 0.1,
+        );
+    } else if (inWater) {
+      // Up through the surface, as if it were level. Flat rays stay in the water, which is as bright as its floor.
+      let bent = bend(out, vec3f(0, 0, 1), true);
+      light = select(surroundings(bent.direction, blur), 0.5 * sky_light() / PI, bent.inside || out.z <= 0.0);
     } else if (out.z > 0.0) {
       light = surroundings(out, blur);
     } else {
@@ -124,19 +151,85 @@ fn gloss(p: vec3f, n: vec3f, direction: vec3f, roughness: f32, count: u32, blur:
   return sum / f32(count);
 }
 
-/// The black, slightly glossy ground, seen directly.
+/// The wooden floor, seen directly.
 fn ground(p: vec3f, direction: vec3f, jitter: f32) -> vec3f {
   let n = vec3f(0, 0, 1);
   let start = p + n * 2e-4;
-  return gloss(start, n, direction, GROUND_ROUGHNESS, 32u, 4.0, jitter) + ground_sun(start, direction);
+  let pixel = distance(p, shot.eye) * 2.0 * shot.tanHalfHeight / shot.resolution.y / max(-direction.z, 0.1);
+  let wood = boards(p, max(log2(pixel / WOOD_SIZE * 1024.0), 0.0));
+  let finish = Finish(tangents(n), vec2f(GROUND_ROUGHNESS * GROUND_ROUGHNESS), vec3f(GLOSS));
+  return
+    wood * ground_light(p) / PI
+      + gloss(start, n, direction, finish, 24u, 4.0, 0.1 * jitter, false)
+      + ground_sun(start, direction);
+}
+
+// ---- Brushed steel ----
+
+/// Share of the light that brushed steel scatters in all directions. It mirrors the rest.
+const SCATTERED = 0.16;
+/// Roughness along the brushed lines and across them. Across is larger, which draws reflections out into streaks.
+const BRUSHED = vec2f(0.05, 0.22);
+/// Radius of its edges and corners in metres.
+const EDGE = 0.007;
+
+/// Normal of the steel with rounded edges. The faces are flat, but no edge in a kitchen is perfectly sharp, and
+/// the light along the edges is what makes metal look solid.
+fn rounded_normal(p: vec3f, n: vec3f) -> vec3f {
+  let corners = array(vec3f(1, -1, -1), vec3f(-1, -1, 1), vec3f(-1, 1, -1), vec3f(1, 1, 1));
+  var slope = vec3f(0);
+  for (var i = 0; i < 4; i++) {
+    slope += corners[i] * sink_distance(p + corners[i] * EDGE * 0.577);
+  }
+  return normalize(slope + n * 1e-5);
+}
+
+/// Steel as seen directly, through water or not. `turn` as in `gloss`, but regular: noise would show as a mesh.
+fn brushed_steel(hit: Hit, p: vec3f, direction: vec3f, inWater: bool, turn: f32) -> vec3f {
+  let flat = steel_normal(hit.face, direction);
+  let face = faces[hit.face];
+  // Brushed along the longer side.
+  let isWide = dot(face.u, face.u) >= dot(face.v, face.v);
+  let lines = normalize(select(face.v, face.u, isWide));
+
+  // The lines themselves: long and thin. They blur into the roughness where a pixel is wider than they are.
+  let beside = cross(flat, lines);
+  let place = vec2f(dot(p, lines), dot(p, beside));
+  let pixel = distance(p, shot.eye) * 2.0 * shot.tanHalfHeight / shot.resolution.y;
+  let fine = 1.0 - smooth_ramp(0.00015, 0.0004, pixel);
+  let grain = noise(vec3f(place.x * 9.0, place.y * 900.0, f32(hit.face)));
+  let broad = 1.0 - smooth_ramp(0.0008, 0.0025, pixel);
+  let coarse = broad * noise(vec3f(place.x * 2.0, place.y * 160.0, f32(hit.face) + 50.0));
+
+  var n = normalize(rounded_normal(p, flat) + beside * (0.05 * fine * grain + 0.02 * coarse));
+  // Never turned away from the eye.
+  n = normalize(n - direction * max(0.05 + dot(n, direction), 0.0));
+  let across = normalize(cross(n, lines));
+  // Wiped by hand many times, so it is not equally smooth everywhere.
+  let roughness = BRUSHED * (1.0 + 0.35 * fbm(p * 5.0 + 20.0, 3));
+  let finish = Finish(mat2x3f(cross(across, n), across), roughness, STEEL * (1.0 - SCATTERED));
+  let start = p + flat * 2e-4;
+
+  var color = SCATTERED * matt_steel(hit, p, flat, inWater, true) * (1.0 + 0.10 * coarse);
+  color += gloss(start, n, direction, finish, 16u, 2.8, turn, inWater);
+  if (!inWater) {
+    // The sun in the brushed lines (GGX with two roughnesses).
+    let halfway = normalize(SUN - direction);
+    let h = vec3f(halfway * finish.frame / roughness, dot(halfway, n));
+    let shape = 1.0 / (PI * roughness.x * roughness.y * dot(h, h) * dot(h, h));
+    let nl = max(dot(n, SUN), 0.0);
+    let sunny = step(1e-6, direct_sun(start, flat, true));
+    color += finish.base * SUNLIGHT * min(shape * 0.25 / max(-dot(n, direction), 0.1), 6.0) * nl * sunny;
+  }
+  return color;
 }
 
 /// What the water mirrors, or what is seen past it: like the picture itself, but without more water.
 fn simple_scene(origin: vec3f, direction: vec3f) -> vec3f {
-  let hit = hit_plastic(origin, direction, FAR);
+  let hit = hit_steel(origin, direction, FAR);
   let floorDistance = hit_ground(origin, direction);
   if (hit.distance < floorDistance) {
-    return matt_plastic(hit, origin + direction * hit.distance, plastic_normal(hit.face, direction), false, false);
+    return matt_steel(hit, origin + direction * hit.distance, steel_normal(hit.face, direction), false, false);
   }
   if (floorDistance < FAR) {
     return ground_glow(origin + direction * floorDistance, direction);
@@ -144,8 +237,8 @@ fn simple_scene(origin: vec3f, direction: vec3f) -> vec3f {
   return surroundings(direction, 0.0);
 }
 
-/// Everything seen along a ray from the eye.
-fn look(eye: vec3f, view: vec3f, jitter: f32) -> vec3f {
+/// Everything seen along a ray from the eye. `turn` rotates the directions in which steel mirrors.
+fn look(eye: vec3f, view: vec3f, jitter: f32, turn: f32) -> vec3f {
   var origin = eye;
   var direction = view;
   var inside = false;
@@ -153,11 +246,17 @@ fn look(eye: vec3f, view: vec3f, jitter: f32) -> vec3f {
   var color = vec3f(0);
 
   for (var i = 0; i < MOST_CROSSINGS; i++) {
-    let hit = hit_plastic(origin, direction, FAR);
+    let hit = hit_steel(origin, direction, FAR);
     let floorDistance = hit_ground(origin, direction);
     let solid = min(hit.distance, floorDistance);
     let skipped = select(0.0, 0.5 * params.voxel, i > 0);
     let water = hit_water_before(origin, direction, hit, solid, inside, skipped);
+
+    if (inside) {
+      let cloud = milk(origin, direction, min(water, solid), jitter);
+      color += share * cloud.rgb;
+      share *= cloud.a;
+    }
 
     if (water >= solid) {
       if (solid >= FAR) {
@@ -169,16 +268,7 @@ fn look(eye: vec3f, view: vec3f, jitter: f32) -> vec3f {
         return
           color + share * select(ground(p, direction, jitter), 0.7 * ground(p, view, jitter), inside && view.z < 0.0);
       }
-      let n = plastic_normal(hit.face, direction);
-      color += share * matt_plastic(hit, p, n, inside, true);
-      if (!inside) {
-        // Its polish is uneven.
-        let polish = 0.5 + 0.5 * fbm(p * 8.7 + 20.0, 3);
-        let roughness = mix(0.12, 1.0, clamp((polish - 0.301) / 0.699, 0.0, 1.0));
-        let start = p + n * 2e-4;
-        color += share * gloss(start, n, direction, roughness, 14u, 2.0 + 3.0 * roughness, 0.0);
-        color += share * SUNLIGHT * highlight(n, -direction, SUN, roughness) * step(1e-6, direct_sun(start, n, true));
-      }
+      color += share * brushed_steel(hit, p, direction, inside, turn);
       return color;
     }
 
@@ -199,50 +289,6 @@ fn look(eye: vec3f, view: vec3f, jitter: f32) -> vec3f {
   return color + share * simple_scene(origin, direction);
 }
 
-/// Brightness on the screen for light of 2^-10, 2^-9.49 and so on: a curve like that of film, with strong contrast.
-const FILM =
-  array<f32, 32>(
-    0,
-    0.001,
-    0.002,
-    0.004,
-    0.008,
-    0.012,
-    0.02,
-    0.034,
-    0.052,
-    0.079,
-    0.114,
-    0.165,
-    0.231,
-    0.318,
-    0.416,
-    0.522,
-    0.624,
-    0.718,
-    0.796,
-    0.859,
-    0.906,
-    0.937,
-    0.961,
-    0.976,
-    0.985,
-    0.992,
-    0.996,
-    0.998,
-    1,
-    1,
-    1,
-    1,
-  );
-
-fn develop(light: f32) -> f32 {
-  let place = clamp((log2(max(light, 1e-5)) + 10.0) * (63.0 / 32.0), 0.0, 30.999);
-  let i = u32(place);
-  var film = FILM;
-  return mix(film[i], film[i + 1u], fract(place));
-}
-
 @fragment
 fn main(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
   // Interleaved gradient noise: neighbouring pixels get values that are far apart.
@@ -254,9 +300,8 @@ fn main(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let direction =
       normalize(shot.forward + shot.tanHalfHeight * (place.x * shot.aspect * shot.right + place.y * shot.up));
     // A single glint must not outshine all other samples of its pixel.
-    sum += min(look(shot.eye, direction, fract(random + f32(i) * 0.38)), vec3f(12));
+    sum +=
+      min(look(shot.eye, direction, fract(0.15 * random + f32(i) * 0.38), 0.31 * f32(i) + 0.004 * random), vec3f(12));
   }
-  let light = sum / f32(shot.samples);
-  let noise = (random - 0.5) / 255.0;
-  return vec4f(vec3f(develop(light.r), develop(light.g), develop(light.b)) + noise, 1);
+  return vec4f(sum / f32(shot.samples), 1);
 }

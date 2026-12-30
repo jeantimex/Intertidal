@@ -1,5 +1,5 @@
 /*
- * What the renderer of the basin knows about the picture and about the plastic, and how rays hit the plastic.
+ * What the renderer of the basin knows about the picture and about the steel, and how rays hit the steel.
  * Everything here is in scene coordinates (sink.wgsl).
  */
 
@@ -28,7 +28,7 @@ struct Shot {
   bouncePass: u32,
 }
 
-/// A flat rectangle of plastic: one corner and two edges.
+/// A flat rectangle of steel: one corner and two edges.
 struct Face {
   corner: vec3f,
   area: f32,
@@ -49,7 +49,7 @@ const PI = 3.14159265;
 const BOUNCE_TILE = 48u;
 const PHOTON_TILE = 256u;
 
-/// Where a ray meets the plastic.
+/// Where a ray meets the steel.
 struct Hit {
   distance: f32,
   face: u32,
@@ -71,8 +71,8 @@ fn inverse_of(direction: vec3f) -> vec3f {
   return 1.0 / select(direction, vec3f(1e-7), abs(direction) < vec3f(1e-7));
 }
 
-/// The nearest plastic along a ray, up to `farthest`.
-fn hit_plastic(origin: vec3f, direction: vec3f, farthest: f32) -> Hit {
+/// The nearest steel along a ray, up to `farthest`.
+fn hit_steel(origin: vec3f, direction: vec3f, farthest: f32) -> Hit {
   var hit = Hit(farthest, 0u, vec2f(0));
   let inverse = inverse_of(direction);
   for (var part = 0u; part < 2u; part++) {

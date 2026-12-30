@@ -1,0 +1,240 @@
+/*
+ * Lays the foam over the picture of the basin and turns light into colours for the screen. Last pass but one of a picture.
+ *
+ * Foam is a layer some millimetres thick, made of bubbles too fine to see, which is why it is white. Its thickness comes from the
+ * flat map that also holds the foam together (raft.wgsl), so patches have round, closed edges from wherever one looks. Set
+ * into it are clear bubbles (pits.wgsl). One looks through them at the water, so they are darker than the foam around them.
+ */
+
+/// The picture without foam, in linear light (basinview.wgsl).
+@group(0) @binding(1) var lightTexture: texture_2d<f32>;
+/// Normal of the water; w is 0 where there is none, otherwise 1 plus the share of sunlight (front.wgsl).
+@group(0) @binding(2) var normalTexture: texture_2d<f32>;
+/// Distance to the nearest surface along the ray, metres.
+@group(0) @binding(3) var depthTexture: texture_2d<f32>;
+/// Foam as soft specks, see specks.wgsl.
+@group(0) @binding(4) var foamTexture: texture_2d<f32>;
+/// Clear bubbles (pits.wgsl).
+@group(0) @binding(5) var domeTexture: texture_2d<f32>;
+/// Foam per area on the flat map, 1 = one closed layer.
+@group(0) @binding(6) var<storage, read> foamLayers: array<f32>;
+
+/// Light from foam that faces away from the window, and from foam that faces it. It scatters light so often that no part of
+/// it is dark.
+const FOAM_SHADE = vec3f(0.222, 0.225, 0.220);
+const FOAM_LIT = vec3f(0.63, 0.663, 0.742);
+/// Height of a thick layer in metres.
+const FOAM_HEIGHT = 0.014;
+
+/// The basin, seen from above, in coordinates of the tank (sink.wgsl). Thin water on the floor and in the chute holds no foam.
+const ROOM_LOW = vec2f(-0.5544, -0.5307) - TANK_ORIGIN.xy;
+const ROOM_HIGH = vec2f(0.507, 0.5307) - TANK_ORIGIN.xy;
+
+/// Brightness on the screen for light of 2^-10, 2^-9.49 and so on: a curve like that of film, with strong contrast.
+const FILM =
+  array<f32, 32>(
+    0,
+    0.001,
+    0.002,
+    0.004,
+    0.008,
+    0.012,
+    0.02,
+    0.034,
+    0.052,
+    0.079,
+    0.114,
+    0.165,
+    0.231,
+    0.318,
+    0.416,
+    0.522,
+    0.624,
+    0.718,
+    0.796,
+    0.859,
+    0.906,
+    0.937,
+    0.961,
+    0.976,
+    0.985,
+    0.992,
+    0.996,
+    0.998,
+    1,
+    1,
+    1,
+    1,
+  );
+
+fn develop(light: f32) -> f32 {
+  let place = clamp((log2(max(light, 1e-5)) + 10.0) * (63.0 / 32.0), 0.0, 30.999);
+  let i = u32(place);
+  var film = FILM;
+  return mix(film[i], film[i + 1u], fract(place));
+}
+
+/// The blurred surroundings with cubic filtering. A bubble enlarges a few of their pixels so much that with linear filtering
+/// the borders between them would show as thin lines.
+fn soft_surroundings(direction: vec3f) -> vec3f {
+  const LEVEL = 5u;
+  let size = vec2f(textureDimensions(environmentTexture, LEVEL));
+  let uv =
+    vec2f(
+      0.5 - atan2(direction.y, direction.x) / FULL_TURN,
+      0.5 - asin(clamp(direction.z, -1.0, 1.0)) / (0.5 * FULL_TURN),
+    );
+  let place = uv * size - 0.5;
+  let base = floor(place);
+  let f = place - base;
+  // Weights of a cubic B-spline, gathered into two linear lookups along each axis.
+  let w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+  let w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+  let w3 = f * f * f / 6.0;
+  let w2 = 1.0 - w0 - w1 - w3;
+  let low = (base - 0.5 + w1 / (w0 + w1)) / size;
+  let high = (base + 1.5 + w3 / (w2 + w3)) / size;
+  let share = w2 + w3;
+  let level = f32(LEVEL);
+  let top =
+    mix(
+      textureSampleLevel(environmentTexture, wrapSampler, low, level).rgb,
+      textureSampleLevel(environmentTexture, wrapSampler, vec2f(high.x, low.y), level).rgb,
+      share.x,
+    );
+  let bottom =
+    mix(
+      textureSampleLevel(environmentTexture, wrapSampler, vec2f(low.x, high.y), level).rgb,
+      textureSampleLevel(environmentTexture, wrapSampler, high, level).rgb,
+      share.x,
+    );
+  return mix(top, bottom, share.y);
+}
+
+/// Amount of foam at a place on the map (z) and its slope (xy), smooth from cell to cell.
+fn foam_map(place: vec2f) -> vec3f {
+  let spot = clamp(place / params.foamMapCell, vec2f(2), vec2f(params.foamMapSize) - 2.01);
+  let cell = vec2i(spot);
+  let f = spot - vec2f(cell) - 0.5;
+  // Quadratic B-splines, their slopes, and their bend: what the two neighbours have more than the middle.
+  let a = 0.5 * (0.5 - f) * (0.5 - f);
+  let b = 0.75 - f * f;
+  let c = 0.5 * (0.5 + f) * (0.5 + f);
+  let weights = array(vec2f(0), a, b, c, vec2f(0));
+  let slopes = array(vec2f(0), f - 0.5, -2.0 * f, f + 0.5, vec2f(0));
+  let bends = array(a, b - 2.0 * a, a - 2.0 * b + c, b - 2.0 * c, c);
+  var slope = vec2f(0);
+  var amount = 0.0;
+  var bend = 0.0;
+  for (var i = 0; i < 25; i++) {
+    let step = vec2i(i % 5, i / 5);
+    let other = cell + step - 2;
+    let layers = foamLayers[other.y * i32(params.foamMapSize.x) + other.x];
+    let across = weights[step.x].x;
+    let down = weights[step.y].y;
+    slope += layers * vec2f(slopes[step.x].x * down, across * slopes[step.y].y);
+    amount += layers * across * down;
+    bend += layers * (bends[step.x].x * down + across * bends[step.y].y);
+  }
+  // The map is blurred, so foam reaches further on it than its bubbles do. Taking away the bend makes the edge steep again.
+  return vec3f(slope / params.foamMapCell, max(amount - 0.7 * bend, 0.0));
+}
+
+/// Share of the light from the water that foam holds back. Thick foam is closed but not quite opaque. As it gets thinner, gaps
+/// open between its specks and grow until only the specks are left, so that a patch wears through all over instead of
+/// melting from its edge. `near` is the foam right here (specks.wgsl), 1 for a single speck, about 7 in a
+/// closed layer.
+fn covers(layers: f32, near: f32) -> f32 {
+  return smooth_ramp(0.95, 4.0, near) * mix(0.50, 0.93, smooth_ramp(0.05, 1.1, layers));
+}
+
+/// The white of the fine foam at a place, with `foam` from foam_map. `lump` is how thick it is compared to its surroundings.
+fn fine_foam(foam: vec3f, lump: f32, sunlit: f32) -> vec3f {
+  // Height levels off as foam gets thicker, so patches are flat in the middle and round at the edge.
+  let rising = FOAM_HEIGHT * 1.3 * exp(-1.3 * foam.z);
+  let n = normalize(vec3f(-foam.xy * rising, 1.0));
+  let light = 0.5 + 0.5 * dot(n, normalize(view.sunDirection + vec3f(0, 0, 0.6)));
+  // Light sinks into thin foam, and comes back from thick foam.
+  let thick = mix(0.29, 0.47, smooth_ramp(0.1, 1.6, foam.z)) + 0.26 * lump;
+  let bright = smooth_ramp(0.55, 1.02, light) * mix(0.88, 1.0, sunlit) * max(thick, 0.0);
+  return mix(FOAM_SHADE, FOAM_LIT, bright);
+}
+
+/// A clear bubble set into foam of the colour `white`, `bubble` is from pits.wgsl.
+fn clear_bubble(bubble: vec4f, up: vec3f, ray: vec3f, water: vec3f, white: vec3f, radius: f32) -> vec3f {
+  let n = bubble.xyz;
+  // 0 in the middle, 1 at the rim.
+  let level = n - up * dot(n, up);
+  let away = clamp(length(level) / sqrt(1.0 - PIT_SINK * PIT_SINK), 0.0, 1.0);
+
+  // The water below lies in the shade of the foam, and its curved surface no longer mirrors the window as a whole.
+  let calm = water * 0.23 / (0.30 + dot(water, vec3f(0.3, 0.6, 0.1)));
+  // Under small bubbles there is more foam.
+  let open = smooth_ramp(0.0010, 0.0045, radius);
+  let floor = mix(white * 0.45, calm, mix(0.0, 0.9, open));
+  // The wall of foam around it. Light from the window falls on the far side, where it shows as a crescent. The near side stays
+  // dark. In small bubbles all of this runs together.
+  let rim = level / sqrt(1.0 - PIT_SINK * PIT_SINK);
+  let fromNearSide = length(rim - 0.45 * normalize(vec3f(view.sunDirection.xy, 0)));
+  let crescent = smooth_ramp(mix(0.35, 0.42, open), 1.36, fromNearSide);
+  let wall = mix(0.55, 0.92, open) * crescent + mix(0.25, 0.15, open) * smooth_ramp(0.6, 1.0, away);
+  var color = mix(floor, white, min(wall, 1.0));
+
+  // The film mirrors the room, on both of its sides.
+  let facing = clamp(-dot(n, ray), 0.0, 1.0);
+  let mirror = min(1.2 * schlick(facing, 0.03), 0.12) * smooth_ramp(0.002, 0.006, radius);
+  color = mix(color, min(soft_surroundings(reflect(ray, n)), vec3f(1.5)), mirror);
+  // Soft edge, and less to see of bubbles smaller than a pixel.
+  let edge = smooth_ramp(0.0, max(1.3, 0.22 * bubble.w), (1.0 - away) * bubble.w + 0.4);
+  return mix(white, color, edge * min(bubble.w, 1.0));
+}
+
+/// From light to colours on the screen.
+fn finish(light: vec3f, place: vec2f) -> vec4f {
+  // Interleaved gradient noise hides steps between two brightnesses.
+  let noise = (fract(52.9829189 * fract(dot(floor(place), vec2f(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+  return vec4f(vec3f(develop(light.r), develop(light.g), develop(light.b)) + noise, 1);
+}
+
+@fragment
+fn main(@builtin(position) place: vec4f) -> @location(0) vec4f {
+  let pixel = vec2i(place.xy);
+  var light = textureLoad(lightTexture, pixel, 0).rgb;
+  let surface = textureLoad(normalTexture, pixel, 0);
+  let specks = textureLoad(foamTexture, pixel, 0);
+  // The map knows nothing about height. The specks tell whether its foam is at this surface or above or below it.
+  let here = smooth_ramp(0.3, 0.9, specks.r) * smooth_ramp(0.35, 0.65, surface.z);
+  if (surface.w > 0.5 && here > 0.0) {
+    let ray = pixel_ray(place.xy);
+    let away = textureLoad(depthTexture, pixel, 0).r;
+    let point = view.eye + ray * away;
+    if (any(point.xy < ROOM_LOW) || any(point.xy > ROOM_HIGH)) {
+      return finish(light, place.xy);
+    }
+    let foam = foam_map(point.xy);
+    let sunlit = clamp(surface.w - 1.0, 0.0, 1.0);
+
+    // The layer keeps some light from the water beside it.
+    let beside = foam_map(point.xy + normalize(view.sunDirection.xy) * 0.007).z;
+    let shadow = covers(beside, 7.0 * beside);
+    light *= 1.0 - 0.20 * shadow * here;
+
+    let lump = clamp(specks.g, -0.8, 1.6);
+    let white = fine_foam(foam, lump, sunlit) * (1.0 - 0.30 * specks.a);
+    var share = covers(foam.z + 0.15 * lump * smooth_ramp(0.1, 0.4, foam.z), specks.r);
+    var color = white;
+    let bubble = textureLoad(domeTexture, pixel, 0);
+    if (bubble.w > 0.0) {
+      let up = normalize(vec3f(0, 0, 1) + 0.6 * surface.xyz);
+      let radius = bubble.w * away * view.pixelSize;
+      color = clear_bubble(bubble, up, ray, light, white, radius);
+      // A bubble is there as a whole, also where the foam around it ends. How well one sees it depends on the foam around its
+      // middle: without any it is as clear as the water.
+      let level = bubble.xyz - up * dot(bubble.xyz, up);
+      let middle = point.xy - level.xy / sqrt(1.0 - PIT_SINK * PIT_SINK) * radius;
+      share = max(share * 0.5, 0.95 * smooth_ramp(0.08, 0.40, foam_map(middle).z));
+    }
+    light = mix(light, color, share * here);
+  }
+  return finish(light, place.xy);
+}

@@ -3,13 +3,15 @@
  *
  * It shares the grid solver of the sea (shaders/solver): particles add their momentum to a grid, the grid finds the
  * pressure that keeps water from being squeezed, and hands the result back, with APIC as in the sea or with FLIP (see
- * transfer.wgsl). Two things differ from the sea: thin water has to run off smooth plastic and lie on a floor, and the
- * only source of water is the tap. There are no waves and no foam.
+ * transfer.wgsl). Two things differ from the sea: thin water has to run off smooth steel and lie on a floor, and the
+ * only source of water is the tap. Where the water tumbles it traps air (plunge.wgsl), which
+ * then becomes the same foam as in the sea (shaders/whitewater).
  */
 
 import { linear, type Gpu, type Kernel, type Resources } from '../core/gpu';
 import { smoothstep } from '../core/math';
 import type { Vec3 } from '../render/camera';
+import { DEFAULTS, motionBlock, type Settings } from '../settings';
 
 /** Scene coordinates of the lower corner of the grid. The same as in sink.wgsl. */
 export const TANK_ORIGIN: Vec3 = [-2.94, -0.87, -0.24];
@@ -26,12 +28,14 @@ export interface TankQuality {
   sweeps: number;
   /** Pairs of extra smoothing passes over the drawn surface. */
   smoothing: number;
+  /** How fine foam is: particles in a sea full of it, as in sim.ts. */
+  whitewater: number;
 }
 
 export const TANK_QUALITY = {
-  lite: { dx: 0.022, dt: 1 / 120, sweeps: 20, smoothing: 1 },
-  medium: { dx: 0.0165, dt: 1 / 120, sweeps: 30, smoothing: 2 },
-  high: { dx: 0.0125, dt: 1 / 240, sweeps: 36, smoothing: 3 },
+  lite: { dx: 0.022, dt: 1 / 120, sweeps: 20, smoothing: 1, whitewater: 0.4e6 },
+  medium: { dx: 0.0165, dt: 1 / 120, sweeps: 30, smoothing: 2, whitewater: 0.55e6 },
+  high: { dx: 0.0125, dt: 1 / 240, sweeps: 36, smoothing: 4, whitewater: 0.55e6 },
 } satisfies Record<string, TankQuality>;
 /** How particles take their velocity from the grid, see transfer.wgsl. */
 export type TransferMethod = 'apic' | 'flip';
@@ -67,17 +71,41 @@ const STIR_RADIUS = 0.1;
 /** Side of the maps in still.wgsl. */
 const STILL_SIDE = 192;
 
+/** Metres per cell of the flat map of foam, as in the sea. */
+const FOAM_MAP_CELL = 0.006;
+
+export const FOAM_SETTINGS: Settings = {
+  ...DEFAULTS,
+  foam: { ...DEFAULTS.foam, lifetime: 5 },
+};
+
+/**
+ * Slots for foam and bubbles. Far fewer than `whitewater` of a quality, which tells how much foam one particle stands for:
+ * a tap makes less foam than a sea.
+ */
+const FOAM_SLOTS = 2 ** 18;
+/** Seconds between two steps of the foam. It is slow, so it does not need the short steps of the water on High. */
+const FOAM_STEP = 1 / 120;
+
+/** Times that bubbles in foam make way for each other in one step of the foam. */
+const PACKING_RUNS = 2;
+
 const PARTICLE_ROW = 65536;
 // Bytes per element, and places in the parameter block: see sim.ts and common.wgsl.
 const PARAMS_BYTES = 720;
 const PARTICLE_BYTES = 16;
 const MOTION_BYTES = 48;
+const WHITEWATER_BYTES = 32;
 const MATRIX_ROW_BYTES = 8 + 36;
+const PARAM_MAX_WHITEWATER = 7;
 const PARAM_STEP_INDEX = 11;
+const PARAM_FOAM_MAP = 12;
 const PARAM_CELL = 14;
+const PARAM_TIME_STEP = 16;
 const PARAM_TIME = 19;
+const PARAM_SWELL = 20;
 const PARAM_POINTER = 24;
-const PARAM_APIC = 169;
+const PARAM_SETTINGS = 160;
 
 const count = (size: readonly number[]) => size.reduce((product, n) => product * n, 1);
 
@@ -86,6 +114,11 @@ export class Tank {
   /** Voxels of the drawn water surface, twice as fine as the grid. The first number is padded for texture copies. */
   readonly surfaceSize: Vec3;
   readonly maxParticles: number;
+  /** How fine foam is, see TankQuality. */
+  readonly maxWhitewater: number;
+  /** Cells of the coarse grid of bubbles under water, and of the flat map of foam. */
+  private readonly volumeSize: Vec3;
+  private readonly foamMapSize: [number, number];
   /** All buffers by the name they have in the shaders. */
   readonly resources: Resources = {};
 
@@ -106,6 +139,8 @@ export class Tank {
   private openFor = 0;
   private readonly binCount: number;
   private readonly surfaceTexture: GPUTexture;
+  /** The same parameters with the time step of the foam. */
+  private foamParams!: GPUBuffer;
   private readonly paramBytes = new ArrayBuffer(PARAMS_BYTES);
   private readonly paramFloats = new Float32Array(this.paramBytes);
   private readonly paramInts = new Uint32Array(this.paramBytes);
@@ -121,11 +156,17 @@ export class Tank {
     this.surfaceSize = this.gridSize.map((n) => n * 2) as Vec3;
     this.surfaceSize[0] = Math.ceil(this.surfaceSize[0] / 128) * 128;
     this.maxParticles = Math.ceil(((ROOM_LITRES / 1000 / dx ** 3) * PER_CELL) / PARTICLE_ROW) * PARTICLE_ROW;
+    this.maxWhitewater = Math.ceil(quality.whitewater / PARTICLE_ROW) * PARTICLE_ROW;
+    this.volumeSize = this.gridSize.map((n) => Math.ceil(n / 2)) as Vec3;
+    this.foamMapSize = [0, 1].map((axis) => Math.ceil(TANK_SIZE[axis]! / FOAM_MAP_CELL)) as [number, number];
     this.binCount = count(this.gridSize.map((n) => Math.ceil(n / 4))) + 1;
 
     this.paramInts.set([...this.gridSize, this.maxParticles, ...this.surfaceSize]);
-    this.paramFloats.set([0, dx, dt, 1 / dx, dx / 2], PARAM_CELL);
-    this.paramFloats[PARAM_APIC] = 1;
+    this.paramInts.set([this.maxWhitewater, ...this.volumeSize], PARAM_MAX_WHITEWATER);
+    this.paramInts.set(this.foamMapSize, PARAM_FOAM_MAP);
+    this.paramFloats.set([FOAM_MAP_CELL, dx, dt, 1 / dx, dx / 2], PARAM_CELL);
+    this.paramFloats.set([0, 0, 1, 1], PARAM_SWELL);
+    this.paramFloats.set(motionBlock(FOAM_SETTINGS), PARAM_SETTINGS);
 
     this.createBuffers();
     this.surfaceTexture = this.createVolume('surface', this.surfaceSize, 'r16float');
@@ -134,6 +175,7 @@ export class Tank {
       this.resources.surfaceOutput = this.resources.surfaceTexture;
     }
     const blocks = this.surfaceSize.map((n) => Math.ceil(n / 8)) as Vec3;
+    this.resources.volumeTexture = this.createVolume('volume', this.volumeSize, 'rgba16float').createView();
     this.resources.occupancyTexture = this.createVolume('occupancy', blocks, 'rgba16float').createView();
 
     // The two halves of a pressure sweep: the relaxation factor, and which colour of the chessboard is updated.
@@ -153,8 +195,11 @@ export class Tank {
     const tiles = count(this.tileGridSize);
     const voxels = count(this.surfaceSize);
     const blocks = count(this.surfaceSize.map((n) => Math.ceil(n / 8)));
+    const mapCells = count(this.foamMapSize);
+    const volumeCells = count(this.volumeSize);
     const binGroups = Math.ceil(this.binCount / 256);
     resources.params = gpu.uniform('params', PARAMS_BYTES);
+    this.foamParams = gpu.uniform('foamParams', PARAMS_BYTES);
     resources.tap = gpu.uniform('tap', 32);
 
     // What each of them holds is explained in sim.ts.
@@ -184,6 +229,20 @@ export class Tank {
       surfaceDensity: voxels * 4,
       surfaceScratch: voxels * 4,
       stillness: 8 + STILL_SIDE ** 2 * 2 * 4,
+      whitewater: FOAM_SLOTS * WHITEWATER_BYTES,
+      whitewaterHead: 16,
+      whitewaterCounts: (mapCells + volumeCells) * 4,
+      foamLayers: mapCells * 4,
+      foamLayersBlurred: mapCells * 4,
+      foamPotential: mapCells * 8,
+      bubbleSpots: mapCells * 9 * 16,
+      pits: FOAM_SLOTS * 16,
+      pitSpots: mapCells * 9 * 4,
+      wetness: volumeCells * 4,
+      foamList: FOAM_SLOTS * 4,
+      domeList: FOAM_SLOTS * 4,
+      dropList: 32, // thrown foam is drawn as water already
+      calmSea: 16, // only for the sea
       blocksNow: blocks * 4,
       blocksBefore: blocks * 4,
       blockList: blocks * 4,
@@ -192,7 +251,7 @@ export class Tank {
     for (const [name, bytes] of Object.entries(sizes)) {
       resources[name] = gpu.buffer(name, bytes);
     }
-    for (const [name, bytes] of Object.entries({ sweepArgs: 32, tileArgs: 16, blockArgs: 16 })) {
+    for (const [name, bytes] of Object.entries({ sweepArgs: 32, tileArgs: 16, blockArgs: 16, drawArgs: 64 })) {
       resources[name] = gpu.buffer(name, bytes, GPUBufferUsage.INDIRECT);
     }
   }
@@ -214,11 +273,13 @@ export class Tank {
     return [Math.ceil(x / 4), Math.ceil(y / 4), Math.ceil(z / 8)];
   }
 
-  /** Compile the shaders, create the buffers and put the plastic into the grid. */
+  /** Compile the shaders, create the buffers and put the steel into the grid. */
   static async create(gpu: Gpu, quality: TankQuality, method: TransferMethod = 'apic'): Promise<Tank> {
     const compile = (shaders: string[], entry?: string, constants?: Record<string, number>) =>
       gpu.compute(['common', 'records', 'grid', ...shaders], entry, constants);
     const smoothing = ['block', gpu.directSurface ? 'surfstore' : 'surfpack', 'surfblur'];
+    // Foam as in the close-up scene of the sea.
+    const foam = { COVE_FOAM: 1 };
     const pending = {
       sinkGrid: compile(['sink', 'sinkgrid']),
       openFaces: compile(['solidface'], 'faces'),
@@ -240,6 +301,23 @@ export class Tank {
       pressureSweep: compile(['matrixlists', 'sor']),
       applyPressure: compile(['tile', 'freesurface', 'project']),
       transfer: compile(['sink', 'solid', 'transfer'], 'main', { APIC: Number(method === 'apic') }),
+      trapAir: compile(['gather', 'plunge']),
+      countWhitewater: compile(['domesize', 'scatter'], 'main'),
+      foamLayers: compile(['raft']),
+      foamBlur: compile(['threads', 'cohere'], 'across', foam),
+      foamPotential: compile(['threads', 'cohere'], 'main', foam),
+      moveWhitewater: compile(['solid', 'gather', 'domesize', 'diffuse'], 'main', {
+        ...foam,
+        PACKED_FOAM: 1,
+        FOAM_HOLD: 0.15,
+        BOX_X: TANK_SIZE[0],
+        BOX_Y: TANK_SIZE[1],
+        BOX_Z: TANK_SIZE[2],
+      }),
+      claimSpots: compile(['pitsize', 'claim']),
+      packBubbles: compile(['pitsize', 'packing'], 'main', { RUNS: PACKING_RUNS }),
+      volume: compile(['volume']),
+      listWhitewater: compile(['waves', 'compact'], 'white'),
       splat: compile(['splat']),
       listBlocks: compile(['blocks']),
       glaze: compile(['block', 'solid', 'sink', 'glaze']),
@@ -278,7 +356,9 @@ export class Tank {
     this.openFor = 0;
     const { queue } = this.gpu.device;
     const encoder = this.gpu.device.createCommandEncoder();
-    encoder.clearBuffer(this.resources.pressure as GPUBuffer);
+    for (const name of ['pressure', 'whitewater', 'whitewaterHead', 'whitewaterCounts']) {
+      encoder.clearBuffer(this.resources[name] as GPUBuffer);
+    }
 
     // Have the next step visit the whole grid, because any cell can hold old values.
     const [width, , height] = this.tileGridSize;
@@ -310,6 +390,12 @@ export class Tank {
       PARAM_POINTER,
     );
     this.gpu.device.queue.writeBuffer(this.resources.params as GPUBuffer, 0, this.paramBytes);
+
+    // The foam counts its own steps, because it takes turns between them.
+    this.paramInts[PARAM_STEP_INDEX] = Math.floor(this.steps / this.foamEvery);
+    this.paramFloats[PARAM_TIME_STEP] = FOAM_STEP;
+    this.gpu.device.queue.writeBuffer(this.foamParams, 0, this.paramBytes);
+    this.paramFloats[PARAM_TIME_STEP] = this.quality.dt;
   }
 
   /** Let in as much water as belongs into this step. Returns the number of particles. */
@@ -351,6 +437,26 @@ export class Tank {
     [resources.motions, resources.sortedMotions] = [resources.sortedMotions!, resources.motions!];
   }
 
+  /** Steps of the water per step of the foam. */
+  private get foamEvery(): number {
+    return Math.round(FOAM_STEP / this.quality.dt);
+  }
+
+  /** Let the water trap air, and move foam and bubbles. */
+  private moveFoam(pass: GPUComputePassEncoder): void {
+    const resources = { ...this.resources, params: this.foamParams };
+    const run = (name: string, items: readonly number[]) => {
+      this.gpu.run(pass, this.kernels[name]!, resources, items);
+    };
+    const allFoam = linear(FOAM_SLOTS);
+    run('trapAir', linear(this.maxParticles));
+    run('countWhitewater', allFoam);
+    run('foamLayers', this.foamMapSize);
+    run('foamBlur', this.foamMapSize);
+    run('foamPotential', this.foamMapSize);
+    run('moveWhitewater', allFoam);
+  }
+
   /** Advance the water by one time step. */
   step(): void {
     const { gpu, kernels, resources } = this;
@@ -377,6 +483,10 @@ export class Tank {
     }
     pass.end();
     encoder.clearBuffer(resources.tilesNow as GPUBuffer);
+    if (this.steps % this.foamEvery === 0) {
+      encoder.clearBuffer(resources.whitewaterCounts as GPUBuffer);
+      encoder.clearBuffer(resources.bubbleSpots as GPUBuffer);
+    }
     encoder.clearBuffer(resources.tileArgs as GPUBuffer, 0, 4);
     encoder.clearBuffer(resources.matrix as GPUBuffer, 0, 16);
 
@@ -395,6 +505,17 @@ export class Tank {
     }
     runOnTiles('applyPressure');
     run('transfer', allParticles);
+    if (this.steps % this.foamEvery === 0) {
+      this.moveFoam(pass);
+      for (let i = 0; i < PACKING_RUNS; i++) {
+        pass.end();
+        encoder.clearBuffer(resources.pitSpots as GPUBuffer);
+        pass = encoder.beginComputePass();
+        const foam = { ...resources, params: this.foamParams };
+        gpu.run(pass, kernels.claimSpots!, foam, linear(FOAM_SLOTS));
+        gpu.run(pass, kernels.packBubbles!, foam, linear(FOAM_SLOTS));
+      }
+    }
     pass.end();
     gpu.device.queue.submit([encoder.finish()]);
     this.steps++;
@@ -408,6 +529,10 @@ export class Tank {
     encoder.clearBuffer(resources.blocksNow as GPUBuffer);
     encoder.clearBuffer(resources.stillness as GPUBuffer, 0, 8);
     gpu.device.queue.writeBuffer(resources.blockArgs as GPUBuffer, 0, new Uint32Array([0, 2, 1, 0]));
+
+    // Draw calls: droplets, foam, a plain count, clear bubbles. compact.wgsl counts them.
+    const drawArgs = new Uint32Array([4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0]);
+    gpu.device.queue.writeBuffer(resources.drawArgs as GPUBuffer, 0, drawArgs);
 
     const pass = encoder.beginComputePass();
     const runOnListedBlocks = (name: string, densityIn: string, densityOut: string) => {
@@ -434,6 +559,8 @@ export class Tank {
       outputTexture: resources.occupancyTexture!,
     };
     gpu.run(pass, kernels.occupancy!, occupancy, allBlocks);
+    gpu.run(pass, kernels.volume!, { ...resources, outputTexture: resources.volumeTexture! }, this.volumeSize);
+    gpu.run(pass, kernels.listWhitewater!, resources, linear(FOAM_SLOTS));
     pass.end();
 
     if (!gpu.directSurface) {

@@ -28,30 +28,6 @@ body {
   cursor: grabbing;
 }
 
-nav {
-  position: fixed;
-  right: 20px;
-  bottom: 18px;
-  display: flex;
-  gap: 8px;
-}
-
-button {
-  padding: 7px 14px;
-  border: 1px solid rgb(255 255 255 / 22%);
-  border-radius: 99px;
-  background: rgb(9 19 23 / 45%);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  backdrop-filter: blur(8px);
-  transition: background 0.18s ease-out;
-}
-
-button:hover {
-  background: rgb(9 19 23 / 70%);
-}
-
 #source {
   position: fixed;
   left: 20px;
@@ -76,10 +52,6 @@ button:hover {
 
 .loading #status {
   opacity: 1;
-}
-
-.loading nav {
-  visibility: hidden;
 }
 
 h1 {

@@ -1,6 +1,6 @@
 /*
  * The basin demo: water from a tap runs down a chute and fills a basin. This file starts it, runs the frame loop and
- * connects mouse, keyboard and buttons.
+ * connects mouse and keyboard: T turns the tap, R starts again, and the space bar pauses.
  *
  * It opens with a camera move that follows the water. As soon as somebody drags, the camera is theirs.
  */
@@ -15,10 +15,28 @@ import { Tank, TANK_QUALITY, type TankQualityName } from './tank';
 const LIMITS: Limits = { yaw: [-Infinity, Infinity], pitch: [0.06, 1.5], distance: [0.6, 9] };
 /** Steps that may be made up for in one frame. A slower computer shows slow motion instead. */
 const MAX_STEPS = 8;
-/** Sizes of the picture relative to the screen. Smaller ones are for slow graphics chips. */
-const SCALES = [1, 0.85, 0.7, 0.55, 0.42];
-/** Time between pictures in milliseconds above which the next smaller size is taken. */
-const SLOW_FRAME = 21;
+/**
+ * How well a picture is drawn, from best to fastest: its size relative to the screen, rays per pixel, and the distance
+ * between photons in metres. A smaller picture is blurred, so that comes last, and only phones go below 0.7.
+ */
+const EFFORTS = [
+  { scale: 1, samples: 2, photonSpacing: 0.004 },
+  { scale: 1, samples: 1, photonSpacing: 0.004 },
+  { scale: 1, samples: 1, photonSpacing: 0.007 },
+  { scale: 0.85, samples: 1, photonSpacing: 0.007 },
+  { scale: 0.7, samples: 1, photonSpacing: 0.007 },
+  ...[0.55, 0.42].map((scale) => ({ scale, samples: 1, photonSpacing: 0.007 })),
+];
+/** Pixels from which one ray for each is enough to start with. */
+const LARGE_PICTURE = 3.5e6;
+/** Time between pictures in milliseconds above which the next faster effort is taken. */
+const SLOW_FRAME = 24;
+/** The same where that makes the picture smaller. A sharp picture is worth more than the last few pictures per second. */
+const TOO_SLOW_FRAME = 36;
+/** Time between pictures below which the next better effort is tried. */
+const QUICK_FRAME = 17.5;
+/** How often a better effort is tried. Otherwise a computer on the edge would change back and forth for ever. */
+const MOST_TRIES = 4;
 
 /** Milliseconds until the loading screen has faded, as in basin.css. */
 const FADE_TIME = 600;
@@ -40,22 +58,33 @@ class App {
   private view: View = filmView(0);
   /** The visitor's camera. Until there is one, the film runs. */
   camera?: Camera;
-  private scale = 0;
+  private effort = 0;
+  private tries = 0;
   private pending = 0;
   private lastTime = 0;
   private frameTime = 12;
-  private framesAtScale = 0;
+  private framesAtEffort = 0;
   private inFlight = 0;
 
   constructor(
     readonly gpu: Gpu,
     readonly tank: Tank,
     readonly picture: Picture,
-  ) {}
+  ) {
+    const density = Math.min(devicePixelRatio, 2);
+    this.setEffort(canvas.clientWidth * canvas.clientHeight * density ** 2 > LARGE_PICTURE ? 1 : 0);
+  }
+
+  private setEffort(effort: number): void {
+    this.effort = effort;
+    this.framesAtEffort = 0;
+    this.frameTime = SLOW_FRAME * 0.9;
+    this.picture.samples = EFFORTS[effort]!.samples;
+    this.picture.photonSpacing = EFFORTS[effort]!.photonSpacing;
+  }
 
   setPaused(paused: boolean): void {
     this.paused = paused;
-    element('pause').textContent = paused ? 'Play' : 'Pause';
   }
 
   togglePause(): void {
@@ -91,7 +120,7 @@ class App {
   }
 
   private draw(waterMoved: boolean): void {
-    const scale = SCALES[this.scale]! * Math.min(devicePixelRatio, 2);
+    const scale = EFFORTS[this.effort]!.scale * Math.min(devicePixelRatio, 2);
     const [width, height] = [canvas.clientWidth, canvas.clientHeight].map((n) => Math.max(1, Math.round(n * scale)));
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width!;
@@ -101,19 +130,26 @@ class App {
     this.picture.draw(this.view, waterMoved);
   }
 
-  /** Take a smaller picture if frames keep arriving late. */
+  /** Draw faster if frames keep arriving late, and better again if there is time. */
   private adapt(interval: number): void {
     if (interval > 200) {
       return; // the tab was in the background
     }
     this.frameTime += (interval - this.frameTime) * 0.05;
-    this.framesAtScale++;
-    if (this.frameTime > SLOW_FRAME && this.framesAtScale > 60 && this.scale < SCALES.length - 1) {
-      this.scale++;
-      this.framesAtScale = 0;
-      this.frameTime = SLOW_FRAME * 0.8;
-      this.picture.samples = 1;
-      this.picture.photonSpacing = 0.006;
+    this.framesAtEffort++;
+    const fastest = isPhone ? EFFORTS.length - 1 : 4;
+    const next = EFFORTS[Math.min(this.effort + 1, fastest)]!;
+    const limit = next.scale < EFFORTS[this.effort]!.scale && !isPhone ? TOO_SLOW_FRAME : SLOW_FRAME;
+    if (this.frameTime > limit && this.framesAtEffort > 90 && this.effort < fastest) {
+      this.setEffort(this.effort + 1);
+    } else if (
+      this.frameTime < QUICK_FRAME &&
+      this.framesAtEffort > 300 &&
+      this.effort > 0 &&
+      this.tries < MOST_TRIES
+    ) {
+      this.tries++;
+      this.setEffort(this.effort - 1);
     }
   }
 
@@ -143,7 +179,6 @@ class App {
       return;
     }
     this.draw(steps > 0);
-    element('tap').textContent = this.tank.tapOpen ? 'Close tap' : 'Open tap';
     this.inFlight++;
     void this.gpu.device.queue.onSubmittedWorkDone().then(() => this.inFlight--);
   };
@@ -222,13 +257,7 @@ async function start(): Promise<void> {
     Object.assign(window, { app }); // for the console and for tests
 
     connectPointer(app);
-    element('pause').onclick = () => app.togglePause();
-    element('restart').onclick = () => app.restart();
-    element('tap').onclick = () => app.tank.toggleTap();
     addEventListener('keydown', (event) => {
-      if (event.target instanceof HTMLButtonElement && event.key === ' ') {
-        return; // the button handles it
-      }
       const actions: Record<string, () => void> = {
         ' ': () => app.togglePause(),
         r: () => app.restart(),
@@ -237,7 +266,7 @@ async function start(): Promise<void> {
       actions[event.key.toLowerCase()]?.();
     });
 
-    // Let the light on the plastic settle before anybody sees it.
+    // Let the light on the steel settle before anybody sees it.
     while (picture.isSettling) {
       app.advance(0);
       await gpu.device.queue.onSubmittedWorkDone();

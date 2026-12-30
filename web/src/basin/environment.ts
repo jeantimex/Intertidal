@@ -1,12 +1,16 @@
 /*
- * Loads the surroundings: a photograph of the whole sky and landscape with its true brightness, in the Radiance format
- * (.hdr). Everything in the scene is lit by it, and the water mirrors it.
+ * Loads the pictures of the scene. The first is the surroundings: a photograph of a whole room with its true brightness, in
+ * the Radiance format (.hdr). Everything in the scene is lit by it, and steel and water mirror it.
  *
- * The picture is "Birchwood" by Sergej Majboroda from Poly Haven, in the public domain (CC0).
+ * It is "Brown Photostudio 02" by Sergej Majboroda from Poly Haven, in the public domain (CC0). It is turned so that its large
+ * window lies where the sun of the scene stands (daylight.wgsl).
+ *
+ * The second is the wood of the floor: "Black Walnut Veneer 02" by Jenelle van Heerden from Poly Haven, CC0 as well.
  */
 
 import type { Gpu } from '../core/gpu';
-import address from './birchwood.hdr?url';
+import address from './studio.hdr?url';
+import woodAddress from './walnut.webp?url';
 
 /** The 16-bit floating point number closest to a value that is not negative. */
 function toHalf(value: number): number {
@@ -82,5 +86,31 @@ export async function loadEnvironment(gpu: Gpu): Promise<GPUTextureView> {
       height /= 2;
     }
   }
+  return texture.createView();
+}
+
+/** Fetch the picture of wood and upload it with smaller copies for the distance. */
+export async function loadWood(gpu: Gpu): Promise<GPUTextureView> {
+  const response = await fetch(woodAddress);
+  if (!response.ok) {
+    throw new Error('The picture of the floor could not be loaded.');
+  }
+  const file = await response.blob();
+  const { width } = await createImageBitmap(file);
+  const mipLevelCount = Math.log2(width) + 1;
+  const texture = gpu.device.createTexture({
+    label: 'wood',
+    size: [width, width],
+    mipLevelCount,
+    format: 'rgba8unorm-srgb',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+  await Promise.all(
+    Array.from({ length: mipLevelCount }, async (_, mipLevel) => {
+      const size = width >> mipLevel;
+      const source = await createImageBitmap(file, { resizeWidth: size, resizeHeight: size, resizeQuality: 'high' });
+      gpu.device.queue.copyExternalImageToTexture({ source }, { texture, mipLevel }, [size, size]);
+    }),
+  );
   return texture.createView();
 }

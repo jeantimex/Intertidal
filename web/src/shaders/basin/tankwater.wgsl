@@ -65,8 +65,8 @@ fn hit_water(origin: vec3f, direction: vec3f, farthest: f32, inside: bool, skipp
   return farthest;
 }
 
-/// The same along with the plastic or the floor behind it. Particles keep a little distance from walls, and the surface can end just
-/// before one. That is not air: water touches the plastic there.
+/// The same along with the steel or the floor behind it. Particles keep a little distance from walls, and the surface can end just
+/// before one. That is not air: water touches the steel there.
 fn hit_water_before(origin: vec3f, direction: vec3f, hit: Hit, farthest: f32, inside: bool, skipped: f32) -> f32 {
   let distance = hit_water(origin, direction, farthest, inside, skipped);
   if (!inside || farthest >= FAR) {

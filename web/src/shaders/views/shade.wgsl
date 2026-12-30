@@ -8,9 +8,6 @@
  * foam in alpha. Single droplets are drawn on top afterwards. Numbers without an explanation were tuned by eye.
  */
 
-/// Share of the see-through film in foam that is too far away to show its bubbles. The rest is an even white sheet.
-const FAR_FILM = 0.9;
-
 /// Builds the `Surf` for one pixel and lets the view in charge turn it into a colour.
 @fragment
 fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
@@ -109,124 +106,19 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     }
   }
 
-  // Remember the fine foam by itself before visible bubbles are added.
-  var sheetOpacity = opacity;
-  var sheetNormal = foamNormal;
-
-  // ---- Bubbles ----
-
-  // Close up, foam is one continuous film with round edges, and bubbles are only its texture. The film is where enough
-  // soft specks add up, which joins neighbours like drops of water.
-  // A dome can straddle a crest. Its overhang has no water normal to shade against.
-  var bubble = select(textureLoad(domeTexture, pixel, 0), vec4f(0), COVE && !isWater);
-  var collar = 0.0;
-  // domes.wgsl stores the collar weight in the length of fine-cell normals.
-  if (COVE && bubble.w < 0.0) {
-    let strength = clamp(length(bubble.xyz), 1.0, 2.0);
-    collar = (strength - 1.0) * smooth_ramp(0.5, 1.7, -bubble.w);
-    bubble = vec4f(bubble.xyz / strength, bubble.w);
-  }
-  var resolved = smooth_ramp(0.75, 1.7, fine_radius() / (surfaceDistance * view.pixelSize));
-  var isCell = select(0.0, 1.0, bubble.w < 0.0);
-
-  // Light comes mostly from the sky behind the foam, so each bubble is a little brighter on its far side and darker on
-  // the near one. Drawing the bright walls themselves would give every bubble an outline, like scales.
-  var bump = isCell * dot(bubble.xyz - normal, normalize(view.up + view.sunDirection * 0.7));
-  var rim = isCell * clamp(1.0 - dot(bubble.xyz, normal), 0.0, 1.0);
-  var clear = smooth_ramp(0.24e-3, 0.42e-3, -bubble.w * surfaceDistance * view.pixelSize);
-
-  // The bubbles themselves only roughen the edge of the film. Were each patch of them drawn to its own edge, foam would
-  // fall apart into lobes. But soft specks reach a little further than bubbles do. Out there the film ends too, or a
-  // glassy skin without bubbles would surround all foam.
-  var film = isCell * smooth_ramp(0.55, 0.80, foamDensity + 0.16 - 0.45 * rim);
-
-  // From further away a bubble is smaller than a pixel. Foam must not turn into a solid white sheet there, so give it
-  // the film that the bubbles average out to. Then the water shows through thin foam at any distance and resolution.
-  // Each soft speck is a little brighter on top, and the edge of the film is ragged, as it is close up.
-  if (!COVE && isNear && inside_box(position.xy)) {
-    let ragged = smooth_ramp(0.30, 0.85, foamDensity * (0.72 + 0.40 * foam.a) * edgeNoise);
-    // Close pinholes in thick foam, but do not let the blurred amount reach beyond its edge.
-    let thick = 0.9 * smooth_ramp(0.9, 1.7, foamWide) * smooth_ramp(0.10, 0.35, foamDensity);
-    film = mix(max(ragged, thick), film, resolved);
-    // Foam thins out towards the edge of a patch, and thin foam lets the water through. Without this a patch would end
-    // like a cut-out. The threads on calm water are thin all over and stay as they are.
-    film *= mix(mix(0.32, 1.0, smooth_ramp(0.12, 1.15, foamWide)), 1.0, params.calm);
-    isCell = mix(1.0, isCell, resolved);
-    rim = mix(0.34, rim, resolved);
-    bump = mix(0.42 * foam.a - 0.06, bump, resolved);
-    clear *= resolved;
-    resolved = mix(FAR_FILM, 1.0, resolved);
-  }
-  let coveSheet = COVE && inside_box(position.xy);
-  if (!coveSheet) {
-    sheetOpacity = mix(sheetOpacity, film, resolved);
-  } else if (isWater && bubble.w <= 0.0 && foamDensity > 0.0) {
-    // At the fringe, reveal individual bubbles and the water between them.
-    // Keep a continuous film where several layers overlap or cells are subpixel.
-    // The particle footprint grows on Lite, but individual bubbles do not.
-    let spacing = bead_spacing(params.bubbleSize) / (surfaceDistance * view.pixelSize);
-    let visible = smooth_ramp(1.85, 3.5, spacing);
-    // A ridge can be dense even at the edge. Look a few millimetres
-    // across the sheet to distinguish its exposed side from its interior.
-    let uv = fragCoord.xy / view.resolution;
-    // Span at least four texels of the quarter-resolution coverage map.
-    let dx = vec2f(max(0.004 / (surfaceDistance * view.pixelSize), 17.0), 0.0);
-    var support = foamWide;
-    if (visible > 0.0) {
-      let steps = array(dx, -dx, dx.yx, -dx.yx);
-      for (var i = 0; i < 4; i++) {
-        support =
-          min(support, textureSampleLevel(foamWideTexture, linearSampler, uv + steps[i] / view.resolution, 0.0).r);
-      }
-    }
-    // A narrow strand can still have a dense core even with open water on both sides.
-    let sparse = 1.0 - smooth_ramp(0.17, 1.27, max(support, 0.16 * foamWide));
-    let size = -bubble.w / max(spacing, 1e-6);
-    let cover = smooth_ramp(0.74, 1.36, foamDensity);
-    let slope = 1.0 - dot(bubble.xyz, -rayDirection);
-    let bead = isCell * (1.0 - smooth_ramp(0.09, 0.40, slope + max(0.0, size - 0.85) * 0.38));
-    // Between exposed bubbles leave water visible even along bright ridges.
-    let gaps = (1.0 - isCell) * visible * sparse;
-    sheetOpacity = mix(sheetOpacity * (1.0 - gaps), 0.48 * cover * bead, sparse * visible);
-  }
-  sheetOpacity = max(sheetOpacity, collar);
-  opacity = sheetOpacity;
-
-  // The film lies nearly flat on the water. Its bubbles are clear, so light does not shade them like little white balls.
-  let flat = normalize(mix(select(vec3f(0, 0, 1), normal, isWater), sheetNormal, 0.3));
-  sheetNormal = normalize(mix(sheetNormal, mix(flat, bubble.xyz, 0.25 * isCell), resolved));
-  foamNormal = sheetNormal;
-
-  // Negative radii encode the projected size of individual fine bubbles.
-  let small = smooth_ramp(0.50, 1.34, -bubble.w);
-  if (COVE) {
-    foamNormal = normalize(mix(sheetNormal, bubble.xyz, 0.94 * small * isCell));
-  }
-
-  // Larger bubbles fade in between a radius of 0.8 and 4 pixels.
-  var dome = smooth_ramp(0.8, 4.0, bubble.w);
-  if (COVE) {
-    dome *= smooth_ramp(0.08, 0.50, foamWide);
-  }
-  if (bubble.w > 0.0) {
-    // A bubble is a thin shell. Towards its rim the ray passes through more of it, so it looks denser there.
-    let rim = 1.0 - max(dot(bubble.xyz, -rayDirection), 0.0);
-    opacity = max(opacity * 0.92, 0.10 + 0.75 * rim * rim + 0.35 * smooth_ramp(0.05, 0.5, foamWide));
-    opacity = min(opacity, 1.0);
-    foamNormal = normalize(mix(foamNormal, bubble.xyz, 0.35 + 0.65 * dome));
-  }
-
-  // ---- Hand over to the view ----
-
+  let bubble = textureLoad(domeTexture, pixel, 0);
+  let pixels = bubble.w / max(surfaceDistance * dot(rayDirection, view.forward) * view.pixelSize, 1e-6);
+  let dome = select(0.0, smoothstep(0.5, 2.0, pixels) * smoothstep(0.26, 0.96, foamWide), isWater);
+  let capNormal = mix(foamNormal, bubble.xyz, dome);
   let surf =
     Surf(
       position,
       surfaceDistance,
       rayDirection,
-      opacity,
+      max(opacity, dome),
       normal,
       foamWide,
-      foamNormal,
+      capNormal,
       misc.g,
       pixel,
       isWater,
@@ -235,17 +127,11 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
       misc.b,
       fragCoord.xy,
       dome,
-      sheetOpacity,
-      sheetNormal,
-      collar,
-      max(foamDensity, 2.9 * collar),
-      max(bubble.w, 0.0) * surfaceDistance * view.pixelSize,
-      select(resolved, small, coveSheet && isWater),
-      isCell,
-      bump,
-      rim,
-      clear,
-      film,
+      opacity,
+      foamNormal,
+      foamDensity,
+      bubble,
+      foam.gb,
       foam.a,
     );
   var color: vec3f;
@@ -267,8 +153,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     }
   }
 
-  // Preserve the walls of resolved cells, particularly where they meet a cap.
-  let walls = smooth_ramp(1.6, 3.1, -bubble.w) * (0.41 + 0.15 * collar);
-  let detail = select(min(surf.foamOpacity, 1.0), surf.sheetOpacity * (1.0 - 0.36 * surf.dome - walls), COVE);
+  // Avoid smoothing away resolved cap highlights and fine pore walls.
+  let detail = surf.sheetOpacity * (1.0 - 0.70 * max(dome, min(foam.g, 1.0)));
   return vec4f(min(color, vec3f(14)), detail);
 }

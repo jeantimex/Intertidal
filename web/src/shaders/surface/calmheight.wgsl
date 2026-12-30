@@ -1,7 +1,7 @@
 /*
  * Reads the height of a nearly calm sea. calmsea.wgsl works it out.
  *
- * Used where the surface is built (resolve.wgsl) and where foam is seated on it (foam.wgsl, domes.wgsl). The file that
+ * Used where the surface is built (resolve.wgsl) and where foam is seated on it (foam.wgsl, pits.wgsl). The file that
  * uses it declares `calmSea`.
  */
 

@@ -368,6 +368,10 @@ export function createPanel(hooks: Hooks): Panel {
   addSlider(foam, 'foam', 'coverage', 'Coverage', 3, 'How opaque the foam looks.');
   addSlider(foam, 'foam', 'size', 'Size', 2.5, 'Size of each foam speck.', 0.3);
   addSlider(foam, 'foam', 'bubbles', 'Bubble size', 3, 'Size of the bubbles seen in the foam.');
+  addSlider(foam, 'foam', 'birthRate', 'New bubbles', 3, 'How readily small bubbles appear in foam.');
+  addSlider(foam, 'foam', 'seedDensity', 'Min. foam density', 1.5, 'Raise to keep the edges fine.', 0.05);
+  addSlider(foam, 'foam', 'mergeRate', 'Merge rate', 3, 'How readily squeezed bubbles merge.');
+  addSlider(foam, 'foam', 'largeGrowth', 'Large bubble growth', 10, 'Helps large bubbles grow in dense foam.');
   addSlider(foam, 'foam', 'cohesion', 'Cohesion', 8, 'High pulls thin foam into threads.');
   addSlider(foam, 'foam', 'lifetime', 'Lifetime', 4, 'How long foam lasts.', 0.1);
   addSlider(foam, 'foam', 'spread', 'Swirl', 3, 'How much foam is stirred into lace.');

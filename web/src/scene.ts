@@ -16,6 +16,10 @@ export const SCENES: Record<'inlet' | 'cove', Scene> = {
     terrain: 'terrain',
     framing: { yaw: 0, pitch: 28 * DEGREE, distance: 1.36, target: [0.95, 0.851, 0.3615] },
     warmup: () => 1.6,
+    tune(settings) {
+      settings.foam.largeGrowth = 0.5;
+      settings.foam.color = '#c8d1d7';
+    },
   },
   cove: {
     terrain: 'cove',
@@ -29,9 +33,12 @@ export const SCENES: Record<'inlet' | 'cove', Scene> = {
       settings.emission.openSea = 0.62;
       settings.bubbles.brightness = 0.55;
       settings.foam = {
-        color: '#d1dce2',
+        ...settings.foam,
+        color: '#bbc6cc',
         size: 1.01,
-        bubbles: 2.0,
+        bubbles: 1.0,
+        mergeRate: 1.7,
+        largeGrowth: 2,
         coverage: 1.05,
         lifetime: 0.88,
         cohesion: 1.54,

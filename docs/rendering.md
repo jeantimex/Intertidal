@@ -40,11 +40,9 @@ A bubble is air inside something denser. Light that meets its wall at a steep en
 
 **From afar** *([`foam.wgsl`](../web/src/shaders/whitewater/foam.wgsl))* single bubbles are smaller than a pixel. Each particle adds a soft, wide and faint spot to an image of foam thickness, so neighbours melt into sheets with round edges. A second channel keeps a tiny sharp dome per particle and gives the sheet its grain.
 
-**Close up** *([`domes.wgsl`](../web/src/shaders/whitewater/domes.wgsl), [`domesize.wgsl`](../web/src/shaders/whitewater/domesize.wgsl))* the bubbles themselves are drawn. Most foam particles are a small patch of packed fine bubbles, 0.2 to 0.3 mm in radius, with three slightly wider, clear ones among them. Where the ray meets the water, the shader looks at the nine nearest bubbles of the patch and shows the one that reaches highest there, with the squared height $`\rho^2 - d^2`$ at a distance $`d`$ from its middle. That presses neighbours together along straight walls, as in real foam. They get no outlines, only a brighter side and slightly lighter walls, so from a step away they blur into an even white. A film of foam joins the patches where they lie close together.
+**Close up** the fine bubbles have translucent centres and pale walls. [The pore shader](../web/src/shaders/whitewater/pores.wgsl) fades this detail when a pore becomes too small to resolve. Larger bubbles carry a layer of fine bubbles around the rim.
 
-The rest are single, larger bubbles: at Medium about one particle in thirty is a bubble of 0.4 to 1.2 mm in radius, and one in a hundred is a big one of 1.2 to 2.4 mm. In both groups the small sizes are the most common. Lower levels have fewer particles and draw a larger share of them as single bubbles, so their number stays about the same. A large bubble is a sphere that sits deep in the water, so only a flat dome looks out. It is clear, with a narrow band of light along its far edge that mirrors the sky, and it wears a collar of fine bubbles.
-
-A large bubble needs rest, as explained in [section 6.5](whitewater.md#65-foam), and company: its radius is also multiplied by $`S(0.25,\,0.70;\,r)`$. Outside a raft it is one more fine patch. Otherwise big clear balls would drift about on open water, which looks wrong at once.
+[The cap pass](../web/src/shaders/whitewater/pits.wgsl) reads the radius that [the packing solver](whitewater.md#65-foam) gave each bubble. It intersects the camera ray with a sphere partly submerged in the film. Only the part above the film is visible. [Cap lighting](../web/src/shaders/whitewater/caplight.wgsl) uses the resulting normal to reflect the sky along the upper arc and to soften the seam at the foot.
 
 ![Cove foam, close up](images/foam-bubbles.jpg)
 

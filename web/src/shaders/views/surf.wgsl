@@ -23,13 +23,13 @@
 /// From waterg.wgsl: distance to the nearest surface, water or rock, along the ray, in metres.
 @group(0) @binding(6) var depthTexture: texture_2d<f32>;
 
-/// From foam.wgsl: r is the coverage of all foam specks added up, alpha the height of the highest tiny bubble.
+/// From foam.wgsl: r is coverage, gb are pore walls and centres, alpha is the tallest speck.
 @group(0) @binding(7) var foamTexture: texture_2d<f32>;
 
 /// The coverage in `foamTexture` at a quarter of the size and blurred: how much foam lies around a pixel.
 @group(0) @binding(8) var foamWideTexture: texture_2d<f32>;
 
-/// From domes.wgsl: normal scaled by 1 + collar weight. w is radius in pixels, negative for fine bubbles, 0 for none.
+/// From pits.wgsl: cap normal and rim radius in metres, 0 for none.
 @group(0) @binding(10) var domeTexture: texture_2d<f32>;
 
 /// From volume.wgsl, a coarse 3D grid: r is the amount of bubbles in the water, g how wet the rock is (0 to 1).
@@ -78,29 +78,12 @@ struct Surf {
   fragCoord: vec2f,
   /// 1 where a larger bubble covers the pixel, less for tiny ones, 0 without one.
   dome: f32,
-  /// Opacity of the fine foam alone, without visible bubbles.
   sheetOpacity: f32,
-  /// Normal of the fine foam alone.
   sheetNormal: vec3f,
-  /// Coverage of the fine bubbles packed against a larger cap.
-  collar: f32,
-  /// Foam piled up along the ray: the coverage of all specks added up. It can exceed 1.
   foamDensity: f32,
-  /// Radius of that larger bubble in metres, 0 without one.
-  bubbleRadius: f32,
-  /// How far foam is drawn as a film of bubbles, from 0 to 1. 1 where single bubbles can
-  /// be told apart. In Inlet never below FAR_FILM where foam is simulated.
-  resolved: f32,
-  /// 1 where a fine bubble covers the pixel, 0 where water shows between them.
-  isCell: f32,
-  /// Of that bubble: above 0 on its lit side, below 0 on the other, 0 on top and without one.
-  bump: f32,
-  /// Of that bubble: 0 on top, growing towards 1 where its wall stands upright.
-  rim: f32,
-  /// Of that bubble: 0 for the finest ones, which are only seen as white foam, to 1 for one wide enough to look into.
-  clear: f32,
-  /// Close up: 1 on the closed film of a raft, falling to 0 across its edge.
-  film: f32,
+  /// Cap normal with radius in metres, and fine pore walls and centres.
+  bubble: vec4f,
+  pores: vec2f,
   /// Height of the tiny bubble of fine foam at this pixel, 0 in the gaps between them.
   cellHeight: f32,
 }
@@ -118,24 +101,4 @@ fn foam_height(pixel: vec2i) -> f32 {
     0.0013 * (1.0 - exp(-foam.r * 0.55))
       + 0.0011 * foam.a
       + 0.0075 * (1.0 - exp(-textureSampleLevel(foamWideTexture, linearSampler, uv, 0.0).r * 0.30));
-}
-
-// How much light is lost where a raised cap meets the film. Four nearby
-// samples look for a higher neighbour. The footprint is in millimetres.
-fn foam_contact(s: Surf) -> f32 {
-  if (!s.isWater || s.foamWide < 0.04 || !s.isNear) {
-    return 1.0;
-  }
-  let offset = clamp(i32(0.0016 / (view.pixelSize * s.distance)), 1, 5);
-  let dx = vec2i(offset, 0);
-  let steps = array(dx, -dx, dx.yx, -dx.yx);
-  var shade = 0.0;
-  for (var i = 0; i < 4; i++) {
-    let q = clamp(s.pixel + steps[i], vec2i(0), vec2i(view.resolution) - 1);
-    let cap = textureLoad(domeTexture, q, 0);
-    let height = max(0.0, dot(cap.xyz, s.normal) - dome_sink()) * max(cap.w, 0.0);
-    shade += smooth_ramp(0.0, 1.4 * f32(offset), height);
-  }
-  let lip = s.dome * smooth_ramp(0.78, dome_sink(), dot(s.normal, s.foamNormal));
-  return (1.0 - 0.12 * shade * (1.0 - s.dome)) * (1.0 - 0.45 * lip);
 }

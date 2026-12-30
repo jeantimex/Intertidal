@@ -26,5 +26,5 @@ fn view_clay(s: Surf) -> vec3f {
 
   // Foam and bubbles are lighter than water. The light is a soft one from above and a lamp at the upper left, the
   // same as for the rock and the droplets.
-  return vec3f(mix(CLAY_WATER, CLAY_FOAM, max(s.foamOpacity, s.dome)) * occlusion * clay_light(s.foamNormal));
+  return vec3f(mix(0.30, 0.56, max(s.foamOpacity, s.dome)) * occlusion * clay_light(s.foamNormal));
 }

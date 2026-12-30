@@ -9,7 +9,6 @@
     "preview": "vite preview",
     "check": "node test/check.mjs",
     "check:inlet": "node test/inlet.mjs",
-    "check:basin": "node test/basin.mjs",
     "check:cove": "node test/cove.mjs",
     "visual": "node test/visual.mjs",
     "bench": "node test/bench.mjs",

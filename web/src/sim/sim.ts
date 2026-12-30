@@ -258,6 +258,7 @@ export class Sim {
 
   /** Size of the waves now. It follows the slider. */
   private waveSize = settings.motion.waves;
+  private lastGrowth?: Pick<typeof settings.foam, 'birthRate' | 'mergeRate' | 'largeGrowth' | 'seedDensity'>;
   /** How much of the drawn surface comes from the map of a calm sea. */
   private calmShare = calmShareAt(this.waveSize);
   /** The map holds the waves of the last step. While the calm sea is not needed it is left alone. */
@@ -350,6 +351,9 @@ export class Sim {
     const params = this.gpu.uniform('params', PARAMS_BYTES);
     this.owned.push(params);
     this.resources.params = params;
+    const controls = this.gpu.uniform('controls', 16);
+    this.resources.controls = controls;
+    this.owned.push(controls);
 
     this.createBuffer('particles', this.maxParticles * PARTICLE_BYTES);
     // Velocity is kept apart from position: many kernels only need the position, and then read a quarter of the memory.
@@ -435,7 +439,9 @@ export class Sim {
     this.createBuffer('foamLayers', mapCells * 4); // foam per area, 1 is one closed layer
     this.createBuffer('foamLayersBlurred', mapCells * 4);
     this.createBuffer('foamPotential', mapCells * 8); // potential and neighbourhood thickness
-    this.createBuffer('bubbleSpots', mapCells * 9 * 16); // a foam particle per 2 mm cell (SPOTS in domesize.wgsl)
+    this.createBuffer('pitSpots', mapCells * 9 * 4);
+    this.createBuffer('pits', this.maxWhitewater * 16);
+    this.createBuffer('partners', this.maxWhitewater * 4);
     this.createBuffer('wetness', volumeCells * 4);
   }
 
@@ -565,7 +571,7 @@ export class Sim {
   /** Compile foam, spray and bubbles before the first liquid step. */
   static async compileWhitewater(gpu: Gpu, solver: Solver, cove: boolean): Promise<Kernels> {
     const compile = compilerFor(gpu);
-    const move = ['solid', 'gather', 'domesize', 'diffuse'];
+    const move = ['solid', 'gather', 'diffuse'];
     // Shorten airborne arcs during half-speed playback without speeding up the sea.
     const flight = { FLIGHT_RATE: cove ? 1.55 : 1 };
     const foam = { COVE_FOAM: Number(cove) };
@@ -580,7 +586,10 @@ export class Sim {
         CREST_THRESHOLD: solver === 'sph' ? 0.45 : 0,
       }),
       moveMist: compile(['waves', 'solid', 'gather', 'droplet', 'drift'], 'main', flight),
-      countWhitewater: compile(['domesize', 'scatter']),
+      countWhitewater: compile(['scatter']),
+      claimSpots: compile(['pitsize', 'claim']),
+      packBubbles: compile(['pitsize', 'foamcontrols', 'packing']),
+      mergeBubbles: compile(['pitsize', 'foamcontrols', 'packing'], 'merge'),
       foamLayers: compile(['raft']),
       foamBlur: compile(['threads', 'cohere'], 'across', foam),
       foamPotential: compile(['threads', 'cohere'], 'main', foam),
@@ -705,6 +714,22 @@ export class Sim {
     this.paramFloats[PARAM_CALM_SHARE] = this.calmShare;
     this.paramFloats[PARAM_SEA_STEP] = this.quality.dt / this.calmSubsteps;
     this.paramFloats.set([...position, STIR_RADIUS, ...velocity, strength], PARAM_POINTER);
+    const { birthRate, mergeRate, largeGrowth, seedDensity } = settings.foam;
+    const last = this.lastGrowth;
+    if (
+      !last ||
+      last.birthRate !== birthRate ||
+      last.mergeRate !== mergeRate ||
+      last.largeGrowth !== largeGrowth ||
+      last.seedDensity !== seedDensity
+    ) {
+      this.lastGrowth = { birthRate, mergeRate, largeGrowth, seedDensity };
+      this.gpu.device.queue.writeBuffer(
+        this.resources.controls as GPUBuffer,
+        0,
+        new Float32Array([birthRate, mergeRate, largeGrowth, seedDensity]),
+      );
+    }
     this.gpu.device.queue.writeBuffer(this.resources.params as GPUBuffer, 0, this.paramBytes);
   }
 
@@ -1007,7 +1032,7 @@ export class Sim {
 
     // These are added up from zero in every step.
     this.wipeGrid(encoder);
-    for (const name of ['tilesNow', 'whitewaterCounts', 'bubbleSpots']) {
+    for (const name of ['tilesNow', 'whitewaterCounts', 'pitSpots']) {
       encoder.clearBuffer(resources[name] as GPUBuffer);
     }
     // Here only the counts at the beginning.
@@ -1041,6 +1066,9 @@ export class Sim {
       run('foamBlur', foamMapSize);
       run('foamPotential', foamMapSize);
       run('moveWhitewater', allWhitewater);
+      run('claimSpots', allWhitewater);
+      run('packBubbles', allWhitewater);
+      run('mergeBubbles', allWhitewater);
     }
 
     gpu.run(pass, kernels.volume!, { ...resources, outputTexture: this.view(this.volumeTexture) }, this.volumeSize);
@@ -1067,7 +1095,7 @@ export class Sim {
     // six vertices each, see foam_corner() in domesize.wgsl.
     const copies = foamCopies(this.maxWhitewater);
     const corners = copies === 1 ? 4 : 6 * copies;
-    const drawArgs = new Uint32Array([4, 0, 0, 0, corners, 0, 0, 0, 0, 0, 0, 0, corners, 0, 0, 0]);
+    const drawArgs = new Uint32Array([4, 0, 0, 0, corners, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0]);
     queue.writeBuffer(resources.drawArgs as GPUBuffer, 0, drawArgs);
     // One dispatch per listed block: x is counted on the GPU, y is 2 because a block takes two workgroups.
     queue.writeBuffer(resources.blockArgs as GPUBuffer, 0, new Uint32Array([0, 2, 1, 0]));

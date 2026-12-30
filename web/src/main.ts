@@ -20,7 +20,6 @@ import { OpenSea, QUALITY, Sim, SOLVERS, type Kernels, type QualityName, type So
 import { Pace, waterFrame } from './core/pace';
 import { Timer } from './core/timer';
 import { dayOf, settings, sunAt } from './settings';
-import { connectSplit } from './ui/split';
 import { createPanel } from './ui/panel';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -337,7 +336,50 @@ async function main(): Promise<void> {
   // Divider: Beauty on the left, the chosen view on the right.
 
   const divider = $('split');
-  connectSplit(divider, renderer);
+
+  /** Put the divider at a fraction of the width. The shader draws the line, so its lean must match the element's. */
+  const setSplit = (fraction: number) => {
+    renderer.split = Math.min(Math.max(fraction, 0), 1);
+    divider.style.left = `${renderer.split * 100}%`;
+    divider.style.setProperty('--lean', `${Math.atan(renderer.slope(innerWidth / innerHeight))}rad`);
+    divider.setAttribute('aria-valuenow', String(Math.round(renderer.split * 100)));
+  };
+
+  /** Distance in pixels from the divider to where it was grabbed, or null while nobody holds it. */
+  let grabOffset: number | null = null;
+  divider.onpointerdown = (event) => {
+    if (event.button !== 0) {
+      return;
+    }
+    divider.setPointerCapture(event.pointerId);
+    grabOffset = event.clientX - renderer.split * innerWidth;
+    divider.classList.add('dragging');
+  };
+  divider.onpointermove = (event) => {
+    if (grabOffset !== null) {
+      setSplit((event.clientX - grabOffset) / innerWidth);
+    }
+  };
+  divider.onpointerup = divider.onpointercancel = () => {
+    grabOffset = null;
+    divider.classList.remove('dragging');
+  };
+  divider.ondblclick = () => setSplit(0.5);
+  divider.onkeydown = (event) => {
+    const targets: Record<string, number> = {
+      ArrowLeft: renderer.split - 0.02,
+      ArrowRight: renderer.split + 0.02,
+      Home: 0,
+      End: 1,
+    };
+    const fraction = targets[event.key];
+    if (fraction !== undefined) {
+      event.preventDefault();
+      setSplit(fraction);
+    }
+  };
+  addEventListener('resize', () => setSplit(renderer.split)); // the lean depends on the shape of the window
+  setSplit(renderer.split);
 
   const requestedView = MODES.findIndex((name) => name.toLowerCase() === query.get('view')?.toLowerCase());
   if (requestedView > 0) {

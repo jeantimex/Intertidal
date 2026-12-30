@@ -3,6 +3,9 @@
  * Read neighbouring positions and sizes only from the snapshot in claim.wgsl.
  */
 
+// Allow a thin film between adjacent caps, in metres.
+const WALL_SPACING = 0.00065;
+
 @group(0) @binding(1) var<storage, read_write> whitewater: array<Whitewater>;
 @group(0) @binding(2) var<storage, read> pits: array<vec4f>;
 @group(0) @binding(3) var<storage, read> pitSpots: array<u32>;
@@ -37,7 +40,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     return;
   }
   let id = whitewater_id(particle.bits);
-  let radius = pits[index].w;
+  let radius = pit_radius(particle.bits);
   let isNew = radius == 0.0;
   let random = hash3(i32(id), i32(params.stepIndex), 17);
   if (isNew && hash1(random) >= controls.birthRate * params.dt / 0.15) {
@@ -54,7 +57,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   let cellSize = params.foamMapCell / f32(PIT_SPOTS);
   let side = vec2i(params.foamMapSize * PIT_SPOTS);
   let centre = vec2i(particle.position.xy / cellSize);
-  let reach = i32(ceil((size + LARGEST_PIT + controls.wallSpacing) / cellSize));
+  let reach = i32(ceil((size + LARGEST_PIT + WALL_SPACING) / cellSize));
   var shift = vec2f(0);
   var compression = 0.0;
   var strongest = 0.0;
@@ -62,7 +65,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   for (var y = max(centre.y - reach, 0); y <= min(centre.y + reach, side.y - 1); y++) {
     for (var x = max(centre.x - reach, 0); x <= min(centre.x + reach, side.x - 1); x++) {
       let spot = pitSpots[y * side.x + x];
-      let other = spot & 0x3ffffu;
+      let other = spot & PIT_INDEX_MASK;
       if (spot == 0u || other == index) {
         continue;
       }
@@ -73,7 +76,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         continue;
       }
       let distance = length(offset.xy);
-      let overlap = size + pit.w + controls.wallSpacing - distance;
+      let overlap = size + pit.w + WALL_SPACING - distance;
       if (overlap <= 0.0) {
         continue;
       }

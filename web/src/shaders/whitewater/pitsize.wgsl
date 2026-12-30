@@ -1,20 +1,22 @@
 /*
- * The bubbles that one can tell apart in the foam of the basin: how large they are. Shared by the kernels that pack them
+ * The bubbles that one can tell apart in the foam: how large they are. Shared by the kernels that pack them
  * (claim.wgsl, packing.wgsl) and the pass that draws them (pits.wgsl). Needs records.wgsl and `params`.
  *
  * Foam is a thick white layer of bubbles too fine to see. Set into it are clear ones. Every foam particle can carry one, but
  * most have no room for it.
  */
 
+const PIT_INDEX_BITS = 22u; // Up to 4,194,304 whitewater particles.
+const PIT_INDEX_MASK = (1u << PIT_INDEX_BITS) - 1u;
 /// Cells of the map of bubbles along one cell of the foam map.
 const PIT_SPOTS = 3u;
 /// Radius of the largest bubble and of the smallest that is drawn, in metres.
 const LARGEST_PIT = 0.0085;
 const SMALLEST_PIT = 1.0e-3;
 
-/// Present radius. It is kept in the bits that hold `rest` in the sea, finer for small bubbles.
+/// Present radius. The square root encoding keeps finer steps for small bubbles.
 fn pit_radius(bits: u32) -> f32 {
-  let root = whitewater_rest(bits);
+  let root = cap_root(bits);
   return LARGEST_PIT * root * root;
 }
 

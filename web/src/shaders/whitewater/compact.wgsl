@@ -146,8 +146,8 @@ fn white(@builtin(global_invocation_id) invocation: vec3u) {
     // Foam and bubbles. These lists have room for every whitewater particle, so they need no check.
     foamList[atomicAdd(&drawArgs[1].instanceCount, 1u)] = index;
 
-    // The bubbles of foam are drawn as spheres as well (domes.wgsl).
-    if ((particle.bits & 3u) == 1u) {
+    // Only particles with a visible cap need a sprite (pits.wgsl).
+    if ((particle.bits & 3u) == 1u && cap_root(particle.bits) > 0.0) {
       domeList[atomicAdd(&drawArgs[3].instanceCount, 1u)] = index;
     }
   }

@@ -221,7 +221,7 @@ In a wide, even area the balance tips at $`r \approx 1.1`$. The speed from both 
 
 **Jitter.** A small random walk. Its steps shrink with $`\sqrt{\Delta t}`$, so it spreads foam equally at any time step. In loose foam its diffusion coefficient is about $`2.5\times10^{-6}`$ m²/s.
 
-**Elbow room.** *([`scatter.wgsl`](../web/src/shaders/whitewater/scatter.wgsl))* Bubbles cannot overlap. A second, finer map with 2 mm cells remembers one foam particle per cell and how much room it takes. Every particle looks at the 5 × 5 cells around it and moves away from those it touches. Two particles share the way by their masses, which grow with the cube of the radius $`\rho`$:
+**Elbow room.** [The contact map](../web/src/shaders/whitewater/claim.wgsl) keeps the largest visible cap in each 2 mm cell. [The packing shader](../web/src/shaders/whitewater/packing.wgsl) searches nearby cells for overlaps, including a small gap for the wall. It ignores caps on another wave more than 2 cm above or below. Two particles share the way by their masses, which grow with the cube of the radius $`\rho`$:
 
 ```math
 \Delta\mathbf{x}_i \propto \sum_j \frac{\mathbf{x}_i - \mathbf{x}_j}{|\mathbf{x}_i - \mathbf{x}_j|}\;\max\!\big(\rho_i + \rho_j - |\mathbf{x}_i - \mathbf{x}_j|,\,0\big)\;\frac{\rho_j^3}{\rho_i^3 + \rho_j^3}
@@ -229,7 +229,7 @@ In a wide, even area the balance tips at $`r \approx 1.1`$. The speed from both 
 
 So a large bubble hardly moves, and the fine ones arrange themselves in a ring around it. This is what packs foam into an even, closed sheet.
 
-**Large bubbles need rest.** At Medium about one foam particle in twenty may become a single larger bubble ([section 8](rendering.md#8-drawing-the-whitewater)), but not at any time. Each particle remembers in six bits how long the water around it has been quiet. In churning water this *rest* falls to zero within a fraction of a second, and in quiet water it takes three seconds to fill up. The radius of a large bubble is multiplied by it. In a crash there is only fine froth, and the big bubbles appear afterwards, while the foam lies still.
+**Growth by compression.** New foam starts fine. Where the layer is dense enough, a speck can form a small cap if it has room. Each cap checks how much foam surrounds it on four sides. Thick foam supports larger caps. Two approaching caps that select each other can merge under compression. The survivor inherits their combined volume and the other particle returns to fine foam. Six bits store the square root of the relative radius, giving small bubbles finer size steps. Churning water and thin edges increase the chance of rupture.
 
 **Rafts are calmer.** Where foam is dense it acts like a skin. With $`H = S(0.10,\,0.9;\,r)`$, swirl is reduced by up to 60 % and jitter by up to 90 %.
 
@@ -249,22 +249,25 @@ Life is a stock that is used up at a rate that depends on the state:
 
 Between raft and loose, the rate is blended with $`H`$. This creates a useful feedback. Where a sheet gets thin, $`r`$ falls, foam there dies faster, and the hole grows. Sheets therefore **tear into holes and threads** and do not simply fade, which is how real foam ends. The last row keeps rafts close to a single layer, thin enough for light to pass. On a calm sea it is up to 80 % smaller, so that foam can pile up along the middle of the threads.
 
-A large bubble also shrinks as its life runs out, so it never blinks away at full size.
+A cap that drifts into thinner foam shrinks toward the size its surroundings can support.
 
 ### 6.7 The whole step
 
 ```text
 emit        each liquid particle near air: work out Ω, R, D, F → release large drops, foam and fine spray
 drift       each fine droplet: fall, or end at rock or water
-scatter     count foam per 6 mm cell, bubbles per 2h cell; note one foam particle per 2 mm cell
+scatter     count foam per 6 mm cell, bubbles per 2h cell
 raft        blur the foam count → cover r
 cohere      blur widely → potential U
 move        for each whitewater particle:
                 kind ← spray, foam or bubble, from φ
                 move as in 6.3, 6.4 or 6.5
-                foam: rest ← up in quiet water, down in churning water
+                foam: burst more caps in churning water and thin foam
                 life ← life − rate · Δt
                 push out of rock; drop it if it left the box
+claim       record the largest cap in each 2 mm cell
+pack        seed new caps, separate overlaps and select merging neighbours
+merge       combine mutually selected pairs
 volume      bubble count → 3D texture, for milky water
 ```
 

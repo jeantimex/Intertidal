@@ -34,11 +34,11 @@ struct MistHead {
 }
 
 /// Create one whitewater particle. `random` is any random number; part of it becomes the particle's id.
-/// `rest` is 1 for old foam on quiet water and 0 for foam from a crash.
+/// All foam starts fine. Only compression in packing.wgsl can grow a large cap.
 ///
 /// Slots are handed out in a circle, replacing the oldest. Above the default amount that would thin out foam that is
 /// still visible, so then live slots are passed over for a few tries.
-fn create_whitewater(position: vec3f, life: f32, velocity: vec3f, kind: u32, random: u32, rest: f32) {
+fn create_whitewater(position: vec3f, life: f32, velocity: vec3f, kind: u32, random: u32) {
   // Up to 6 tries at twice the default amount; the random part rounds up or down fairly.
   let tries = u32(6.0 * clamp(params.swell.w - 1.0, 0.0, 1.0) + hash1(random));
   var slot = atomicAdd(&whitewaterHead, 1u) % params.maxWhitewater;
@@ -46,7 +46,7 @@ fn create_whitewater(position: vec3f, life: f32, velocity: vec3f, kind: u32, ran
     slot = atomicAdd(&whitewaterHead, 1u) % params.maxWhitewater;
   }
 
-  whitewater[slot] = Whitewater(position, life, velocity, whitewater_bits(kind, random, rest));
+  whitewater[slot] = Whitewater(position, life, velocity, whitewater_bits(kind, random, 0.0));
 }
 
 /// Lace-like foam on the open sea. True with a probability that follows a net of bright threads. `random` is evenly
@@ -175,7 +175,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         && r.x < 14.0 * waves * params.dt * perParticle * params.swell.w * params.seaFoam
         && lace(particle.position.xy - WAVE_DIRECTION * 0.45 * params.time, r.y))
     {
-      create_whitewater(particle.position, 0.4 + 2.6 * r.z, motion.velocity, 1u, random, 0.0);
+      create_whitewater(particle.position, 0.4 + 2.6 * r.z, motion.velocity, 1u, random);
     }
     return;
   }
@@ -203,7 +203,6 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
       motion.velocity,
       1u,
       random,
-      1.0,
     );
   }
 
@@ -253,9 +252,15 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
       );
     let source = max(0.0, agitation - CREST_THRESHOLD) / (1.0 - CREST_THRESHOLD);
     let rate = select(34.0, mix(54.0, 34.0, smooth_ramp(0.012, 0.0145, params.dx)), COVE_APIC);
-    let birth = rate * source * (1.0 - smooth_ramp(0.65, 2.1, layers));
+    // A coarse surface cell covers more water and keeps its crest active longer.
+    // Reduce just this continuous source, leaving impact foam and spray intact.
+    let spacing = min(1.0, 0.012 / params.dx);
+    // SPH rejects weak crests and coarse APIC grids damp them, so both need less correction.
+    let correction = select(spacing, sqrt(spacing), COVE_APIC);
+    let crestRate = rate * spacing * select(correction, mix(spacing, 1.0, 0.72), CREST_THRESHOLD > 0.0);
+    let birth = crestRate * source * (1.0 - smooth_ramp(0.65, 2.1, layers));
     if (r.x < birth * waves * params.dt * perParticle * params.swell.w * params.seaFoam) {
-      create_whitewater(particle.position, 0.75 + 4.2 * r.z, motion.velocity, 1u, random, 0.0);
+      create_whitewater(particle.position, 0.75 + 4.2 * r.z, motion.velocity, 1u, random);
     }
   }
 
@@ -327,7 +332,6 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
           motion.velocity * (1.0 + 0.25 * e.x) + jitter.yzx * 0.22 * speed,
           0u,
           birthRandom,
-          0.0,
         );
       }
     } else {
@@ -339,7 +343,6 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         motion.velocity,
         1u,
         birthRandom,
-        0.0,
       );
     }
     remaining--;

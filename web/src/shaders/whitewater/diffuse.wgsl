@@ -27,23 +27,10 @@ override FLIGHT_RATE: f32 = 1.0;
 @group(0) @binding(5) var<storage, read> foamLayers: array<f32>;
 /// x: sliding potential (cohere.wgsl). y: surrounding foam thickness.
 @group(0) @binding(6) var<storage, read> foamPotential: array<vec2f>;
-/// One foam particle per cell of the contact map: position, and radius in w (scatter.wgsl).
-@group(0) @binding(7) var<storage, read> bubbleSpots: array<vec4f>;
 /// Foam per map cell, then bubbles per volume cell (scatter.wgsl).
 @group(0) @binding(8) var<storage, read> whitewaterCounts: array<u32>;
 
 override COVE_FOAM: bool = false;
-
-/// Whether the bubbles in foam are packed by kernels of their own, as in the basin (packing.wgsl). `rest` then stands for
-/// their size.
-override PACKED_FOAM: bool = false;
-
-/// Size of the solver box in metres. Scenes other than the sea have their own.
-override BOX_X: f32 = DOMAIN.x;
-
-override BOX_Y: f32 = DOMAIN.y;
-
-override BOX_Z: f32 = DOMAIN.z;
 
 /// How fast foam ages compared to the life it was born with: scattered, in a raft, and what each layer on top of the
 /// first adds.
@@ -52,9 +39,6 @@ override THIN_AGEING: f32 = 1.9;
 override RAFT_AGEING: f32 = 0.95;
 
 const PILE_AGEING = 1.8;
-
-/// How much fuller the water around foam must be to count as above it, than it must be for a bubble to stay below.
-override FOAM_HOLD: f32 = 0.0;
 
 /// Foam keeps up to this many cells away from steep rock, each speck its own distance. With 0 all specks that drift into
 /// a wall end up exactly on it, at the same height, and draw a thin white line along the water's edge. That only shows
@@ -127,40 +111,6 @@ fn slide_at(position: vec2f) -> vec2f {
   return -slope / params.foamMapCell;
 }
 
-/// Bubbles cannot overlap: returns the direction and distance (metres) to move away from those that do. This is what
-/// packs foam into an even, closed sheet, and what presses fine bubbles into a ring around a large one.
-fn elbow(position: vec3f, radius: f32) -> vec2f {
-  var shift = vec2f(0);
-  let mapSize = vec2i(params.foamMapSize * SPOTS);
-  let centre = vec2i(position.xy / params.foamMapCell * f32(SPOTS));
-
-  // Look at the 5 x 5 cells around, each of which remembers one foam particle.
-  for (var i = 0; i < 25; i++) {
-    let cell = centre + vec2i(i % 5, i / 5) - 2;
-    if (any(cell < vec2i(0)) || any(cell >= mapSize)) {
-      continue;
-    }
-    let other = bubbleSpots[cell.y * mapSize.x + cell.x];
-    if (other.w == 0.0) {
-      continue;
-    }
-
-    let offset = position - other.xyz;
-    let separation = length(offset.xy);
-    let overlap = radius + other.w - separation;
-
-    // The second condition skips the particle itself, which is in the map too. The third skips foam on another level,
-    // such as a wave above. Mass goes with the cube of the radius, so
-    // a large bubble hardly moves and the fine ones give way.
-    if (overlap > 0.0 && separation > 2e-5 && abs(offset.z) < 0.01) {
-      let mass = radius * radius * radius;
-      let otherMass = other.w * other.w * other.w;
-      shift += offset.xy / separation * overlap * (otherMass / (mass + otherMass));
-    }
-  }
-  return shift;
-}
-
 /// Small eddies the grid cannot resolve: a flow made from noise that only turns and never gathers or thins out foam.
 /// It is the curl of a noise field, (dn/dy, -dn/dx), which has no divergence by construction (Bridson et al. 2007).
 /// `frequency` is in 1/m, `phase` moves through the noise and makes the eddies change with time.
@@ -194,17 +144,14 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   let longDt = 2.0 * params.dt;
   let previousKind = particle.bits & 3u;
   var id = whitewater_id(particle.bits);
-  var rest = whitewater_rest(particle.bits);
+  var root = 0.0;
   let fill = sample_fill(particle.position);
   let dt = params.dt;
 
   // --- Which kind is it now? ---
 
   // Under water: a full cell, or a fairly full one with water two cells above as well.
-  // Foam may need more than that, or it would blink wherever small waves lap over it.
-  let hold = select(0.0, FOAM_HOLD, previousKind == 1u);
-  let above = particle.position + vec3f(0, 0, (2.0 + 5.0 * hold) * params.dx);
-  let buried = fill >= 0.80 + hold || (fill > 0.55 + hold && sample_fill(above) > 0.6 + hold);
+  let buried = fill >= 0.80 || (fill > 0.55 && sample_fill(particle.position + vec3f(0, 0, 2.0 * params.dx)) > 0.6);
 
   // In the air: almost no water around. Foam riding just above the surface is still foam, so what was not spray
   // before must also have nothing below it.
@@ -269,10 +216,6 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     let tearing = flow_unrest(particle.position) * sqrt(params.dx / 0.012);
     let unrest = smooth_ramp(7.0, 24.0, max(tearing.x, 15.0 * length(flow)));
 
-    // Large bubbles burst at once in churning water. Where it is quiet, small ones merge into new large ones over
-    // three seconds. The random part rounds fairly, because only 64 steps are stored.
-    rest = clamp(rest + longDt * mix(1.0 / 3.0, -8.0, unrest), 0.0, 1.0) + hash1(id ^ (params.stepIndex * 13u)) / 63.0;
-
     // `drift` collects the water's velocity and all slow forces, as a velocity.
     var drift = flow;
 
@@ -304,14 +247,14 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     let index = mapCell.y * params.foamMapSize.x + mapCell.x;
     let layers = foamLayers[index];
     let held = smooth_ramp(0.10, 0.9, layers);
-    if (PACKED_FOAM) {
+    {
       // Bubbles grow in packing.wgsl. Here they burst: sooner in churning water, and sooner without other foam to hold them.
       // What is left is a speck like any other.
-      rest = whitewater_rest(particle.bits) + 0.5 / 63.0;
+      root = cap_root(particle.bits) + 0.5 / 63.0;
       let strain = 1.5 * unrest * unrest + 5.0 * (1.0 - smooth_ramp(0.10, 0.34, layers));
       if (hash1(id ^ (params.stepIndex * 7919u)) < strain * longDt) {
         id = hash3(i32(id), i32(params.stepIndex), 41) & 0xffffffu;
-        rest = 0.0;
+        root = 0.0;
       }
     }
 
@@ -342,19 +285,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         0.0,
       );
 
-    // Bubbles that touch make room for each other, at no more than 0.15 m/s.
-    if (!PACKED_FOAM) {
-      let away = elbow(particle.position, contact_radius(particle.bits, particle.life)) * 16.0;
-      drift += vec3f(away * min(1.0, 0.15 / max(length(away), 1e-6)), 0.0);
-    }
-
-    if (PACKED_FOAM) {
-      // Match the calm surface in still.wgsl. Carry the damped velocity through
-      // both steps so the intervening step cannot undo the correction.
-      let motion = smooth_ramp(0.05, 0.18, length(flow.xy));
-      particle.velocity = vec3f(drift.xy * motion, drift.z);
-      particle.position += particle.velocity * dt;
-    } else if (COVE_FOAM) {
+    if (COVE_FOAM) {
       // Carry the full drift through the intervening step. Applying both
       // steps of lateral motion at once makes caps lurch every other frame.
       if (previousKind == 1u) {
@@ -362,7 +293,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
         // Large caps average lateral impulses over a longer interval.
         // Keep their vertical response fast enough to follow the surface.
         let rate = mix(14.0, 70.0, coupling);
-        let inertia = smooth_ramp(0.12, 0.60, cove_cap_size(id));
+        let inertia = smooth_ramp(0.12, 0.60, cap_root(particle.bits));
         let lateral = rate * mix(1.0, 0.42, inertia);
         drift = mix(drift, particle.velocity, exp(-longDt * vec3f(lateral, lateral, rate)));
       }
@@ -386,16 +317,9 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
       ageing *= mix(2.4, 1.0, shelter);
       ageing *= mix(1.25, 0.78, surface * smooth_ramp(0.10, 0.65, layers));
     }
-    if (PACKED_FOAM) {
-      // Every bubble has its own time, wherever it is. If the edge aged faster, patches would melt from the outside in.
-      ageing = 1.0;
-    }
     particle.life -= longDt / params.foamLife * ageing;
   } else {
     // --- Bubble: carried along and rising ---
-
-    // Whatever comes up later starts as fine foam.
-    rest = select(0.0, rest - longDt * 0.4 + hash1(id ^ (params.stepIndex * 13u)) / 63.0, PACKED_FOAM);
 
     // Big bubbles rise fast, fine ones linger as a milky cloud: 0.06 to 0.38 m/s. Few die before they surface.
     particle.velocity =
@@ -445,15 +369,11 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   }
 
   // Whatever leaves the solver box dies.
-  if
-    (any(particle.position < vec3f(1.5 * params.dx)) || any(
-      particle.position > vec3f(BOX_X, BOX_Y, BOX_Z) - 1.6 * params.dx,
-    ))
-  {
+  if (any(particle.position < vec3f(1.5 * params.dx)) || any(particle.position > DOMAIN - 1.6 * params.dx)) {
     particle.life = -1.0;
   }
 
-  // Store the new kind and rest next to the unchanged id.
-  particle.bits = whitewater_bits(kind, id, rest);
+  // Store the new kind and root next to the unchanged id.
+  particle.bits = whitewater_bits(kind, id, root);
   whitewater[index] = particle;
 }

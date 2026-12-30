@@ -22,15 +22,10 @@ const ORBIT_SPEED = 0.004;
 /** How quickly the camera follows, per second. At 12 it covers 63 % of the way in 1/12 s. */
 const FOLLOW_RATE = 12;
 
-/** How far the camera may go: smallest and largest value. */
-export interface Limits {
-  yaw: readonly [number, number];
-  pitch: readonly [number, number];
-  distance: readonly [number, number];
-}
-
-/** The usual limits keep the camera above the water and in front of the rocks: most scenes have no back side. */
-const FRONT_ONLY: Limits = { yaw: [-0.75, 0.75], pitch: [0.24, 1.35], distance: [0.55, 1.75] };
+/** Limits that keep the camera above the water and in front of the rocks: the scene has no back side. */
+const YAW_LIMIT = 0.75;
+const PITCH_LIMITS = [0.24, 1.35] as const;
+const DISTANCE_LIMITS = [0.55, 1.75] as const;
 
 /** Orbit angles in radians, distance and target in metres. Positive pitch looks down. */
 export interface Framing {
@@ -55,10 +50,7 @@ export class Camera {
   right!: Vec3;
   up!: Vec3;
 
-  constructor(
-    private readonly framing: Framing,
-    private readonly limits: Limits = FRONT_ONLY,
-  ) {
+  constructor(private readonly framing: Framing) {
     this.current = structuredClone(this.framing);
     this.goal = structuredClone(this.framing);
     this.updateAxes();
@@ -71,28 +63,13 @@ export class Camera {
 
   /** Turn by a drag of so many pixels. */
   orbit(dx: number, dy: number): void {
-    this.goal.yaw = clamp(this.goal.yaw - dx * ORBIT_SPEED, ...this.limits.yaw);
-    this.goal.pitch = clamp(this.goal.pitch + dy * ORBIT_SPEED, ...this.limits.pitch);
+    this.goal.yaw = clamp(this.goal.yaw - dx * ORBIT_SPEED, -YAW_LIMIT, YAW_LIMIT);
+    this.goal.pitch = clamp(this.goal.pitch + dy * ORBIT_SPEED, ...PITCH_LIMITS);
   }
 
   /** Multiply the distance; below 1 moves closer. */
   zoom(factor: number): void {
-    this.goal.distance = clamp(this.goal.distance * factor, ...this.limits.distance);
-  }
-
-  /** Move the pivot along the view ray without changing the displayed picture. */
-  focusDepth(depth: number): void {
-    const distance = clamp(depth, ...this.limits.distance);
-    const shift = distance - this.current.distance;
-    this.current.target = add(this.current.target, this.forward, shift);
-    this.current.distance = distance;
-    this.goal.target = add(this.goal.target, this.forward, shift);
-    this.goal.distance = clamp(this.goal.distance + shift, ...this.limits.distance);
-  }
-
-  /** Translate in the image plane, in metres at the orbit pivot. */
-  pan(right: number, up: number): void {
-    this.goal.target = add(add(this.goal.target, this.right, right), this.up, up);
+    this.goal.distance = clamp(this.goal.distance * factor, ...DISTANCE_LIMITS);
   }
 
   /** Ease toward the goal. Returns true while still moving, because the renderer can keep the rock picture otherwise. */
@@ -101,10 +78,7 @@ export class Camera {
     const remaining =
       Math.abs(goal.yaw - current.yaw) +
       Math.abs(goal.pitch - current.pitch) +
-      Math.abs(goal.distance - current.distance) +
-      Math.abs(goal.target[0] - current.target[0]) +
-      Math.abs(goal.target[1] - current.target[1]) +
-      Math.abs(goal.target[2] - current.target[2]);
+      Math.abs(goal.distance - current.distance);
     if (remaining === 0) {
       return false;
     }
@@ -115,9 +89,6 @@ export class Camera {
     current.yaw += (goal.yaw - current.yaw) * share;
     current.pitch += (goal.pitch - current.pitch) * share;
     current.distance += (goal.distance - current.distance) * share;
-    for (let i = 0; i < 3; i++) {
-      current.target[i] = current.target[i]! + (goal.target[i]! - current.target[i]!) * share;
-    }
     if (arrives) {
       this.current = structuredClone(goal);
     }

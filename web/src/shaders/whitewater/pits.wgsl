@@ -1,10 +1,17 @@
+@group(0) @binding(5) var<storage, read> calmSea: array<vec4f>;
+
+fn cap_placement(particle: Whitewater) -> vec4f {
+  let position = seat_on_calm_sea(particle.position + particle.velocity * params.displayOffset, false);
+  return vec4f(position, pit_radius(particle.bits) * params.bubbleSize);
+}
+
 /*
- * Draws the bubbles that one can tell apart in the foam of the basin.
+ * Draws the bubbles that one can tell apart in the foam.
  *
- * Foam is a thick white layer of bubbles too fine to see (basinfoam.wgsl). Set into it are clear ones, from pinpricks to a
+ * Foam is a thick white layer of bubbles too fine to see. Set into it are clear ones, from pinpricks to a
  * few large ones. Larger caps rise further above the film. packing.wgsl decides where they are.
  *
- * When:   while rendering, after the foam pass and before basinfoam.wgsl.
+ * When:   while rendering, after the foam pass and before shading.
  * Input:  whitewater through domeList (compact.wgsl), depthTexture, normalTexture.
  * Output: domeTexture. xyz: normal of the cap. w: its rim radius in metres, 0 where there is none.
  */
@@ -30,9 +37,9 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   var out: VertexOut;
   out.position = vec4f(2, 2, 2, 1);
 
-  let particle = whitewater[domeList[instance]];
-  let radius = pit_radius(particle.bits);
-  let place = project_point(particle.position); // pixel position, view depth
+  let particle = cap_placement(whitewater[domeList[instance]]);
+  let radius = particle.w;
+  let place = project_point(particle.xyz); // pixel position, view depth
   let pixels = radius / (place.z * view.pixelSize);
   if (place.z < 0.1 || pixels < 0.4 || any(place.xy < vec2f(0)) || any(place.xy >= view.resolution)) {
     return out;
@@ -41,7 +48,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   // Seat it on the surface that is drawn. If that is far away, something else is in front.
   let ray = pixel_ray(place.xy);
   let surface = view.eye + ray * textureLoad(depthTexture, vec2i(place.xy), 0).r;
-  if (abs(surface.z - particle.position.z) > 2.2 * params.dx || distance(surface, particle.position) > 0.06) {
+  if (abs(surface.z - particle.xyz.z) > 2.2 * params.dx || distance(surface, particle.xyz) > 0.06) {
     return out;
   }
   let water = textureLoad(normalTexture, vec2i(place.xy), 0).xyz;
@@ -52,7 +59,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
   let at = place.xy + corner * (pixels * 1.1 + 1.0);
   // The larger of two bubbles wins.
-  out.position = vec4f(at / view.resolution * vec2f(2, -2) + vec2f(-1, 1), 0.9 - 40.0 * radius, 1);
+  out.position = vec4f(at / view.resolution * vec2f(2, -2) + vec2f(-1, 1), 0.9 - 32.0 * radius, 1);
   return out;
 }
 

@@ -226,11 +226,3 @@ fn smooth_ramp(a: f32, b: f32, x: f32) -> f32 {
   let t = clamp((x - a) / (b - a), 0.0, 1.0);
   return t * t * (3.0 - 2.0 * t);
 }
-
-const CLAY_WATER = 0.30;
-const CLAY_FOAM = 0.56;
-
-/// Brightness of a plain grey surface, for the clay view: a little light from above and a lamp from the side.
-fn clay_light(n: vec3f) -> f32 {
-  return 0.50 + 0.22 * n.z + 0.62 * max(dot(n, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0);
-}

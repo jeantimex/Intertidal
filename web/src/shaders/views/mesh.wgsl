@@ -17,5 +17,15 @@ fn view_mesh(s: Surf) -> vec3f {
     return vec3f(0.012, 0.016, 0.022);
   }
 
-  return wireframe(s.position, s.normal, s.rayDirection, view.pixelSize * s.distance, s.isWater).rgb;
+  let mesh = wireframe(s.position, s.normal, s.rayDirection, view.pixelSize * s.distance, s.isWater);
+  if (!s.isWater || s.foamOpacity <= 0.0) {
+    return mesh.rgb;
+  }
+  var line = mesh.a;
+  if (s.dome > 0.0) {
+    let pixels = s.bubble.w / (s.distance * dot(s.rayDirection, view.forward) * view.pixelSize);
+    line = mix(line, cap_wire(s.bubble, s.normal, pixels), s.dome);
+  }
+  let white = mix(0.25 * clay_light(s.foamNormal), 1.0, line);
+  return mix(mesh.rgb, vec3f(white), s.foamOpacity);
 }

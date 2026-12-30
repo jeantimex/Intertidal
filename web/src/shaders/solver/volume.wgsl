@@ -6,8 +6,6 @@
  * wave.
  */
 
-override START_DRY: bool = false;
-
 /// Counts from scatter.wgsl: first the cells of the flat foam map, then bubbles per cell of this volume.
 @group(0) @binding(1) var<storage, read> whitewaterCounts: array<u32>;
 /// Liquid particles in each solver cell.
@@ -33,8 +31,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
   // an uneven edge.
   if (params.stepIndex == 0u) {
     let position = vec3f(cell) * 2.0 * params.dx;
-    wet =
-      select(0.95 * smooth_ramp(0.27, 0.10, position.z - SEA_LEVEL + 0.12 * fbm(position * 5.0, 3)), 0.0, START_DRY);
+    wet = 0.95 * smooth_ramp(0.27, 0.10, position.z - SEA_LEVEL + 0.12 * fbm(position * 5.0, 3));
   }
 
   // One volume cell covers 2 x 2 x 2 solver cells. With at least two particles in them it is wet; a single stray drop

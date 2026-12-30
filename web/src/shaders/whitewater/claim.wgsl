@@ -1,5 +1,5 @@
 /*
- * First half of packing the bubbles in the foam of the basin: note where each one is, so that others find it.
+ * First half of packing the bubbles in surface foam: note where each one is, so that others find it.
  *
  * When:   after the foam has moved, before each run of packing.wgsl.
  * Input:  whitewater.
@@ -9,7 +9,7 @@
 @group(0) @binding(1) var<storage, read> whitewater: array<Whitewater>;
 /// xyz: position in metres. w: present radius, 0 without a bubble.
 @group(0) @binding(2) var<storage, read_write> pits: array<vec4f>;
-/// Radius in the upper 14 bits, index of the particle in the lower 18. 0 if empty.
+/// Radius in the upper 10 bits, index of the particle in the lower 22. 0 if empty.
 @group(0) @binding(3) var<storage, read_write> pitSpots: array<atomic<u32>>;
 
 @compute @workgroup_size(256)
@@ -23,10 +23,11 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   if (particle.life > 0.0 && (particle.bits & 3u) == 1u) {
     radius = pit_radius(particle.bits);
   }
-  pits[index] = vec4f(particle.position, radius);
+  // Only a nonzero entry in pitSpots can reference the snapshot.
   if (radius > 0.0) {
+    pits[index] = vec4f(particle.position, radius);
     let side = params.foamMapSize * PIT_SPOTS;
     let cell = min(vec2u(max(particle.position.xy, vec2f(0)) / params.foamMapCell * f32(PIT_SPOTS)), side - 1u);
-    atomicMax(&pitSpots[cell.y * side.x + cell.x], (u32(radius / LARGEST_PIT * 16383.0) << 18u) | index);
+    atomicMax(&pitSpots[cell.y * side.x + cell.x], (u32(radius / LARGEST_PIT * 1023.0) << PIT_INDEX_BITS) | index);
   }
 }

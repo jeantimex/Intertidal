@@ -216,22 +216,7 @@ fn safe_inverse(d: vec3f) -> vec3f {
   return 1.0 / select(d, vec3f(1e-6), abs(d) < vec3f(1e-6));
 }
 
-/// Fraction of the radius below the surface. Cove shows taller caps in a thinner film.
-fn dome_sink() -> f32 {
-  return select(0.60, 0.56, COVE);
-}
-
-/// Spacing of fine bubbles within a patch, in metres.
-fn bead_spacing(size: f32) -> f32 {
-  return 0.30e-3 * size * select(1.0, 1.54, COVE);
-}
-
-/// Radius in metres of the fine bubbles that foam is made of. A cluster of seven covers as much as a speck of foam.
-fn fine_radius() -> f32 {
-  return 0.4 * view.foamRadius;
-}
-
-/// Match the size cutoff used by the foam coverage and dome passes.
-fn patch_radius(id: u32, life: f32) -> f32 {
-  return fine_radius() * (0.75 + 0.45 * hash1(id ^ 0x2c1bu)) * clamp(0.4 + 1.5 * life, 0.0, 1.0);
+/// Brightness of a plain grey surface, for the clay view: a little light from above and a lamp from the side.
+fn clay_light(n: vec3f) -> f32 {
+  return 0.50 + 0.22 * n.z + 0.62 * max(dot(n, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0);
 }

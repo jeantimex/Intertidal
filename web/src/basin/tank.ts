@@ -237,6 +237,7 @@ export class Tank {
       foamPotential: mapCells * 8,
       bubbleSpots: mapCells * 9 * 16,
       pits: FOAM_SLOTS * 16,
+      partners: FOAM_SLOTS * 4,
       pitSpots: mapCells * 9 * 4,
       wetness: volumeCells * 4,
       foamList: FOAM_SLOTS * 4,
@@ -315,7 +316,8 @@ export class Tank {
         BOX_Z: TANK_SIZE[2],
       }),
       claimSpots: compile(['pitsize', 'claim']),
-      packBubbles: compile(['pitsize', 'packing'], 'main', { RUNS: PACKING_RUNS }),
+      packBubbles: compile(['pitsize', 'packing']),
+      mergeBubbles: compile(['pitsize', 'packing'], 'merge'),
       volume: compile(['volume']),
       listWhitewater: compile(['waves', 'compact'], 'white'),
       splat: compile(['splat']),
@@ -514,6 +516,7 @@ export class Tank {
         const foam = { ...resources, params: this.foamParams };
         gpu.run(pass, kernels.claimSpots!, foam, linear(FOAM_SLOTS));
         gpu.run(pass, kernels.packBubbles!, foam, linear(FOAM_SLOTS));
+        gpu.run(pass, kernels.mergeBubbles!, foam, linear(FOAM_SLOTS));
       }
     }
     pass.end();

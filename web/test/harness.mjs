@@ -88,7 +88,6 @@ async function createStore() {
 function installHelpers(storeUrl) {
   document.head.insertAdjacentHTML('beforeend', '<style>body > :not(#view) { display: none !important }</style>');
   app.setPaused(true);
-  app.renderer.split = 0;
 
   // Everything that drawing needs. The rest is worked out from these.
   const stateBuffers = [
@@ -123,6 +122,12 @@ function installHelpers(storeUrl) {
     readback.destroy();
     return copy;
   };
+
+  // Basin has its own solver and film camera. Only share the GPU readback.
+  if (app.tank) {
+    return;
+  }
+  app.renderer.split = 0;
 
   /** Run the simulation until this many seconds after a restart, a few steps at a time. */
   window.simulateTo = async (seconds) => {
@@ -240,7 +245,7 @@ export async function start({ baseline = readBaseline(), self = false } = {}) {
     const errors = [];
 
     /** Open one version, `old` or `new`, in a browser of its own, so that no window hides another. */
-    const open = async (version, query, size = [1280, 720]) => {
+    const open = async (version, query, size = [1280, 720], entry = '') => {
       const server = await preview({
         ...config(webFolder),
         build: { outDir: builds[version] },
@@ -272,7 +277,7 @@ export async function start({ baseline = readBaseline(), self = false } = {}) {
       });
       page.on('pageerror', (error) => errors.push(`${version}: ${error}`));
       await page.setViewport({ width: size[0], height: size[1] });
-      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?resolution=100&${query}`);
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/${entry}?resolution=100&${query}`);
       const ready = page.waitForFunction(() => window.app?.ready, { timeout: 90_000 });
       ready.catch(() => {});
       await Promise.race([ready, failed]).catch(() => {

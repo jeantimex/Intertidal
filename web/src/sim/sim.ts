@@ -23,6 +23,7 @@
 import { Gpu, linear, type Kernel, type Resources } from '../core/gpu';
 import { smoothstep } from '../core/math';
 import { motionBlock, settings } from '../settings';
+import type { Scene } from '../scene';
 import { START_TIME, writeWaves } from './waves';
 
 type Vec3 = [number, number, number];
@@ -117,6 +118,18 @@ const CALM_COURANT = 0.6;
 /** Speed of that wave in m/s: sqrt(9.81 * REACH) in calmsea.wgsl. */
 const CALM_WAVE_SPEED = 1.085;
 
+/** Width in metres of the strip along the open sides that is cut off a block. Same as in diorama/plot.wgsl. */
+const blockCut = (scene: Scene) => (scene.isBlock ? 0.06 : 0);
+
+/** Shader file with the region that the rock volume covers. */
+export const rockBox = (scene: Scene) => (scene.isBlock ? 'blockbox' : 'rockbox');
+
+/** Shader files for the open sea. The miniature also has waves that run back out. */
+export const seaFiles = (scene: Scene) => ['waves', scene.isBlock ? 'outgoing' : 'noutgoing'];
+
+/** Steps for which outgoing waves are remembered. Same value as in outgoing.wgsl. */
+const OUTGOING_ROWS = 256;
+
 /** Edge in metres of a cell of the flat map on which foam is counted. */
 const FOAM_MAP_CELL = 0.006;
 
@@ -190,6 +203,7 @@ export class OpenSea {
   time = START_TIME;
   private readonly data = new Float32Array(PARAMS_BYTES / 4);
   private readonly params: GPUBuffer;
+  private readonly outgoing: GPUBuffer;
   private readonly texture: GPUTexture;
 
   constructor(
@@ -198,7 +212,8 @@ export class OpenSea {
     private readonly solver: Solver,
   ) {
     this.params = gpu.uniform('preview', PARAMS_BYTES);
-    this.resources = { params: this.params };
+    this.outgoing = gpu.buffer('outgoing', 16);
+    this.resources = { params: this.params, outgoing: this.outgoing };
     this.maxWhitewater = quality.whitewater;
     this.texture = gpu.device.createTexture({
       size: [1, 1, 1],
@@ -221,6 +236,7 @@ export class OpenSea {
 
   destroy() {
     this.params.destroy();
+    this.outgoing.destroy();
     this.texture.destroy();
   }
 }
@@ -392,6 +408,7 @@ export class Sim {
     this.createBuffer('matrix', 16 + Math.ceil(cells / 4) * 2 * MATRIX_ROW_BYTES); // begins with four lengths
     this.createBuffer('sweepArgs', 32, GPUBufferUsage.INDIRECT);
     this.createBuffer('waterLevel', 16);
+    this.createBuffer('outgoing', 4 * OUTGOING_ROWS * this.gridSize[0]);
     if (this.solver === 'adaptive') {
       const blocks = cellCount(this.volumeSize);
       this.createBuffer('coarseMatrix', 16 + (blocks + 1) * MATRIX_ROW_BYTES);
@@ -443,6 +460,10 @@ export class Sim {
     this.createBuffer('pits', this.maxWhitewater * 16);
     this.createBuffer('partners', this.maxWhitewater * 4);
     this.createBuffer('wetness', volumeCells * 4);
+    // Floating sand. Scenes without a beach only need something to bind.
+    for (const name of ['silt', 'siltNext']) {
+      this.createBuffer(name, this.hasSand ? cellCount(this.volumeSize) * 4 : 16);
+    }
   }
 
   private createSurfaceBuffers(): void {
@@ -531,17 +552,17 @@ export class Sim {
    * Compile the kernels that every solver needs. A kernel is a list of shader files joined together, and the name of the
    * function to start. They do not depend on the level of detail, so once is enough.
    */
-  static async compile(gpu: Gpu): Promise<Kernels> {
+  static async compile(gpu: Gpu, scene: Scene): Promise<Kernels> {
     const compile = compilerFor(gpu);
 
     return collect({
       // Rock, once at the start
-      sampleRock: compile(['rockbox', 'solidgrid'], 'sample_field'),
+      sampleRock: compile([rockBox(scene), 'solidgrid'], 'sample_field'),
       smoothRock: compile(['solidblur'], 'blur'),
       openFaces: compile(['solidface'], 'faces'),
 
       // Emptying the inlet
-      clearParticles: compile(['waves', 'seed'], 'reset'),
+      clearParticles: compile([...seaFiles(scene), 'seed'], 'reset'),
 
       // The liquid on the grid
       wipeTiles: compile(['tile', 'wipe']),
@@ -549,19 +570,22 @@ export class Sim {
       fillLevels: compile(['tile', 'fill']),
       waterLevel: compile(['waves', 'level']),
       calmSea: compile(['waves', 'calmsea']),
+      ...(scene.isBlock && { backwash: compile(['waves', 'backwash']) }),
 
       // Wetness, and later bubbles
       volume: compile(['volume']),
+      // Sand stirred up by the waves
+      ...(scene.beach && { silt: compile(['solid', 'gather', scene.beach, 'silt']) }),
     });
   }
 
   /** These passes are only needed after the last warmup step. */
-  static compileSurface(gpu: Gpu): Promise<Kernels> {
+  static compileSurface(gpu: Gpu, scene: Scene): Promise<Kernels> {
     const compile = compilerFor(gpu);
     const smoothing = ['block', gpu.directSurface ? 'surfstore' : 'surfpack', 'surfblur'];
     return collect({
       listBlocks: compile(['blocks']),
-      resolve: compile(['block', 'calmheight', 'resolve']),
+      resolve: compile([...seaFiles(scene), 'block', 'calmheight', 'resolve'], 'main', { CUT: blockCut(scene) }),
       smoothSurface: compile(smoothing, 'blur'),
       storeSurface: compile(smoothing, 'blur_and_store'),
       occupancy: compile(['occupancy']),
@@ -569,15 +593,19 @@ export class Sim {
   }
 
   /** Compile foam, spray and bubbles before the first liquid step. */
-  static async compileWhitewater(gpu: Gpu, solver: Solver, cove: boolean): Promise<Kernels> {
+  static async compileWhitewater(gpu: Gpu, solver: Solver, scene: Scene): Promise<Kernels> {
     const compile = compilerFor(gpu);
+    const cove = !!scene.isCloseUp;
+    const cut = { CUT: blockCut(scene) };
     const move = ['solid', 'gather', 'diffuse'];
     // Shorten airborne arcs during half-speed playback without speeding up the sea.
     const flight = { FLIGHT_RATE: cove ? 1.55 : 1 };
     const foam = { COVE_FOAM: Number(cove) };
+    const threads = scene.hasThreads && { FILAMENTS: 1 };
     return collect({
-      emit: compile(['waves', 'droplet', 'threads', 'emit'], 'main', {
+      emit: compile(['waves', 'droplet', 'threads', 'seathreads', 'emit'], 'main', {
         ...foam,
+        ...threads,
         CHURN_GAIN: CHURN_GAIN[solver],
         NET_RATE: NET_RATE[solver],
         NET_LIFE: solver === 'sph' ? 2 : 1,
@@ -585,14 +613,14 @@ export class Sim {
         COVE_APIC: Number(cove && solver === 'apic'),
         CREST_THRESHOLD: solver === 'sph' ? 0.45 : 0,
       }),
-      moveMist: compile(['waves', 'solid', 'gather', 'droplet', 'drift'], 'main', flight),
+      moveMist: compile(['waves', 'solid', 'gather', 'droplet', 'drift'], 'main', { ...flight, ...cut }),
       countWhitewater: compile(['scatter']),
       claimSpots: compile(['pitsize', 'claim']),
       packBubbles: compile(['pitsize', 'foamcontrols', 'packing']),
       mergeBubbles: compile(['pitsize', 'foamcontrols', 'packing'], 'merge'),
       foamLayers: compile(['raft']),
-      foamBlur: compile(['threads', 'cohere'], 'across', foam),
-      foamPotential: compile(['threads', 'cohere'], 'main', foam),
+      foamBlur: compile(['threads', 'cohere'], 'across', { ...foam, ...threads, ...(threads && { MOST_LAYERS: 6 }) }),
+      foamPotential: compile(['threads', 'cohere'], 'main', { ...foam, ...threads }),
       moveWhitewater:
         solver === 'sph'
           ? compile(move, 'main', {
@@ -603,9 +631,15 @@ export class Sim {
               RAFT_AGEING: cove ? 0.68 : 1.9,
               WALL_ROOM: 1.5,
             })
-          : compile(move, 'main', { ...foam, ...flight, WALL_ROOM: cove ? 0 : 1.5 }),
+          : compile(move, 'main', {
+              ...foam,
+              ...flight,
+              WALL_ROOM: cove ? 0 : 1.5,
+              // Loose specks go soon, so the water between threads is clear.
+              ...(threads && { ...threads, THIN_AGEING: 4, RAFT_AGEING: 1, PILE_AGEING: 0.45 }),
+            }),
       listDrops: compile(['waves', 'compact'], 'liquid'),
-      listWhitewater: compile(['waves', 'compact'], 'white', flight),
+      listWhitewater: compile(['waves', 'compact'], 'white', { ...flight, ...cut }),
     });
   }
 
@@ -613,8 +647,10 @@ export class Sim {
    * Compile the kernels that only one solver needs. Done when it is first chosen: on a first visit every shader can cost
    * half a second, so nobody should wait for those of the other solver.
    */
-  static async compileSolver(gpu: Gpu, solver: Solver, cove: boolean): Promise<Kernels> {
+  static async compileSolver(gpu: Gpu, solver: Solver, scene: Scene): Promise<Kernels> {
     const compile = compilerFor(gpu);
+    const cove = !!scene.isCloseUp;
+    const sea = seaFiles(scene);
 
     if (solver !== 'sph') {
       // Overrides must exist in the shader, so they are only named where they do.
@@ -634,8 +670,8 @@ export class Sim {
         ...onlyAdaptive,
 
         // Filling the inlet, and topping it up
-        fillBasin: compile(['waves', 'seed'], 'main', { INIT: 1, ADAPTIVE }),
-        topUp: compile(['waves', 'seed'], 'main', { ADAPTIVE }),
+        fillBasin: compile([...sea, 'seed'], 'main', { INIT: 1, ADAPTIVE }),
+        topUp: compile([...sea, 'seed'], 'main', { ADAPTIVE }),
 
         // Sorting particles
         sortTally: compile(['sort'], 'tally'),
@@ -647,7 +683,7 @@ export class Sim {
 
         // Liquid
         particlesToGrid: compile(['p2g'], 'main', { ADAPTIVE }),
-        gridForces: compile(['tile', 'waves', 'gridupdate']),
+        gridForces: compile(['tile', ...sea, 'gridupdate']),
         // Limit drift correction to 65% at 240 Hz in Cove without slowing the simulation.
         pressureRows: compile(['tile', 'freesurface', 'matrixlists', 'matrix'], 'main', {
           MIN_DRIFT_DT: cove && !ADAPTIVE ? 1 / 156 : 0,
@@ -655,15 +691,17 @@ export class Sim {
         sweepArgs: compile(['matrixlists', 'args']),
         pressureSweep: compile(['matrixlists', 'sor']),
         applyPressure: compile(['tile', 'freesurface', 'project']),
-        gridToParticles: compile(['waves', 'solid', 'gather', 'g2p']),
+        gridToParticles: compile([...sea, 'solid', 'gather', 'g2p'], 'main', {
+          SOAK: scene.beach ? 3.5 : 0,
+        }),
 
         splat: compile(['splat']),
       });
     }
 
     return collect({
-      sphFillBasin: compile(['waves', 'seed'], 'main', { INIT: 1, JITTER: 0.2 }),
-      sphTopUp: compile(['waves', 'seed'], 'main', { JITTER: 0.2 }),
+      sphFillBasin: compile([...sea, 'seed'], 'main', { INIT: 1, JITTER: 0.2 }),
+      sphTopUp: compile([...sea, 'seed'], 'main', { JITTER: 0.2 }),
       sphLoad: compile(['waves', 'sphkernel', 'sphforces'], 'load'),
       sphForces: compile(['waves', 'sphkernel', 'sphforces']),
       sphGroupSums: compile(['sphkernel', 'sphsort'], 'group_sums'),
@@ -757,8 +795,10 @@ export class Sim {
       'whitewater',
       'pressure',
       'waterLevel',
+      'outgoing',
       'foamLayers',
       'wetness',
+      'silt',
       'whitewaterHead',
       'mist',
       'mistHead',
@@ -892,6 +932,11 @@ export class Sim {
     this.sweep(pass, 2, 1.5);
   }
 
+  /** Whether there is a beach, with sand that the waves can stir up. */
+  private get hasSand(): boolean {
+    return 'silt' in this.kernels;
+  }
+
   /** Whether foam, spray and bubbles are simulated yet. */
   get hasWhitewater(): boolean {
     return 'emit' in this.kernels;
@@ -913,6 +958,9 @@ export class Sim {
     run('listTiles', this.tileGridSize);
     this.runOnTiles(pass, 'fillLevels');
     run('waterLevel', [60]); // 60 sample columns
+    if (kernels.backwash) {
+      run('backwash', [gridSize[0]]);
+    }
     this.runOnTiles(pass, 'gridForces');
 
     // Only the GPU knows the number of rows. Use indirect dispatch for the larger fine grid.
@@ -975,6 +1023,9 @@ export class Sim {
     run('particlesToGrid', allParticles);
     this.runOnTiles(pass, 'fillLevels');
     run('waterLevel', [60]);
+    if (kernels.backwash) {
+      run('backwash', [gridSize[0]]);
+    }
     this.runOnTiles(pass, 'sphGrid');
     run('sphFinish', allParticles);
     run('sphTopUp', gridSize);
@@ -1071,6 +1122,10 @@ export class Sim {
       run('mergeBubbles', allWhitewater);
     }
 
+    if (this.hasSand) {
+      run('silt', this.volumeSize);
+      [resources.silt, resources.siltNext] = [resources.siltNext!, resources.silt!];
+    }
     gpu.run(pass, kernels.volume!, { ...resources, outputTexture: this.view(this.volumeTexture) }, this.volumeSize);
     pass.end();
     gpu.device.queue.submit([encoder.finish()]);

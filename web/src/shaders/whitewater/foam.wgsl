@@ -19,7 +19,7 @@
 
 /// Specks are drawn this many times wider than they are, and faint, so that neighbours melt together into sheets with
 /// round edges.
-const SOFT = 2.6;
+override SOFT: f32 = 2.6;
 
 /// What the vertex shader hands to the fragment shaders.
 struct VertexOut {
@@ -58,7 +58,12 @@ fn sprite(vertex: u32, instance: u32, points: bool) -> VertexOut {
   }
 
   // Off screen, with a margin for sprites that reach in from outside.
-  if (projected.z < 0.1 || any(projected.xy < vec2f(-40)) || any(projected.xy > view.resolution + 40.0)) {
+  if
+    (is_off_block(particle.position)
+      || projected.z < 0.1
+      || any(projected.xy < vec2f(-40))
+      || any(projected.xy > view.resolution + 40.0))
+  {
     return out;
   }
 

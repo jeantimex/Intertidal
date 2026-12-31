@@ -5,6 +5,8 @@
  * lacks: a row of play buttons, the view picker, a short description under every control, rows of buttons in place of
  * drop-down lists, a double click to reset, and a title bar that turns into a round gear button when the panel is closed.
  *
+ * It is about the water. What belongs to one scene only, such as a light switch, lies on the picture instead (main.ts).
+ *
  * The panel does not know the simulation. Whatever is more than a number in `settings` goes through `Hooks`.
  */
 
@@ -15,8 +17,8 @@ import { settings, type Settings } from '../settings';
 export interface Hooks {
   /** Names of the views, in order. */
   views: readonly string[];
-  scene: string;
-  setScene(value: string): void;
+  /** Whether the scene can draw sunlight focused onto the bed. */
+  hasCaustics: boolean;
   /** Level of detail and resolution to start with. A resolution of 0 is automatic. */
   detail: string;
   resolution: number;
@@ -231,21 +233,11 @@ export function createPanel(hooks: Hooks): Panel {
 
   const simulation = addFolder('Simulation', gui);
   const appValues = {
-    scene: hooks.scene,
     speed: 1,
     detail: hooks.detail,
     resolution: hooks.resolution,
     solver: hooks.solver,
   };
-  addChoice(
-    simulation,
-    appValues,
-    'scene',
-    'Scene',
-    'Reload with a different shoreline and camera.',
-    { Inlet: 'inlet', Cove: 'cove' },
-    hooks.setScene,
-  );
   addChoice(
     simulation,
     appValues,
@@ -315,7 +307,7 @@ export function createPanel(hooks: Hooks): Panel {
   addSlider(water, 'water', 'reflections', 'Reflections', 3, 'Strength of sky and rock reflections.');
   addSlider(water, 'water', 'ripples', 'Ripples', 3, 'Fine ripples on the surface.');
 
-  if (hooks.scene === 'cove') {
+  if (hooks.hasCaustics) {
     addChoice(water, settings.water, 'caustics', 'Caustics', 'Sunlight focused by waves onto submerged stones.', {
       Off: 0,
       On: 1,
@@ -397,7 +389,7 @@ export function createPanel(hooks: Hooks): Panel {
   // changes the speed.
   const actions = {
     reset() {
-      const kept = ['scene', 'solver', 'detail', 'resolution', 'reset'];
+      const kept = ['solver', 'detail', 'resolution', 'reset'];
       for (const control of gui.controllersRecursive()) {
         if (!kept.includes(control.property)) {
           control.reset();

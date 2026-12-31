@@ -8,9 +8,20 @@
 /// Each octave is a scatter of short wave packets with random heading, length and phase. Summing endless plane waves
 /// instead makes their crests interlock into a visible weave.
 /// `position` is in metres, `time` in seconds.
+/// How far away the water is, in metres. It decides which waves are too small to draw.
+var<private> rippleDistance: f32 = 1.3;
+
 fn ripples(position: vec2f, time: f32) -> vec2f {
   // Wind comes in gusts: broad patches of rougher and smoother water that move over the surface.
-  let gust = 0.22 + 0.95 * smooth_ramp(-0.30, 0.50, noise(vec3f(position * 5.0 + vec2f(-0.5, 0.7) * time, 3.0)));
+  var gust = 0.0;
+  if (DIORAMA) {
+    // Seen from far enough above to notice the lattice of the noise: turn it, tilt it and bend it. Gentler gusts, too.
+    let p = mat2x2f(0.80, 0.60, -0.60, 0.80) * position * 3.6 + vec2f(-0.35, 0.5) * time;
+    let q = vec3f(p, 0.37 * p.x + 0.61 * p.y + 0.15 * time);
+    gust = 0.32 + 0.42 * smooth_ramp(-0.45, 0.55, noise(q + 0.6 * noise(q * 1.7 + 11.0)) + 0.4 * noise(q * 2.6 + 5.0));
+  } else {
+    gust = 0.22 + 0.95 * smooth_ramp(-0.30, 0.50, noise(vec3f(position * 5.0 + vec2f(-0.5, 0.7) * time, 3.0)));
+  }
 
   var slope = vec2f(0);
   var wavelength = 0.0040;
@@ -19,7 +30,7 @@ fn ripples(position: vec2f, time: f32) -> vec2f {
   // Seven octaves, from 4 mm to about 55 mm.
   for (var octave = 0; octave < 7; octave++) {
     // Leave out waves that are too small for a pixel. They would flicker.
-    let fade = smooth_ramp(0.35, 0.15, view.pixelSize * 1.3 / wavelength);
+    let fade = smooth_ramp(0.35, 0.15, view.pixelSize * rippleDistance / wavelength);
     if (fade > 0.0) {
       // The plane is divided into cells with one packet each. Packets are kept short: longer ones hold several
       // parallel crests and read as fingerprints.

@@ -8,6 +8,19 @@
  * foam in alpha. Single droplets are drawn on top afterwards. Numbers without an explanation were tuned by eye.
  */
 
+/// The threads of seathreads.wgsl as they are drawn: thin at the edges, and lacy with small holes where they are wide.
+fn open_threads(position: vec2f) -> f32 {
+  let net = sea_threads(position);
+  if (net <= 0.02) {
+    return 0.0;
+  }
+  let bent = position + 0.004 * vec2f(noise(vec3f(position, 5.0) * 90.0), noise(vec3f(position, 9.0) * 90.0));
+  let holes = smooth_ramp(0.10, 0.42, border_gap(bent * 75.0, 37).x);
+  let grain = 0.40 * noise(vec3f(position, 1.0) * 130.0) + 0.55 * noise(vec3f(position, 3.0) * 330.0);
+  let foam = smooth_ramp(0.30, 1.25, net + grain - 0.38 * holes);
+  return 0.95 * foam * smooth_ramp(0.0, 0.6, 1.0 - params.calm);
+}
+
 /// Builds the `Surf` for one pixel and lets the view in charge turn it into a colour.
 @fragment
 fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
@@ -45,7 +58,9 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   } else if (isNear && foamDensity > 0.02) {
     // One sheet where foam is dense. As it thins, holes open where the specks have drifted apart, and the last of it
     // is a faint film. The noise makes the edges of the holes irregular.
-    edgeNoise = 1.0 + 0.22 * noise(position * 210.0) + 0.12 * noise(position * 520.0);
+    // Seen from far off, both would be finer than a pixel and look like grain.
+    let sharp = select(1.0, smooth_ramp(0.0022, 0.0010, view.pixelSize * surfaceDistance), DIORAMA);
+    edgeNoise = 1.0 + (0.22 * noise(position * 210.0) + 0.12 * noise(position * 520.0)) * sharp;
     let sheet = smooth_ramp(0.45, 1.30, foamWide);
     let specks = smooth_ramp(0.28, 0.72, foamDensity * edgeNoise);
 
@@ -53,9 +68,23 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     opacity = mix(specks, 1.0, sheet) * select(0.6, 1.0, isWater);
   }
 
+  if (DIORAMA) {
+    // Threads: only what lies right at the pixel counts, or a thread would get a wide pale border.
+    let grit = 1.0 + 0.45 * noise(position * 260.0);
+    opacity = select(0.0, (1.0 - exp(-1.15 * max(foamDensity - 0.22, 0.0) * grit)) * select(0.6, 1.0, isWater), isNear);
+  }
+
   // Outside the simulated box there are no foam particles. Paint a drifting net of foam streaks instead. It matches
   // the foam that the simulation lets in from the open sea (`lace` in emit.wgsl), so the border does not show.
-  if (isWater && !inside_box(position.xy)) {
+  if (DIORAMA && isWater) {
+    // Both kinds of foam overlap for a few decimetres, where one fades out while the other fades in. Particles are born from
+    // the same net (emit.wgsl) and then drift away from it, so a sharp change would cut every thread in two.
+    let painted = smooth_ramp(WATER_FRONT + 0.42, WATER_FRONT + 0.10, position.y);
+    opacity *= smooth_ramp(WATER_FRONT + 0.02, WATER_FRONT + 0.24, position.y);
+    if (painted > 0.0 && all(cut_face(position) == vec3f(0))) {
+      opacity = max(opacity, painted * open_threads(position.xy) * smooth_ramp(0.2, 0.6, normal.z));
+    }
+  } else if (isWater && !inside_box(position.xy)) {
     // Drifts with the waves at 0.45 m/s and changes slowly over time.
     let p = vec3f(position.xy - WAVE_DIRECTION * 0.45 * view.time, view.time * 0.05) * 5.0;
     let warped = p + noise(p * 1.3) * 0.7;
@@ -95,7 +124,8 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
       let p = position + bumpOffsets[i];
       bumps[i] = noise(p * 330.0) + 0.6 * noise(p * 800.0);
     }
-    let bumpSlope = (vec2f(bumps[1], bumps[2]) - bumps[0]) * 0.6;
+    let sharp = select(1.0, smooth_ramp(0.0022, 0.0010, view.pixelSize * surfaceDistance), DIORAMA);
+    let bumpSlope = (vec2f(bumps[1], bumps[2]) - bumps[0]) * 0.6 * sharp;
 
     // Tilt the normal of the water, or straight up for foam on rock. The limit avoids normals that lie flat.
     let tilt = clamp(heightSlope + bumpSlope, vec2f(-1.6), vec2f(1.6));

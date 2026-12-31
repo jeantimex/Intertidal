@@ -23,9 +23,10 @@ const ORBIT_SPEED = 0.004;
 const FOLLOW_RATE = 12;
 
 /** Limits that keep the camera above the water and in front of the rocks: the scene has no back side. */
-const YAW_LIMIT = 0.75;
-const PITCH_LIMITS = [0.24, 1.35] as const;
-const DISTANCE_LIMITS = [0.55, 1.75] as const;
+const COAST_LIMITS: Limits = { yaw: [-0.75, 0.75], pitch: [0.24, 1.35], distance: [0.55, 1.75] };
+
+/** Smallest and largest values that the user can reach. */
+export type Limits = Record<'yaw' | 'pitch' | 'distance', readonly [number, number]>;
 
 /** Orbit angles in radians, distance and target in metres. Positive pitch looks down. */
 export interface Framing {
@@ -50,7 +51,10 @@ export class Camera {
   right!: Vec3;
   up!: Vec3;
 
-  constructor(private readonly framing: Framing) {
+  constructor(
+    private readonly framing: Framing,
+    private readonly limits: Limits = COAST_LIMITS,
+  ) {
     this.current = structuredClone(this.framing);
     this.goal = structuredClone(this.framing);
     this.updateAxes();
@@ -63,13 +67,13 @@ export class Camera {
 
   /** Turn by a drag of so many pixels. */
   orbit(dx: number, dy: number): void {
-    this.goal.yaw = clamp(this.goal.yaw - dx * ORBIT_SPEED, -YAW_LIMIT, YAW_LIMIT);
-    this.goal.pitch = clamp(this.goal.pitch + dy * ORBIT_SPEED, ...PITCH_LIMITS);
+    this.goal.yaw = clamp(this.goal.yaw - dx * ORBIT_SPEED, ...this.limits.yaw);
+    this.goal.pitch = clamp(this.goal.pitch + dy * ORBIT_SPEED, ...this.limits.pitch);
   }
 
   /** Multiply the distance; below 1 moves closer. */
   zoom(factor: number): void {
-    this.goal.distance = clamp(this.goal.distance * factor, ...DISTANCE_LIMITS);
+    this.goal.distance = clamp(this.goal.distance * factor, ...this.limits.distance);
   }
 
   /** Ease toward the goal. Returns true while still moving, because the renderer can keep the rock picture otherwise. */

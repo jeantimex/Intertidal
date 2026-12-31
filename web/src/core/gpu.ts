@@ -227,6 +227,8 @@ export class Gpu {
       } else if (type!.startsWith('texture_storage_3d')) {
         const format = type!.startsWith('texture_storage_3d<r16float,') ? 'r16float' : 'rgba16float';
         entry.storageTexture = { format, viewDimension: '3d' };
+      } else if (type!.startsWith('texture_storage_2d')) {
+        entry.storageTexture = { format: 'rgba16float', viewDimension: '2d' };
       } else {
         entry.texture = {
           sampleType: UNFILTERABLE.has(name!) ? 'unfilterable-float' : 'float',

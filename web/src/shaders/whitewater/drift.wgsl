@@ -11,6 +11,9 @@
 
 override FLIGHT_RATE: f32 = 1.0;
 
+/// Width of the strip along the open sides of the box in which nothing is drawn, see compact.wgsl.
+override CUT: f32 = 0.0;
+
 /// Bookkeeping of the pool.
 struct MistHead {
   next: u32, // slots handed out so far (emit.wgsl)
@@ -66,7 +69,12 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   drop.life -= dt;
 
   // Gone when it leaves the box, touches rock, or falls into the water.
-  if (any(drop.position < vec3f(1.5 * params.dx)) || any(drop.position > DOMAIN - 1.6 * params.dx)) {
+  if
+    (any(drop.position < vec3f(1.5 * params.dx))
+      || any(drop.position > DOMAIN - 1.6 * params.dx)
+      || drop.position.y < CUT
+      || drop.position.x > DOMAIN.x - CUT)
+  {
     drop.life = -1.0;
   } else {
     let cell = vec3u(drop.position * params.invDx);

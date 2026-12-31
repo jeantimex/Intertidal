@@ -108,6 +108,9 @@ override COVE_APIC: bool = false;
 override CREST_GAIN: f32 = 1.0;
 override CREST_THRESHOLD: f32 = 0.0;
 
+/// Foam that gathers in threads (cohere.wgsl). Breaking crests then turn white at once.
+override FILAMENTS: bool = false;
+
 /// Let one liquid particle give birth to whitewater, if it traps air.
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) invocation: vec3u) {
@@ -170,6 +173,16 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // In the band where waves are fed in, foam arrives in a lace pattern that drifts with the waves at 0.45 m/s.
   // Nothing else is born here, because the water is forced and its motion says nothing about trapped air.
   if (edge > 0.05) {
+    if (FILAMENTS) {
+      if
+        (edge < 0.8
+          && r.x < 20.0 * waves * params.dt * perParticle * params.swell.w * params.seaFoam
+          && r.y < sea_threads(particle.position.xy))
+      {
+        create_whitewater(particle.position, 3.0 + 6.0 * r.z, motion.velocity, 1u, random);
+      }
+      return;
+    }
     if
       (edge < 0.7
         && r.x < 14.0 * waves * params.dt * perParticle * params.swell.w * params.seaFoam
@@ -261,6 +274,18 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     let birth = crestRate * source * (1.0 - smooth_ramp(0.65, 2.1, layers));
     if (r.x < birth * waves * params.dt * perParticle * params.swell.w * params.seaFoam) {
       create_whitewater(particle.position, 0.75 + 4.2 * r.z, motion.velocity, 1u, random);
+    }
+  }
+
+  // The lip of a breaker and the water it lands on: fast, and thin or tumbling. The more foam there is, the less is added.
+  if (FILAMENTS && fill < 0.75 && waves > 0.0) {
+    let at = vec2u(particle.position.xy / params.foamMapCell);
+    let layers = foamLayers[at.y * params.foamMapSize.x + at.x];
+    let breaking = smooth_ramp(10.0, 45.0, churn) * smooth_ramp(0.7, 1.5, speed);
+    if
+      (r.y < 60.0 * breaking * (1.0 - smooth_ramp(2.0, 5.0, layers)) * waves * params.dt * perParticle * params.swell.w)
+    {
+      create_whitewater(particle.position, 1.0 + 5.0 * r.z, motion.velocity, 1u, random ^ 0x5bd1u);
     }
   }
 

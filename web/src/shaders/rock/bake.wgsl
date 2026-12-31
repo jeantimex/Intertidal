@@ -32,6 +32,9 @@
 
 const SPACING = 0.004;
 
+/// Keep the shape as it is, overhangs and all. For rock whose relief cannot come loose (see headland.wgsl).
+override OVERHANGS: bool = false;
+
 /// Stage 1: every slice shares these samples. One invocation per sample also keeps the compiler from
 /// inlining the entire terrain formula three times in the voxel shader.
 @compute @workgroup_size(8, 8, 1)
@@ -79,7 +82,7 @@ fn settle(@builtin(global_invocation_id) columnPair: vec3u) {
     let shape = vec2f(raw[index], raw[index + 1u]);
 
     // Still in the rock below: take the shape as it is. Already in the open: never come closer to rock again.
-    settled = select(shape, max(shape, settled), settled > vec2f(0));
+    settled = select(shape, max(shape, settled), (settled > vec2f(0)) & vec2<bool>(!OVERHANGS));
     packed[index / 2u] = pack2x16float(settled);
   }
 

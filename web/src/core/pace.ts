@@ -66,6 +66,12 @@ export interface Load {
 /** Sizes of the picture to choose from, relative to the screen. The first is the usual one. */
 export const AUTO_SCALES = [0.75, 0.65, 0.55, 0.47, 0.4, 0.34] as const;
 
+/**
+ * The same for the miniature. Its lighthouse is only a few dozen pixels wide, so it starts with every pixel of the screen, and
+ * goes beyond that to smooth edges where the GPU has plenty of time left.
+ */
+export const FINE_SCALES = [1.5, 1.25, 1, 0.87, ...AUTO_SCALES] as const;
+
 /** Share of the time that the GPU may be busy. The rest is for the browser and for surprises. */
 const BUSY_LIMIT = 0.88;
 /** A larger picture is only tried when it leaves this much room, or the size would keep changing. */
@@ -98,18 +104,29 @@ export class Pace {
   private expensive = 0;
   private comfortable = 0;
 
-  /** Index into AUTO_SCALES. */
-  private size = 0;
+  /** Index into `scales`. */
+  private size: number;
   private interval = 1000 / FULL_RATE;
   private busy = 0;
   private sinceDecision = 0;
   private goodFor = 0;
   /** The largest picture that has not been too slow, as an index. Only used without GPU timings. */
-  private largestGood = 0;
+  private largestGood: number;
+
+  /**
+   * @param scales sizes to choose from, largest first
+   * @param start  index of the usual one. Larger ones are a luxury, for GPUs that can draw them 120 times a second.
+   */
+  constructor(
+    private readonly scales: readonly number[] = AUTO_SCALES,
+    private readonly start = 0,
+  ) {
+    this.size = this.largestGood = start;
+  }
 
   /** Size of the picture relative to the screen. */
   get scale(): number {
-    return AUTO_SCALES[this.size]!;
+    return this.scales[this.size]!;
   }
 
   /** Forget the past, for instance after another level of detail was loaded. Keeps the size of the picture. */
@@ -119,7 +136,7 @@ export class Pace {
     this.expensive = this.comfortable = 0;
     this.sinceDecision = 0;
     this.goodFor = 0;
-    this.largestGood = 0;
+    this.largestGood = this.start;
     this.interval = 1000 / FULL_RATE;
     this.busy = 0;
   }
@@ -187,7 +204,7 @@ export class Pace {
     const steps = (gpu.step * stepsPerSecond) / 1000;
     /** Share of the time the GPU would be busy with pictures of a size, at a rate per second. */
     const pictures = (size: number, rate: number) => {
-      const growth = (AUTO_SCALES[size]! / this.scale) ** 2;
+      const growth = (this.scales[size]! / this.scale) ** 2;
       // The surface is only built anew after a step.
       return (Math.min(rate, stepsPerSecond) * gpu.surface + rate * gpu.picture * growth) / 1000;
     };
@@ -200,7 +217,7 @@ export class Pace {
           ? Math.max(BUSY_COMFORTABLE - steps, PICTURE_COMFORTABLE)
           : Math.max(BUSY_LIMIT - steps, PICTURE_SHARE);
       const rate = waterDriven ? Math.min(FULL_RATE, stepsPerSecond) : FULL_RATE;
-      while (size < AUTO_SCALES.length - 1 && pictures(size, rate) > room(size)) {
+      while (size < this.scales.length - 1 && pictures(size, size < this.start ? 2 * FULL_RATE : rate) > room(size)) {
         size++;
       }
       // Slow motion follows from the present size, so take care of that in the next round.
@@ -224,7 +241,7 @@ export class Pace {
     if (late) {
       this.goodFor = 0;
       this.tileSaving = MOST_TILE_SAVING;
-      if (resizable && this.size < AUTO_SCALES.length - 1) {
+      if (resizable && this.size < this.scales.length - 1) {
         this.size++;
         this.largestGood = this.size;
       } else if (this.interval > 1.1 * (1000 / LOWEST_RATE)) {

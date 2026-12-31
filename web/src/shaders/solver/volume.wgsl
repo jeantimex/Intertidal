@@ -12,7 +12,9 @@
 @group(0) @binding(2) var<storage, read> cellCounts: array<u32>;
 /// Wetness of each volume cell, 0 dry to 1 wet. Kept from step to step.
 @group(0) @binding(3) var<storage, read_write> wetness: array<f32>;
-/// Output. r: bubbles per cubic centimetre; g: wetness.
+/// Floating sand per volume cell (silt.wgsl). Next to empty in scenes without a beach.
+@group(0) @binding(5) var<storage, read> silt: array<f32>;
+/// Output. r: bubbles per cubic centimetre; g: wetness; b: floating sand, 0 to 1.
 @group(0) @binding(4) var outputTexture: texture_storage_3d<rgba16float, write>;
 
 @compute @workgroup_size(4, 4, 4)
@@ -58,7 +60,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
     vec4f(
       f32(whitewaterCounts[foamCells + index]) / (edge * edge * edge) * 1.6e6 / f32(params.maxWhitewater),
       wet,
-      0.0,
+      select(0.0, silt[index], index < arrayLength(&silt) && arrayLength(&silt) > 4u),
       0.0,
     ),
   );

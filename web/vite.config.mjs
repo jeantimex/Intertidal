@@ -27,4 +27,7 @@ const slimShaders = () => ({
 });
 
 // Relative addresses, so that the same build works at the root of a local server and in /Intertidal/ on GitHub Pages.
-export default defineConfig({ base: './', plugins: [slimShaders()] });
+export default defineConfig({
+  base: './',
+  plugins: [slimShaders()],
+});

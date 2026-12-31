@@ -18,6 +18,9 @@
 /// Height of the calm sea, see calmsea.wgsl.
 @group(0) @binding(5) var<storage, read> calmSea: array<vec4f>;
 
+/// Width of the strip along the open sides of the box that is cut off a block, metres. 0 for other scenes.
+override CUT: f32 = 0.0;
+
 /// Voxels over which the density of the calm sea falls from 1 to 0. Wide enough for normals to see only the slope.
 const CALM_FALLOFF = 8.0;
 
@@ -87,6 +90,21 @@ fn main(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_id) l
       calm = clamp(0.36 + (height - place.z) / (CALM_FALLOFF * params.voxel), 0.0, 1.0);
     }
     density = mix(density, calm, params.calmShare);
+  }
+
+  // Where a block is cut, the water is given by the wave formula anyway (waves.wgsl). Draw it from the formula as well:
+  // the particles there come and go, and would leave holes in what should look like a clean cut through glass.
+  if (CUT > 0.0) {
+    let place = (vec3f(voxel) + 0.5) * params.voxel;
+    let fromEdge = select(min(place.y, DOMAIN.x - place.x), place.y, has_breakers()) - CUT;
+    if (fromEdge < 0.15 && abs(place.z - SEA_LEVEL) < 0.24) {
+      let formula = 0.36 + (sea_surface(place.xy) - place.z) / 0.08;
+      // Near the edge the particles are held to the formula (g2p.wgsl). The gentle fall of its density turns what is left of a
+      // difference in height into a slope instead of a step.
+      density = clamp(mix(formula, density, smooth_ramp(0.0, 0.145, fromEdge)), 0.0, 1.0);
+    } else if (fromEdge < 0.17 && place.z <= SEA_LEVEL - 0.24) {
+      density = 1.0;
+    }
   }
   surfaceDensity[index] = density;
 }

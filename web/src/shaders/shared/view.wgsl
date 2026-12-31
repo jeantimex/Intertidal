@@ -11,6 +11,9 @@
 // Fixed when the pipelines are built, so the inlet skips the close-up shading.
 override COVE: bool = false;
 
+/// Set for the sprites of the miniature, a block cut out of the world.
+override BLOCK: bool = false;
+
 struct View {
   // ---- Camera ----
 
@@ -78,6 +81,8 @@ struct View {
 
   /// Unit vector towards the sun.
   sunDirection: vec3f,
+  /// 1 when the lights in the room around the miniature are off, 0 when they are on.
+  night: f32,
   /// Colour and strength of direct sunlight.
   sunColor: vec3f,
   /// Light of the sky, relative to the default.
@@ -219,4 +224,10 @@ fn safe_inverse(d: vec3f) -> vec3f {
 /// Brightness of a plain grey surface, for the clay view: a little light from above and a lamp from the side.
 fn clay_light(n: vec3f) -> f32 {
   return 0.50 + 0.22 * n.z + 0.62 * max(dot(n, normalize(vec3f(-0.55, -0.25, 0.80))), 0.0);
+}
+
+/// Whether a point has left the block of the miniature, on the right (WATER_RIGHT in plot.wgsl) or below. The solver box is a
+/// little wider, and what has run off the edge would lie on the table. Only sprites of the miniature are tested.
+fn is_off_block(p: vec3f) -> bool {
+  return BLOCK && (p.x > 2.018 || p.z < 0.02);
 }

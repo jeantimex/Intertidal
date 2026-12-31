@@ -19,10 +19,11 @@
 
 import type { Camera } from './camera';
 import type { Draw, Gpu, Resources } from '../core/gpu';
-import { foamCopies, MAX_MIST, OpenSea, type Sim } from '../sim/sim';
+import { foamCopies, MAX_MIST, OpenSea, rockBox, seaFiles, type Sim } from '../sim/sim';
 import { lightBlock, lookBlock, settings } from '../settings';
 import type { Scene } from '../scene';
 import { RockVolume } from './rock';
+import { loadRoom } from './room/room';
 
 /** The views, in the order of their numbers. The shaders use the same numbers. */
 export const MODES = ['Beauty', 'Clay', 'Particles', 'Wetness', 'Mesh'] as const;
@@ -121,6 +122,8 @@ export class Renderer {
 
   private pipelines!: Record<string, Draw>;
   private targets: Record<string, Target> = {};
+  /** Light and table of the room around the miniature. Empty for scenes under the open sky. */
+  private room: Resources = {};
   private readonly viewUniform: GPUBuffer;
   private readonly postUniform: GPUBuffer;
 
@@ -150,12 +153,14 @@ export class Renderer {
   constructor(
     private readonly gpu: Gpu,
     format: GPUTextureFormat,
-    private readonly terrain: Scene['terrain'],
+    private readonly scene: Scene,
   ) {
     // Shaders compile in the order in which they are asked for, and the rock is needed first.
-    this.rock = new RockVolume(gpu, terrain);
-    this.compiled = Renderer.compile(gpu, format, terrain).then((pipelines) => {
-      this.pipelines = pipelines;
+    this.rock = new RockVolume(gpu, scene);
+    const pipelines = Renderer.compile(gpu, format, scene);
+    const room = scene.isBlock ? loadRoom(gpu) : {};
+    this.compiled = Promise.all([pipelines, room]).then((results) => {
+      [this.pipelines, this.room] = results;
     });
     this.viewUniform = gpu.uniform('view', VIEW_BYTES);
     this.postUniform = gpu.uniform('post', POST_BYTES);
@@ -169,24 +174,28 @@ export class Renderer {
   }
 
   /** Pipelines for rock and water, which the first picture needs. */
-  private static compile(
-    gpu: Gpu,
-    screenFormat: GPUTextureFormat,
-    terrain: Scene['terrain'],
-  ): Promise<Record<string, Draw>> {
-    const constants = { COVE: Number(terrain === 'cove') };
-    const rock = ['rockbox', 'rockfield', 'pebbles', 'mineral'];
-    const water = [...BASE_FILES, 'grid', 'waves', ...rock, 'water'];
+  private static compile(gpu: Gpu, screenFormat: GPUTextureFormat, scene: Scene): Promise<Record<string, Draw>> {
+    const constants = { COVE: Number(!!scene.isCloseUp) };
+    const rock = [rockBox(scene), ...scene.ground, 'rockfield', 'pebbles', 'mineral'];
+    const water = [...BASE_FILES, 'grid', ...seaFiles(scene), ...rock, 'water'];
     const views = ['capshape', 'caplight', 'capwire', 'beauty', 'clay', 'particles', 'wetness', 'wireframe', 'mesh'];
 
     return collect({
       // Takes longest, so it goes first.
-      shade: gpu.render([...water, 'focus', 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR), {
-        constants,
-      }),
-      rock: gpu.render([...BASE_FILES, ...rock, 'terrain', 'rock'], into(HDR, HDR, HDR, DISTANCE), { constants }),
+      shade: gpu.render(
+        [...water, 'focus', 'ripples', 'surf', 'waterlook', ...views, 'seathreads', 'shade'],
+        into(HDR),
+        {
+          constants,
+        },
+      ),
+      rock: gpu.render(
+        [...BASE_FILES, ...rock, scene.isBlock ? 'table' : 'notable', 'terrain', 'rock'],
+        into(HDR, HDR, HDR, DISTANCE),
+        { constants },
+      ),
       water: gpu.render([...water, 'waterg'], into(HDR, DISTANCE), { constants }),
-      ...(terrain === 'cove'
+      ...(scene.isCloseUp
         ? {
             lightField: gpu.render([...water, 'lightfield'], into(HDR), {
               constants: { WIDTH: LIGHT_FIELD[0], HEIGHT: LIGHT_FIELD[1] },
@@ -207,7 +216,9 @@ export class Renderer {
             ),
           }
         : {}),
-      post: gpu.render(['post'], into(screenFormat), { constants }),
+      post: gpu.render(['post'], into(screenFormat), {
+        constants: { ...constants, SHARPNESS: scene.isBlock ? 0.55 : 0 },
+      }),
     });
   }
 
@@ -235,11 +246,17 @@ export class Renderer {
 
     const whitewater = [...BASE_FILES, 'records'];
     const bubbles = [...whitewater, 'grid', 'domesize', 'calmheight', 'pitsize'];
-    const constants = { COVE: Number(this.terrain === 'cove') };
+    const constants = { COVE: Number(!!this.scene.isCloseUp), BLOCK: Number(!!this.scene.isBlock) };
     const sprite = { vs: 'vs', fs: 'fs', strip: true, vertexConstants: constants };
+    // Fine threads need finer specks.
+    const soft = { SOFT: this.scene.hasThreads ? 1.7 : 2.6 };
 
     const pipelines = await collect({
-      foam: gpu.render([...bubbles, 'pores', 'foam'], [{ format: HDR, blend: addKeepHighest }], sprite),
+      foam: gpu.render([...bubbles, 'pores', 'foam'], [{ format: HDR, blend: addKeepHighest }], {
+        ...sprite,
+        constants: soft,
+        vertexConstants: { ...constants, ...soft },
+      }),
       domes: gpu.render([...whitewater, 'grid', 'pitsize', 'capshape', 'calmheight', 'pits'], into(HDR), {
         ...sprite,
         depth: true,
@@ -312,7 +329,7 @@ export class Renderer {
       create(`foamWide${i}`, 'r16float', 4);
       create(`bloom${i}`, HDR, 4);
     }
-    if (this.terrain === 'cove') {
+    if (this.scene.isCloseUp) {
       create('lightField', HDR, LIGHT_FIELD);
       create(
         'caustics',
@@ -485,6 +502,7 @@ export class Renderer {
 
     const common: Resources = {
       ...sim.resources,
+      ...this.room,
       view: this.viewUniform,
       linearSampler: this.linearSampler,
       rockTexture: this.rock.view,

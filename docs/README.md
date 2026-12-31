@@ -1,6 +1,6 @@
 # Intertidal documentation
 
-[Project home](../README.md) · [Open Inlet](https://jeantimex.github.io/Intertidal/) · [Open Cove](https://jeantimex.github.io/Intertidal/?scene=cove)
+[Project home](../README.md) · [Open Inlet](https://jeantimex.github.io/Intertidal/) · [Open Cove](https://jeantimex.github.io/Intertidal/?scene=cove) · [Open Lighthouse](https://jeantimex.github.io/Intertidal/?scene=lighthouse)
 
 Start with the [controls and development guide](../web/README.md) to run the demo, change the solver or capture frames. The chapters below follow a wave from the solver to the screen. Each chapter links to the relevant TypeScript and WGSL files.
 
@@ -16,6 +16,7 @@ Start with the [controls and development guide](../web/README.md) to run the dem
   - [5. Making waves](waves.md#5-making-waves)
 - **[Spray, foam and bubbles](whitewater.md)**
   - [6. Whitewater: spray, foam and bubbles](whitewater.md#6-whitewater-spray-foam-and-bubbles)
+  - [Lighthouse · Foam in threads, and how to tune it](lighthouse.md)
 - **[Rendering the water and foam](rendering.md)**
   - [7. From particles to a surface](rendering.md#7-from-particles-to-a-surface)
   - [8. Drawing the whitewater](rendering.md#8-drawing-the-whitewater)

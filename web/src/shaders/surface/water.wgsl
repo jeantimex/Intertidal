@@ -214,11 +214,29 @@ fn sea_height(p: vec2f) -> f32 {
   return h;
 }
 
+/// Slope of the short waves alone (dz/dx, dz/dy).
+fn chop_slope(p: vec2f) -> vec2f {
+  var slope = vec2f(0);
+  for (var i = 0; i < 12; i++) {
+    let wave = params.chopWaves[i].xy;
+    slope -= wave * (params.chopState[i].x * sin(dot(wave, p) + params.chopState[i].y));
+  }
+  return slope;
+}
+
 // Use the wave slope, not the submerged skirt, for reflections.
 fn sea_normal(p: vec2f) -> vec3f {
   let h = 0.004;
   let height = sea_surface(p);
-  return normalize(vec3f(height - sea_surface(p + vec2f(h, 0)), height - sea_surface(p + vec2f(0, h)), h));
+  var up = vec3f(height - sea_surface(p + vec2f(h, 0)), height - sea_surface(p + vec2f(0, h)), h);
+  if (DIORAMA) {
+    // Endless straight waves interlock into a visible weave on so wide a sea. Light them as if they were bent, except next
+    // to the simulated water.
+    let bend = 0.13 * smooth_ramp(WATER_FRONT, WATER_FRONT - 0.30, p.y);
+    let bent = p + bend * vec2f(noise(vec3f(p * 2.9, 2.3)), noise(vec3f(p * 2.9, 7.7)));
+    up -= vec3f(chop_slope(bent) - chop_slope(p), 0.0) * h;
+  }
+  return normalize(up);
 }
 
 /// Normal of the water surface at a point on it, pointing into the air.

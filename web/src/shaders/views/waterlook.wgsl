@@ -85,9 +85,11 @@ fn sun_glitter(p: vec3f, normal: vec3f, toEye: vec3f, surfaceDistance: f32) -> f
     let flash = pow(0.5 + 0.5 * sin(view.time * (3.0 + 5.0 * c) + 6.2832 * d), 6.0);
     let share = select(1.0 - fract(level), fract(level), i == 1);
     light +=
-      share * flash * (0.25 + 1.5 * a * b) * smooth_ramp(1.3, 0.3, gap) * smooth_ramp(0.0, 0.15, chance * 0.72 - c * d);
+      share * flash * (0.25 + 1.5 * a * b) * smooth_ramp(1.3, 0.3, gap) * smooth_ramp(0.0, 0.03, chance * 0.07 - c * d);
   }
-  return light * 7.0 + 0.09 * chance;
+  // Seen close up the ripples themselves can be seen to shine, and only a few flashes are left.
+  let far = select(1.0, mix(0.18, 1.0, smooth_ramp(0.7, 2.4, surfaceDistance)), DIORAMA);
+  return (light * 5.0 + 0.016 * chance) * far;
 }
 
 /// Colour of the water surface at a point.
@@ -295,6 +297,11 @@ fn shade_water(
         * smooth_ramp(0.43, 0.27, reflectedRay.z);
     colors[0] += view.skyLight * vec3f(0.68, 0.81, 0.94) * gap;
   }
+  // The rounded crest of a wave mirrors the pale beach at a flat angle. Ripples too small to draw break that image up and mix it
+  // with the sky.
+  if (DIORAMA && isRock[0]) {
+    colors[0] *= vec3f(0.26, 0.36, 0.48);
+  }
   let reflection = colors[0];
   // Light scattered back through the thin layer of water above the bed.
   // Keep a fold readable as it crosses from pale quartz onto darker stones.
@@ -367,7 +374,7 @@ fn shade_water(
           * 0.62
           * ggx(normal, toEye, view.sunDirection, 0.020 + 9.0 * view.pixelSize * surfaceDistance)
           * schlick(dot(normalize(toEye + view.sunDirection), toEye), 0.02)
-          * 0.23),
-        vec3f(8),
+          * select(0.23, 0.07, DIORAMA)),
+        vec3f(select(8.0, 1.5, DIORAMA)),
       );
 }

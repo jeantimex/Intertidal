@@ -8,14 +8,17 @@
  * foam in alpha. Single droplets are drawn on top afterwards. Numbers without an explanation were tuned by eye.
  */
 
-/// The threads of seathreads.wgsl as they are drawn: grainy and with frayed edges, like those made of particles.
+/// The threads of seathreads.wgsl as they are drawn: thin at the edges, and lacy with small holes where they are wide.
 fn open_threads(position: vec2f) -> f32 {
   let net = sea_threads(position);
-  if (net <= 0.0) {
+  if (net <= 0.02) {
     return 0.0;
   }
-  let fray = 0.45 * noise(vec3f(position, 1.0) * 120.0) + 0.60 * noise(vec3f(position, 3.0) * 330.0);
-  return 0.92 * smooth_ramp(0.35, 1.05, net + fray) * smooth_ramp(0.0, 0.6, 1.0 - params.calm);
+  let bent = position + 0.004 * vec2f(noise(vec3f(position, 5.0) * 90.0), noise(vec3f(position, 9.0) * 90.0));
+  let holes = smooth_ramp(0.10, 0.42, border_gap(bent * 75.0, 37).x);
+  let grain = 0.40 * noise(vec3f(position, 1.0) * 130.0) + 0.55 * noise(vec3f(position, 3.0) * 330.0);
+  let foam = smooth_ramp(0.30, 1.25, net + grain - 0.38 * holes);
+  return 0.95 * foam * smooth_ramp(0.0, 0.6, 1.0 - params.calm);
 }
 
 /// Builds the `Surf` for one pixel and lets the view in charge turn it into a colour.

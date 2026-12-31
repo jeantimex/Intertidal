@@ -42,18 +42,19 @@ const WOOD = 7.0;
 const CANVAS = 8.0;
 
 /// Things left on the beach: a rowing boat and two parasols. A box around all of them.
-const BEACH_MIN = vec3f(1.33, 1.44, 0.40);
+const BEACH_MIN = vec3f(1.33, 1.56, 0.40);
 const BEACH_MAX = vec3f(1.90, 1.73, 0.64);
 
-/// Middle of the boat at the height of its rim, and the direction of its bow.
-const BOAT = vec3f(1.45, 1.545, 0.512);
+/// Middle of the boat at the height of its rim, 3 cm above the sand so that the keel sinks in a little, and the direction of its
+/// bow. The heights here and below follow `sand_height` in sandbar.wgsl: change them when the beach changes.
+const BOAT = vec3f(1.44, 1.655, 0.501);
 
 /// Its size relative to the numbers below.
 const BOAT_SCALE = 1.4;
 const BOAT_BOW = vec2f(0.97, -0.243);
 
-/// Foot of each parasol.
-const PARASOLS = array(vec3f(1.64, 1.60, 0.500), vec3f(1.780, 1.545, 0.490));
+/// Foot of each parasol, on the sand.
+const PARASOLS = array(vec3f(1.63, 1.665, 0.470), vec3f(1.800, 1.640, 0.465));
 
 /// Height of a parasol and radius of the ball that its canvas is part of.
 const PARASOL_HEIGHT = 0.083;

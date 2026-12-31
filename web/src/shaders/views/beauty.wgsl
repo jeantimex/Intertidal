@@ -24,7 +24,7 @@ fn foam_tint(thickness: f32) -> vec3f {
 /// next to no colour. What varies is the light: warm on slopes that face the sun, dim and bluish on the others.
 fn foam_light(normal: vec3f, sunVisibility: f32) -> vec3f {
   return
-    ambient_light(normal) * 0.70 + view.sunColor * (max(dot(normal, view.sunDirection) * 1.0 + 0.02, 0.0)
+    fill_light(normal) * 0.70 + view.sunColor * (max(dot(normal, view.sunDirection) * 1.0 + 0.02, 0.0)
       * 0.30
       * sunVisibility);
 }
@@ -32,7 +32,7 @@ fn foam_light(normal: vec3f, sunVisibility: f32) -> vec3f {
 /// The same for threads of fine foam. Light spreads inside, so they are bright on all sides.
 fn light_on_threads(normal: vec3f, sunVisibility: f32) -> vec3f {
   return
-    ambient_light(normal) * 0.80 + view.sunColor * ((0.16 + 0.34 * max(
+    fill_light(normal) * 0.80 + view.sunColor * ((0.16 + 0.34 * max(
       dot(normal, view.sunDirection),
       0.0,
     )) * sunVisibility);
@@ -78,27 +78,33 @@ fn packed_foam(s: Surf, water: vec3f, film: vec3f, white: vec3f) -> vec3f {
   return mix(bed, cap, s.dome);
 }
 
-/// The floor under a block cut out of the world: a dark mirror, in which only the block itself shows.
-fn mirror_floor(direction: vec3f, empty: vec3f) -> vec3f {
-  if (direction.z > -0.001) {
+/// The table under the miniature, `empty`, with the faint mirror image of the block in its varnish.
+fn mirror_table(direction: vec3f, empty: vec3f) -> vec3f {
+  let distance = table_hit(view.eye, direction);
+  if (distance > 1e3) {
     return empty;
   }
-  let origin = view.eye - direction * (view.eye.z / direction.z);
+  let origin = view.eye + direction * distance;
+  if (origin.z < -0.001) {
+    return empty;
+  }
   let up = vec3f(direction.xy, -direction.z);
   let rock = rock_hit_coarse(origin, up, 0.0, 6.0);
   let water = water_march(origin, up, 0.0, rock, 1.0);
-  if (min(rock, water) >= 6.0) {
+  let nearest = min(rock, water);
+  if (nearest >= 6.0) {
     return empty;
   }
 
   // Water glows with the light scattered in it. Rock seen from below lies in its own shadow.
-  var color = view.scatter / view.absorb * 0.16;
+  var color = view.scatter / view.absorb * 0.30;
   if (rock <= water) {
-    color = rock_color_coarse(origin + up * rock) * 0.10;
+    color = rock_color_coarse(origin + up * rock) * 0.45;
   }
-  // The mirror image fades with depth.
-  let height = up.z * min(rock, water);
-  return mix(color, empty, smooth_ramp(0.05, 0.75, height));
+  // The varnish is not smooth: the higher something stands, the more its image is blurred, until it is gone. What the block hides
+  // of the room is missing from the mirror image.
+  let share = schlick(up.z, 0.04) * smooth_ramp(0.85, 0.0, up.z * nearest);
+  return max(empty + (color - vec3f(0.36, 0.32, 0.28) * view.skyLight) * share * 0.8, empty * 0.4);
 }
 
 /// Colour of a pixel in the Beauty view, built up from back to front: water or rock, fine foam, bubbles, haze.
@@ -153,7 +159,7 @@ fn view_beauty(s: Surf) -> vec3f {
     }
     color = mix(dry, wet.rgb, wetness);
     if (DIORAMA && !s.isNear) {
-      color = mirror_floor(s.rayDirection, dry);
+      color = mirror_table(s.rayDirection, dry);
     }
   }
 

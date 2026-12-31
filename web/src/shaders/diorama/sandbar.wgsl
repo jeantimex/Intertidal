@@ -33,6 +33,28 @@ fn stone_albedo(p: vec3f, basalt: vec3f) -> vec3f {
   let seam = abs(noise(p * vec3f(15, 15, 32) + 1.5 * noise(p * 9.0)));
   let grains = 1.0 + 0.45 * noise(p * 150.0) + 0.35 * noise(p * 310.0);
   let detail = mix(0.42, 1.0, smooth_ramp(0.0, 0.085, seam)) * grains;
-  let lichen = 0.40 * smooth_ramp(0.50, 0.66, p.z) * smooth_ramp(0.02, 0.35, noise(p * 13.0 + 7.0));
+  let lichen = 0.30 * smooth_ramp(0.50, 0.66, p.z) * smooth_ramp(0.02, 0.35, noise(p * 13.0 + 7.0));
   return mix(sand, vec3f(0.155, 0.150, 0.060) * (0.5 + 0.6 * brightness), lichen) * (1.35 * detail);
+}
+
+/// Plants on the rock. rgb: their colour; a: how much of the rock they cover. `up` is 1 where the rock lies flat and -1 under an
+/// overhang, `hollow` 1 deep in a crack.
+fn moss_cover(p: vec3f, up: f32, hollow: f32) -> vec4f {
+  let patches = noise(p * 5.5 + 3.0) + 0.55 * noise(p * 14.0 + 11.0) + 0.30 * noise(p * 41.0);
+  let tufts = noise(p * 230.0) + 0.7 * noise(p * 520.0);
+
+  // Cushions of moss on ledges and in cracks, out of reach of the waves. More of it on the high ground.
+  let dry = smooth_ramp(0.44, 0.58, p.z + 0.05 * patches);
+  let grows = 1.25 * patches + 0.70 * up + 0.80 * hollow + 0.14 * tufts - 0.44;
+  let moss = smooth_ramp(0.0, 0.42, grows) * dry;
+  let young = smooth_ramp(-0.4, 0.6, noise(p * 9.0 + 31.0) + 0.5 * tufts);
+  let mossColor = mix(vec3f(0.022, 0.034, 0.010), vec3f(0.076, 0.088, 0.024), young) * (1.0 + 0.45 * tufts);
+
+  // A belt of dark green weed around the waterline.
+  let belt = smooth_ramp(0.31, 0.35, p.z) * smooth_ramp(0.50, 0.42, p.z + 0.07 * patches);
+  let strands = noise(p * vec3f(150, 150, 28)) + 0.6 * noise(p * vec3f(330, 330, 70));
+  let weed = belt * smooth_ramp(-0.50, 0.15, patches + 0.40 * strands);
+  let weedColor = mix(vec3f(0.018, 0.034, 0.010), vec3f(0.068, 0.092, 0.022), smooth_ramp(-0.5, 0.6, strands));
+
+  return vec4f(mix(mossColor, weedColor, weed / max(weed + moss, 1e-3)), 0.92 * max(moss, 0.85 * weed));
 }

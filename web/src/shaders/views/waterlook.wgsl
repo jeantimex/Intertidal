@@ -283,7 +283,7 @@ fn shade_water(
     if (isRock[i]) {
       colors[i] = rock_color_coarse(seen[i]) * select(vec3f(1), mix(vec3f(1), focus, 0.65), i == 1);
     } else if (isSky[i]) {
-      colors[i] = sky_color(seen[i]);
+      colors[i] = surroundings(seen[i]);
     }
   }
   if (COVE) {

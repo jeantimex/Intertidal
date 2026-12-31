@@ -25,3 +25,8 @@ fn stone_albedo(p: vec3f, basalt: vec3f) -> vec3f {
   let weed = smooth_ramp(0.41, 0.34, p.z + 0.05 * tone);
   return mix(0.75 * granite + 0.8 * basalt, vec3f(0.060, 0.058, 0.036), 0.55 * weed);
 }
+
+/// Nothing grows on this rock. See sandbar.wgsl.
+fn moss_cover(p: vec3f, up: f32, hollow: f32) -> vec4f {
+  return vec4f(0);
+}

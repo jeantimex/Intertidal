@@ -179,9 +179,13 @@ fn rock_color_coarse(p: vec3f) -> vec3f {
 
   // The same mask as `rough_mask` in terrain.wgsl, with one octave less.
   let roughness = smooth_ramp(-0.12, 0.16, fbm(p * vec3f(3.2, 4.6, 6.0) + vec3f(7, 1, 3), 3));
-  let albedo = rock_albedo(p, roughness) * (0.75 + 0.35 * noise(p * 95.0));
+  var albedo = rock_albedo(p, roughness) * (0.75 + 0.35 * noise(p * 95.0));
+  if (DIORAMA) {
+    let moss = moss_cover(p, normal.z, 0.2);
+    albedo = mix(albedo, moss.rgb, moss.a * (1.0 - sand_share(p)));
+  }
 
   // Light from the sky plus diffuse sunlight.
   return
-    albedo * 0.75 * (ambient_light(normal) * 0.55 + view.sunColor * (max(dot(normal, view.sunDirection), 0.0) * 0.25));
+    albedo * 0.75 * (fill_light(normal) * 0.55 + view.sunColor * (max(dot(normal, view.sunDirection), 0.0) * 0.25));
 }

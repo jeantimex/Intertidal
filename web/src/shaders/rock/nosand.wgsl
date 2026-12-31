@@ -17,3 +17,8 @@ fn sand_albedo(p: vec3f) -> vec3f {
 fn stone_albedo(p: vec3f, basalt: vec3f) -> vec3f {
   return basalt;
 }
+
+/// Nothing grows on this rock. See sandbar.wgsl.
+fn moss_cover(p: vec3f, up: f32, hollow: f32) -> vec4f {
+  return vec4f(0);
+}

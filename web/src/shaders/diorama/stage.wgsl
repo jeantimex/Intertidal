@@ -1,5 +1,6 @@
 /*
- * What only the miniature draws: the lighthouse with its cottage, the plain backdrop and the turning light.
+ * What only the miniature draws: the lighthouse with its cottage, the things on the beach, the table it stands on, the light of the
+ * room, and the turning lamp.
  *
  * The buildings are not part of the baked rock, whose voxels are far too coarse for a railing. They are a formula for
  * the distance to the nearest wall, which rays follow step by step. Scenes without buildings use openstage.wgsl, which
@@ -40,6 +41,105 @@ const STONE = 5.0;
 const HULL = 6.0;
 const WOOD = 7.0;
 const CANVAS = 8.0;
+const VARNISH = 9.0;
+
+// ---- The room -------------------------------------------------------------------------------------------------------
+
+/// Light of the room by direction, with blurred copies for rough surfaces (room.ts). Its average is 1.
+@group(1) @binding(6) var roomTexture: texture_2d<f32>;
+@group(1) @binding(7) var roomSampler: sampler;
+
+/// How bright the room is next to the sun.
+const ROOM_LIGHT = 0.46;
+/// Where the window is in the picture, in radians. The room is turned so that the window lies on the side of the sun.
+const WINDOW = 0.83;
+
+/// The table: its middle and half its size seen from above, how round its corners are and how thick it is. Its top is at 0.
+const TABLE_CENTER = vec2f(1.0, 0.25);
+const TABLE_HALF = vec2f(5.4, 3.9);
+const TABLE_CORNER = 0.35;
+const TABLE_THICK = 0.22;
+
+/// Angle of a direction around the vertical, in the picture of the room.
+fn room_angle(d: vec2f) -> f32 {
+  return atan2(d.x, d.y) - atan2(view.sunDirection.x, view.sunDirection.y) + WINDOW;
+}
+
+/// What a surface of some roughness, 0 to 1, reflects of the room when it mirrors the direction d.
+fn room_light(d: vec3f, roughness: f32) -> vec3f {
+  let place = vec2f(room_angle(d.xy + 1e-6) / 6.2832 + 0.5, clamp(acos(clamp(d.z, -1.0, 1.0)) / 3.1416, 0.01, 0.99));
+  return textureSampleLevel(roomTexture, roomSampler, place, 7.0 * roughness).rgb * ROOM_LIGHT * view.skyLight;
+}
+
+/// What water mirrors in direction d. The window is dimmed, or every ripple would flash.
+fn surroundings(d: vec3f) -> vec3f {
+  return min(room_light(d, 0.36), vec3f(1.6));
+}
+
+/// Light that reaches a surface with normal n from the whole room, without the sun: the picture of the room averaged over half a
+/// sphere, for six directions, and blended between them. Half of its yellow tint is taken out, as a camera would do.
+fn fill_light(n: vec3f) -> vec3f {
+  let angle = room_angle(n.xy + 1e-6);
+  let d = vec3f(vec2f(sin(angle), cos(angle)) * length(n.xy), n.z);
+  let share = d * d;
+  return
+    (share.x * select(vec3f(0.53, 0.47, 0.41), vec3f(1.93, 1.90, 1.92), d.x > 0.0)
+      + share.y * select(vec3f(0.76, 0.69, 0.61), vec3f(1.24, 1.23, 1.27), d.y > 0.0)
+      + share.z * select(vec3f(0.42, 0.36, 0.30), vec3f(0.98, 0.91, 0.87), d.z > 0.0))
+      * ROOM_LIGHT
+      * view.skyLight;
+}
+
+/// Light coming from a surface towards the viewer v, by the usual rules of physically based shading: part of it is scattered
+/// and takes on the colour, part is mirrored, more at a flat angle, and blurred by the roughness. Metal only mirrors.
+/// sun: share of the sun that gets here. open: share of the room that is not hidden.
+fn lit_surface(n: vec3f, v: vec3f, albedo: vec3f, roughness: f32, metal: f32, sun: vec3f, open: f32) -> vec3f {
+  let facing = max(dot(n, v), 0.02);
+  let base = mix(vec3f(0.04), albedo, metal);
+  let grazing = pow(1.0 - facing, 5.0);
+  // Rough surfaces hide their grazing reflection from themselves.
+  let mirrored = base + (max(vec3f(1.0 - roughness), base) - base) * grazing;
+  let halfway = pow(1.0 - max(dot(v, normalize(v + view.sunDirection)), 0.0), 5.0);
+  let glint = (base + (1.0 - base) * halfway) * ggx(n, v, view.sunDirection, max(roughness * roughness, 0.03));
+
+  let sunlight = view.sunColor * sun;
+  let scattered =
+    albedo * (1.0 - metal) * 0.52 * (fill_light(n) * open + sunlight * max(dot(n, view.sunDirection), 0.0));
+  return
+    scattered
+      + min(sunlight * glint * 1.6, vec3f(9))
+      + mirrored * min(room_light(reflect(-v, n), roughness), vec3f(1.8)) * open;
+}
+
+/// How far a point lies outside the edge of the table, seen from above. Negative on the table.
+fn table_edge(p: vec2f) -> f32 {
+  let q = abs(p - TABLE_CENTER) - TABLE_HALF + TABLE_CORNER;
+  return length(max(q, vec2f(0))) + min(max(q.x, q.y), 0.0) - TABLE_CORNER;
+}
+
+/// Distance at which a ray meets the table, or 1e4.
+fn table_hit(origin: vec3f, direction: vec3f) -> f32 {
+  if (direction.z > -1e-3) {
+    return 1e4;
+  }
+  let top = -origin.z / direction.z;
+  if (table_edge(origin.xy + direction.xy * top) < 0.0) {
+    return top;
+  }
+  // Past the edge of the top: walk down along the rim.
+  var t = top;
+  let end = top - TABLE_THICK / direction.z;
+  for (var i = 0; i < 24 && t < end; i++) {
+    let gap = table_edge(origin.xy + direction.xy * t);
+    if (gap < 0.002) {
+      return t;
+    }
+    t += gap / max(length(direction.xy), 0.05);
+  }
+  return 1e4;
+}
+
+// ---- Buildings and things on the beach ------------------------------------------------------------------------------
 
 /// Things left on the beach: a rowing boat and two parasols. A box around all of them.
 const BEACH_MIN = vec3f(1.33, 1.56, 0.40);
@@ -47,7 +147,7 @@ const BEACH_MAX = vec3f(1.90, 1.73, 0.64);
 
 /// Middle of the boat at the height of its rim, 3 cm above the sand so that the keel sinks in a little, and the direction of its
 /// bow. The heights here and below follow `sand_height` in sandbar.wgsl: change them when the beach changes.
-const BOAT = vec3f(1.44, 1.655, 0.501);
+const BOAT = vec3f(1.44, 1.655, 0.498);
 
 /// Its size relative to the numbers below.
 const BOAT_SCALE = 1.4;
@@ -90,41 +190,102 @@ fn boat_place(p: vec3f) -> vec3f {
   return vec3f(along.x, along.y * 0.97 + along.z * 0.24, along.z * 0.97 - along.y * 0.24);
 }
 
-/// Distance to an ellipsoid around the origin, roughly.
-fn ellipsoid(p: vec3f, radii: vec3f) -> f32 {
-  let near = length(p / radii);
-  return near * (near - 1.0) / max(length(p / (radii * radii)), 1e-4);
+/// The hull of the boat at a point in its frame. x: distance to its outer skin; y: which plank, 0 at the rim to 5 at the keel;
+/// z: height above the rim, which rises towards the bow.
+fn hull(b: vec3f) -> vec3f {
+  let x = clamp(b.x, -0.0620, 0.0650);
+  let u = x / 0.066;
+  let bow = max(u, 0.0);
+  // Half its width: a broad stern and a pointed bow.
+  let wide = 0.0262 * (1.0 - select(0.26 * u * u, pow(bow, 2.6), u > 0.0)) + 0.0004;
+  let rim = 0.001 + 1.9 * x * x;
+  let deep = rim + 0.0235 - 0.022 * pow(bow, 6.0);
+
+  // The cross-section is a rounded box, an ellipse with a higher power.
+  let e = vec2f(abs(b.y) / wide, max(rim - b.z, 0.0) / deep);
+  let sum = pow(e, vec2f(2.4));
+  let size = pow(sum.x + sum.y + 1e-6, 1.0 / 2.4);
+  let slope = length(pow(e / size + 1e-4, vec2f(1.4)) / vec2f(wide, deep));
+  let plank = atan2(e.y, e.x) * (5.0 / 1.5708);
+  // Each plank laps over the one below it.
+  let skin = (size - 1.0) / slope - 0.0008 * fract(min(plank, 4.99));
+  let along = b.x - x;
+  return vec3f(select(skin, length(vec2f(max(skin, 0.0), along)), along != 0.0), plank, b.z - rim);
+}
+
+/// The rowing boat, in its own frame.
+fn rowing_boat(b: vec3f) -> vec2f {
+  let h = hull(b);
+  let stern = -(b.x + 0.0615);
+  let outside = max(h.x, stern);
+  let inside = max(h.x + 0.0026, stern + 0.0024);
+  var result = vec2f(max(max(outside, -inside), h.z), HULL);
+
+  // Ribs along the inside.
+  let rib = abs(b.x - round(b.x / 0.0115) * 0.0115) - 0.0008;
+  result = nearer(result, vec2f(max(max(rib, max(h.x + 0.0020, -h.x - 0.0040)), max(h.z + 0.0025, stern)), WOOD));
+
+  // Rail on top of the rim, and the keel below.
+  let rail = max(abs(max(h.x, stern) + 0.0008) - 0.0021, abs(h.z) - 0.0012);
+  result = nearer(result, vec2f(rail, VARNISH));
+  let keel = max(max(abs(b.y) - 0.0011, max(h.x - 0.0020, -h.x - 0.0010)), max(stern, h.z));
+  result = nearer(result, vec2f(keel, VARNISH));
+
+  // Three benches.
+  let nearest = b.x + 0.002 - clamp(round((b.x + 0.002) / 0.030), -1.0, 1.0) * 0.030;
+  let bench = max(max(abs(nearest) - 0.0046, abs(b.z + 0.0060) - 0.0010), h.x + 0.0018);
+  result = nearer(result, vec2f(bench, VARNISH));
+
+  // Two oars that lie across them.
+  let oar = vec3f(b.x, abs(b.y) - 0.0085 + 0.05 * b.x, b.z + 0.0037);
+  let shaft = length(vec3f(oar.x - clamp(oar.x, -0.044, 0.028), oar.yz)) - 0.0011;
+  let blade = box_distance(oar - vec3f(0.034, 0, 0), vec3f(0.0085, 0.0030, 0.0004)) - 0.0004;
+  return nearer(result, vec2f(min(shaft, blade), WOOD));
+}
+
+/// A parasol whose pole stands on the origin.
+fn parasol(p: vec3f) -> vec2f {
+  let r = length(p.xy);
+  let height = PARASOL_HEIGHT;
+  var result = vec2f(drum(r, p.z, 0.0016, -0.03, height), WOOD);
+  result = nearer(result, vec2f(drum(r, p.z, 0.0023, 0.0300, 0.0355), METAL));
+  result = nearer(result, vec2f(length(p - vec3f(0, 0, height + 0.0030)) - 0.0026, WOOD));
+
+  // Angle from the nearest of eight ribs, 1 half way to the next. Between them the canvas sags.
+  let around = atan2(p.y, p.x);
+  let fromRib = 2.0 * abs(fract(around / 0.7854) - 0.5);
+  let between = 1.0 - pow(1.0 - fromRib, 2.0);
+  let taut = min(r / 0.0519, 1.0);
+  let sag = 0.0042 * between * taut * taut;
+  let seam = 0.0004 * smooth_ramp(0.05, 0.0, fromRib * taut);
+  let edge = height - 0.0265;
+  let ball = length(p - vec3f(0, 0, height - PARASOL_BALL)) - PARASOL_BALL + sag;
+  result = nearer(result, vec2f(max(abs(ball) - 0.0005 - seam, edge - p.z) * 0.8, CANVAS));
+
+  // A scalloped strip hangs down from the edge.
+  let scallop = 0.0050 + 0.0024 * abs(sin(around * 12.0));
+  let strip = max(abs(r - 0.0517 + sag) - 0.0004, max(p.z - edge, edge - scallop - p.z));
+  result = nearer(result, vec2f(strip * 0.7, CANVAS));
+
+  // Thin rods from the pole hold the ribs up. Folding the angle draws all eight at once.
+  let turn = (round(around / 0.7854) * 0.7854) - around;
+  let q = vec3f(r * cos(turn), r * sin(turn), p.z);
+  let low = vec3f(0.0015, 0, height - 0.036);
+  let rod = vec3f(0.0310, 0, 0.0235);
+  let t = clamp(dot(q - low, rod) / dot(rod, rod), 0.0, 1.0);
+  return nearer(result, vec2f(length(q - low - rod * t) - 0.0006, METAL));
 }
 
 /// The same as `buildings`, for the things on the beach.
 fn beach_things(p: vec3f) -> vec2f {
-  // ---- Rowing boat: a hollow shell with three benches ----
+  var boat = rowing_boat(boat_place(p));
+  boat.x *= 0.62 * BOAT_SCALE;
 
-  let b = boat_place(p);
-  let shell = ellipsoid(b, vec3f(0.066, 0.0255, 0.026));
-  // The rim rises towards the ends.
-  let rim = (b.z - 0.001 - 2.6 * b.x * b.x) * 0.93;
-  var result = vec2f(max(max(shell, -shell - 0.0024), rim) * 0.8, HULL);
-  let nearestBench = b.x - clamp(round(b.x / 0.027), -1.0, 1.0) * 0.027;
-  let bench = max(max(abs(nearestBench) - 0.0045, abs(b.z + 0.007) - 0.0011), shell);
-  result = nearer(result, vec2f(bench * 0.8, WOOD));
-
-  result.x *= BOAT_SCALE;
-
-  // ---- Parasols, a little askew ----
-
-  for (var i = 0; i < 2; i++) {
-    var q = p - PARASOLS[i];
-    let lean = 0.16 * (1.0 - 2.0 * f32(i));
-    q = vec3f(q.x - lean * q.z, q.y, q.z);
-    let r = length(q.xy);
-    result = nearer(result, vec2f(drum(r, q.z, 0.0016, -0.03, PARASOL_HEIGHT + 0.003) * 0.95, WOOD));
-    // A slice of a thin ball, its edge pulled in between the ribs.
-    let ball = length(q - vec3f(0, 0, PARASOL_HEIGHT - PARASOL_BALL)) - PARASOL_BALL;
-    let edge = PARASOL_HEIGHT - 0.0265 - 0.0026 * abs(sin(4.0 * atan2(q.y, q.x))) - q.z;
-    result = nearer(result, vec2f(max(abs(ball) - 0.0007, edge) * 0.8, CANVAS));
-  }
-  return result;
+  // The parasols stand a little askew.
+  let second = p.x > 0.5 * (PARASOLS[0].x + PARASOLS[1].x);
+  var q = p - select(PARASOLS[0], PARASOLS[1], second);
+  q.x -= select(0.16, -0.16, second) * q.z;
+  return nearer(boat, parasol(q) * vec2f(0.92, 1.0));
 }
 
 /// Colour of the canvas: eight panels, every other one white.
@@ -221,13 +382,13 @@ fn box_shadow(p: vec3f, low: vec3f, high: vec3f) -> f32 {
   let range = ray_box(p, safe_inverse(view.sunDirection), low, high);
   var t = max(range.x, 0.003);
   var light = 1.0;
-  for (var i = 0; i < 48 && t < range.y; i++) {
+  for (var i = 0; i < 72 && t < range.y; i++) {
     let gap = buildings(p + view.sunDirection * t).x;
-    light = min(light, gap * 45.0 / t);
+    light = min(light, max(gap - 0.0004, 0.0) * 45.0 / t);
     if (light < 0.01) {
       return 0.0;
     }
-    t += clamp(gap * 0.9, 0.0015, 0.05);
+    t += clamp(gap * 0.9, 0.0007, 0.05);
   }
   return clamp(light, 0.0, 1.0);
 }
@@ -248,16 +409,27 @@ fn on_tower(p: vec3f) -> bool {
 fn tower_color(p: vec3f, direction: vec3f) -> vec3f {
   let q = p - TOWER_FOOT;
   let material = buildings(p).y;
+  let onBeach = p.x > 0.8;
 
-  // Normal: slope of the distance, from the corners of a tetrahedron.
-  let e = vec2f(1, -1) * 0.0004;
-  let normal =
-    normalize(
-      e.xyy * buildings(p + e.xyy).x
-        + e.yyx * buildings(p + e.yyx).x
-        + e.yxy * buildings(p + e.yxy).x
-        + e.xxx * buildings(p + e.xxx).x,
-    );
+  // Normal: slope of the distance, from the corners of a tetrahedron. Then a few steps outwards, to see how much of the room other
+  // parts hide. All in one loop, because the compiler copies `buildings` to every place that calls it.
+  let corners = array(vec3f(1, -1, -1), vec3f(-1, -1, 1), vec3f(-1, 1, -1), vec3f(1, 1, 1));
+  var normal = vec3f(0);
+  var hidden = 0.0;
+  for (var i = 0; i < 8; i++) {
+    if (i == 4) {
+      normal = normalize(normal);
+    }
+    let reach = 0.0012 * f32((i - 3) * (i - 3));
+    let gap = buildings(p + select(normal * reach, corners[i & 3] * 0.0003, i < 4)).x;
+    if (i < 4) {
+      normal += corners[i] * gap;
+    } else {
+      hidden += max(reach - gap * 1.3, 0.0) / reach;
+    }
+  }
+  let ground = select(1.0, clamp(rock_distance(p + normal * 0.02) / 0.02, 0.0, 1.0), onBeach);
+  let open = clamp(1.0 - 0.22 * hidden, 0.12, 1.0) * mix(0.45, 1.0, ground);
 
   // ---- What it is made of ----
 
@@ -266,7 +438,8 @@ fn tower_color(p: vec3f, direction: vec3f) -> vec3f {
   let dirt = 0.80 + 0.20 * smooth_ramp(0.1, 0.7, streaks) - 0.18 * smooth_ramp(0.035, 0.0, q.z);
   var albedo = vec3f(0.80, 0.77, 0.70) * dirt;
   var glow = vec3f(0);
-  var gloss = 0.0;
+  var roughness = 0.85;
+  var metal = 0.0;
 
   // Red bands on the tower, not on the cottage.
   let onTower = length(q.xy) < 0.062;
@@ -309,18 +482,24 @@ fn tower_color(p: vec3f, direction: vec3f) -> vec3f {
       albedo = select(vec3f(0.03), vec3f(0.10, 0.20, 0.21), isDoor);
       // Somebody is at home.
       glow = select(vec3f(1.5, 0.80, 0.28), vec3f(0), isDoor);
-      gloss = 0.5;
+      roughness = select(0.12, 0.45, isDoor);
     }
   }
   if (material == METAL) {
     albedo = select(vec3f(0.045, 0.045, 0.050), vec3f(0.34, 0.036, 0.024), q.z > TOWER_HEIGHT + 0.047);
-    gloss = 0.5;
+    roughness = 0.38;
+    if (onBeach) {
+      // Bare aluminium.
+      albedo = vec3f(0.62, 0.63, 0.65);
+      roughness = 0.35;
+      metal = 1.0;
+    }
   } else if (material == GLASS) {
     // The lamp fills the lantern with light, brightest in the middle.
     albedo = vec3f(0.05);
     let middle = 1.0 - smooth_ramp(0.0, 0.022, abs(p.z - LAMP.z));
     glow = mix(vec3f(1.6, 0.9, 0.35), vec3f(9.0, 6.6, 3.6), middle * max(dot(normal, -direction), 0.0));
-    gloss = 1.0;
+    roughness = 0.08;
   } else if (material == ROOF) {
     // Rows of slates.
     let slate = hash3(i32(floor(q.x * 260.0)), i32(floor(q.z * 420.0)), i32(sign(normal.y)));
@@ -329,35 +508,78 @@ fn tower_color(p: vec3f, direction: vec3f) -> vec3f {
     albedo = vec3f(0.30, 0.265, 0.215) * (0.8 + 0.4 * noise(p * 240.0));
   }
 
-  if (material == HULL) {
-    // White planks with a blue strake below the rim, bare wood inside.
+  if (onBeach) {
     let b = boat_place(p);
-    let inside = dot(normal, vec3f(0, 0, 1)) > 0.25 || ellipsoid(b, vec3f(0.066, 0.0255, 0.026)) < -0.0012;
-    let strake = b.z - 2.6 * b.x * b.x > -0.0065;
-    albedo = select(vec3f(0.74, 0.72, 0.66), vec3f(0.030, 0.165, 0.300), strake) * dirt;
-    albedo = select(albedo, vec3f(0.330, 0.195, 0.100), inside);
-  } else if (material == WOOD) {
-    albedo = vec3f(0.420, 0.270, 0.150);
-  } else if (material == CANVAS) {
-    albedo = canvas_color(p);
+    let onBoat = p.x < 0.5 * (BOAT.x + 0.092 + PARASOLS[0].x - 0.052);
+    // Relief finer than a pixel would only sparkle.
+    let fine = smooth_ramp(0.0016, 0.0005, view.pixelSize * distance(p, view.eye));
+
+    // Grain of wood: long streaks along the boat, or up the pole.
+    let grainPlace = select(p.xyz * vec3f(420, 420, 30), b * vec3f(28, 420, 420), onBoat);
+    let grain = noise(grainPlace) + 0.5 * noise(grainPlace * 2.3 + 5.0);
+    let wood = mix(vec3f(0.225, 0.120, 0.056), vec3f(0.430, 0.265, 0.140), smooth_ramp(-0.5, 0.5, grain));
+    var bump = 0.10 * grain * fine;
+
+    if (material == HULL) {
+      let h = hull(b);
+      if (h.x > -0.0011) {
+        // Oil paint on planks: a blue one at the top, white ones, and red lead against weed at the bottom.
+        let wear = noise(b * vec3f(90, 260, 260)) + 0.6 * noise(b * vec3f(300, 700, 700));
+        let plank = h.y + 0.05 * wear;
+        albedo = select(vec3f(0.74, 0.72, 0.65), vec3f(0.022, 0.115, 0.215), plank < 1.0);
+        albedo = select(albedo, vec3f(0.270, 0.052, 0.030), plank > 3.55);
+        roughness = 0.34 + 0.10 * wear;
+        // It has chipped along the laps of the planks and where the boat is dragged over the sand.
+        let lap = smooth_ramp(0.72, 1.0, fract(h.y));
+        let chipped = smooth_ramp(0.52, 0.66, wear * 0.8 + 0.26 * lap + 0.10 * h.y);
+        albedo = mix(albedo, wood * 0.75, chipped);
+        roughness = mix(roughness, 0.80, chipped);
+        // Dirt in the seams, dry sand further down.
+        albedo *= 1.0 - 0.45 * smooth_ramp(0.10, 0.0, fract(h.y)) * f32(h.y > 0.5);
+        let dust = smooth_ramp(3.0, 5.0, h.y + 1.6 * wear);
+        albedo = mix(albedo, vec3f(0.56, 0.50, 0.41), 0.45 * dust);
+        roughness = mix(roughness, 0.9, dust);
+      } else {
+        // Bare wood inside, darker and greyer at the bottom, where water collects.
+        albedo = wood * mix(0.85, 0.50, smooth_ramp(2.0, 4.5, h.y));
+        roughness = 0.72;
+      }
+    } else if (material == VARNISH) {
+      albedo = wood * vec3f(0.95, 0.78, 0.58);
+      roughness = 0.26 + 0.12 * abs(grain);
+      bump *= 0.4;
+    } else if (material == WOOD) {
+      albedo = wood * 1.15;
+      roughness = 0.58;
+    } else if (material == CANVAS) {
+      // Woven cotton: matt, faded a little by the sun, with a darker line of stitches along each seam.
+      let foot = select(PARASOLS[0], PARASOLS[1], p.x > 0.5 * (PARASOLS[0].x + PARASOLS[1].x));
+      let lean = select(0.16, -0.16, foot.x == PARASOLS[1].x) * (p.z - foot.z);
+      let offset = p.xy - foot.xy - vec2f(lean, 0.0);
+      let fromSeam = (0.5 - abs(fract(atan2(offset.y, offset.x) / 0.7854) - 0.5)) * 0.7854 * length(offset);
+      let faded = noise(p * 45.0) + 0.5 * noise(p * 140.0);
+      albedo = canvas_color(p) * (0.92 + 0.13 * faded) * mix(0.62, 1.0, smooth_ramp(0.0004, 0.0013, fromSeam));
+      roughness = 0.92;
+      let threads = noise(p * 900.0) + 0.7 * noise(p * vec3f(2400, 500, 2400)) + 0.7 * noise(p * vec3f(500, 2400, 900));
+      albedo *= 1.0 + 0.12 * threads * fine;
+      bump = 0.16 * threads * fine;
+    }
+
+    // Tilt the normal by the relief. A cheap stand-in for its slope: two more noises.
+    normal = normalize(normal + bump * vec3f(noise(p * 700.0), noise(p * 700.0 + 20.0), noise(p * 700.0 + 40.0)) * 1.6);
   }
 
   // ---- Light ----
 
-  let sunlight = max(dot(normal, view.sunDirection), 0.0) * rock_shadow(p + normal * 0.0025);
-  let open = 0.55 + 0.45 * smooth_ramp(0.0, 0.05, select(q.z, 0.04, p.x > 0.8));
-  let highlight = gloss * ggx(normal, -direction, view.sunDirection, 0.22) * 0.06;
-  return
-    albedo * 0.52 * (ambient_light(normal) * open + view.sunColor * sunlight)
-      + view.sunColor * (highlight * min(sunlight * 4.0, 1.0))
-      + glow;
-}
-
-/// The plain blue behind the block, a little lighter in the middle of the picture.
-fn stage_backdrop(direction: vec3f) -> vec3f {
-  let middle = max(dot(direction, view.forward), 0.0);
-  return
-    vec3f(0.0150, 0.0680, 0.1070) * (0.80 + 0.24 * smooth_ramp(0.95, 1.0, middle)) * mix(vec3f(1), view.skyLight, 0.7);
+  // Canvas is thin. Its shadow test starts past it, and the light that falls on the far side shines through.
+  let start = select(p + normal * 0.0025, p + view.sunDirection * 0.0055, material == CANVAS);
+  let sun = vec3f(rock_shadow(start));
+  var color = lit_surface(normal, -direction, albedo, roughness, metal, sun, open) + glow;
+  if (material == CANVAS) {
+    color += albedo * albedo * view.sunColor * sun * (0.34 * max(-dot(normal, view.sunDirection), 0.0));
+    color += albedo * albedo * fill_light(-normal) * 0.12;
+  }
+  return color;
 }
 
 /// Light of the turning lamp in the hazy air, along a ray from the eye up to `maxDistance`.

@@ -28,8 +28,16 @@ fn tower_color(p: vec3f, direction: vec3f) -> vec3f {
   return vec3f(0);
 }
 
-fn stage_backdrop(direction: vec3f) -> vec3f {
-  return backdrop(direction);
+fn table_hit(origin: vec3f, direction: vec3f) -> f32 {
+  return 1e4;
+}
+
+fn surroundings(d: vec3f) -> vec3f {
+  return sky_color(d);
+}
+
+fn fill_light(n: vec3f) -> vec3f {
+  return ambient_light(n);
 }
 
 fn lantern_beam(direction: vec3f, maxDistance: f32) -> vec3f {

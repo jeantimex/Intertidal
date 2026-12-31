@@ -401,16 +401,22 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     let sunVisibility = rock_shadow(p + coarseNormal * 0.010) * clamp(reliefShadow, 0.0, 1.0);
 
     // Dry rock: diffuse light of sky and sun, plus a faint, broad highlight.
-    let albedo = rock_albedo(p, roughness) * (1.0 + 0.3 * noise(p * 800.0));
+    var albedo = rock_albedo(p, roughness) * (1.0 + 0.3 * noise(p * 800.0));
+    var bare = 1.0;
+    if (DIORAMA) {
+      let moss = moss_cover(p, coarseNormal.z, 1.0 - occlusion) * vec4f(1, 1, 1, 1.0 - sand);
+      albedo = mix(albedo, moss.rgb, moss.a);
+      bare = 1.0 - moss.a;
+    }
     let diffuseLight =
-      ambient_light(grainNormal) * occlusion + view.sunColor * (max(
+      fill_light(grainNormal) * occlusion + view.sunColor * (max(
         dot(grainNormal, view.sunDirection),
         0.0,
       ) * sunVisibility);
     dry =
       albedo * 0.52 * diffuseLight + view.sunColor * (sunVisibility
         * ggx(grainNormal, toEye, view.sunDirection, 0.55)
-        * 0.035);
+        * (0.035 * bare));
 
     // Wet rock is darker, because light trapped in the water film meets the rock more than once. The film itself
     // reflects the sky. Schlick's formula gives how much; 0.022 is close to the reflectance of water seen straight
@@ -418,7 +424,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     let filmNormal = normalize(normal * 0.2 + grainNormal * 0.8);
     let reflected = reflect(rayDirection, filmNormal);
     wet =
-      albedo * mix(0.22, 0.36, sand) * diffuseLight + sky_color(reflected) * (schlick(dot(filmNormal, toEye), 0.022)
+      albedo * mix(0.22, 0.36, sand) * diffuseLight + surroundings(reflected) * (schlick(dot(filmNormal, toEye), 0.022)
         * occlusion
         * smooth_ramp(-0.25, 0.35, dot(reflected, normal))
         * 0.6);
@@ -495,7 +501,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     clayShade = select(mix(0.165, 0.085, roughness), 0.24, isBuilding) * occlusion * clay_light(clayNormal);
   } else {
     // No rock here: the sky and the haze at the horizon.
-    dry = stage_backdrop(rayDirection);
+    dry = stage_backdrop(rayDirection, fragCoord.xy + view.jitter);
     wet = dry;
   }
 

@@ -23,6 +23,7 @@ import { foamCopies, MAX_MIST, OpenSea, seaFiles, type Sim } from '../sim/sim';
 import { lightBlock, lookBlock, settings } from '../settings';
 import type { Scene } from '../scene';
 import { RockVolume } from './rock';
+import { loadRoom } from './room/room';
 
 /** The views, in the order of their numbers. The shaders use the same numbers. */
 export const MODES = ['Beauty', 'Clay', 'Particles', 'Wetness', 'Mesh'] as const;
@@ -121,6 +122,8 @@ export class Renderer {
 
   private pipelines!: Record<string, Draw>;
   private targets: Record<string, Target> = {};
+  /** Light and table of the room around the miniature. Empty for scenes under the open sky. */
+  private room: Resources = {};
   private readonly viewUniform: GPUBuffer;
   private readonly postUniform: GPUBuffer;
 
@@ -154,8 +157,10 @@ export class Renderer {
   ) {
     // Shaders compile in the order in which they are asked for, and the rock is needed first.
     this.rock = new RockVolume(gpu, terrain);
-    this.compiled = Renderer.compile(gpu, format, terrain).then((pipelines) => {
-      this.pipelines = pipelines;
+    const pipelines = Renderer.compile(gpu, format, terrain);
+    const room = terrain === 'headland' ? loadRoom(gpu) : {};
+    this.compiled = Promise.all([pipelines, room]).then((results) => {
+      [this.pipelines, this.room] = results;
     });
     this.viewUniform = gpu.uniform('view', VIEW_BYTES);
     this.postUniform = gpu.uniform('post', POST_BYTES);
@@ -196,7 +201,11 @@ export class Renderer {
           constants,
         },
       ),
-      rock: gpu.render([...BASE_FILES, ...rock, 'terrain', 'rock'], into(HDR, HDR, HDR, DISTANCE), { constants }),
+      rock: gpu.render(
+        [...BASE_FILES, ...rock, terrain === 'headland' ? 'table' : 'notable', 'terrain', 'rock'],
+        into(HDR, HDR, HDR, DISTANCE),
+        { constants },
+      ),
       water: gpu.render([...water, 'waterg'], into(HDR, DISTANCE), { constants }),
       ...(terrain === 'cove'
         ? {
@@ -505,6 +514,7 @@ export class Renderer {
 
     const common: Resources = {
       ...sim.resources,
+      ...this.room,
       view: this.viewUniform,
       linearSampler: this.linearSampler,
       rockTexture: this.rock.view,

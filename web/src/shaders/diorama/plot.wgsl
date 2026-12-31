@@ -13,6 +13,10 @@ const WATER_RIGHT = 2.016;
 const BLOCK_FRONT = -1.25;
 const BLOCK_LEFT = 0.05;
 
+/// Its back, and the height of the calm sea on it.
+const BLOCK_BACK = 1.74;
+const SEA_TOP = 0.34;
+
 /// Foot of the lighthouse.
 const TOWER_FOOT = vec3f(0.25, 0.68, 0.715);
 

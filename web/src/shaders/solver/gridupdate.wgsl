@@ -46,9 +46,9 @@ fn main(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_id) l
     // Each component is evaluated at the centre of its own face.
     let wave =
       vec3f(
-        wave_velocity(corner + vec3f(0, half, half)).x + WAVE_DIRECTION.x * current,
-        wave_velocity(corner + vec3f(half, 0, half)).y + WAVE_DIRECTION.y * current,
-        wave_velocity(corner + vec3f(half, half, 0)).z,
+        sea_velocity(corner + vec3f(0, half, half)).x + long_wave_direction().x * current,
+        sea_velocity(corner + vec3f(half, 0, half)).y + long_wave_direction().y * current,
+        sea_velocity(corner + vec3f(half, half, 0)).z,
       );
 
     // Faces that hold no water take the formula only at the very edge, where new water is about to be seeded.

@@ -39,6 +39,10 @@ struct Draw {
 
 override FLIGHT_RATE: f32 = 1.0;
 
+/// Width of a strip along the open sides of the box in which nothing is drawn, metres. A block cut out of the world ends
+/// there.
+override CUT: f32 = 0.0;
+
 /// Surface density of the voxel that contains `position`, without interpolation.
 fn density_at(position: vec3f) -> f32 {
   let voxel = min(vec3u(position / params.voxel), params.surfaceSize - 1u);
@@ -126,7 +130,7 @@ fn white(@builtin(global_invocation_id) invocation: vec3u) {
   }
 
   let particle = whitewater[index];
-  if (particle.life <= 0.0) {
+  if (particle.life <= 0.0 || particle.position.y < CUT || particle.position.x > DOMAIN.x - CUT) {
     return;
   }
 

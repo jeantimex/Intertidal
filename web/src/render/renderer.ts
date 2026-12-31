@@ -19,7 +19,7 @@
 
 import type { Camera } from './camera';
 import type { Draw, Gpu, Resources } from '../core/gpu';
-import { foamCopies, MAX_MIST, OpenSea, type Sim } from '../sim/sim';
+import { foamCopies, MAX_MIST, OpenSea, seaFiles, type Sim } from '../sim/sim';
 import { lightBlock, lookBlock, settings } from '../settings';
 import type { Scene } from '../scene';
 import { RockVolume } from './rock';
@@ -175,15 +175,27 @@ export class Renderer {
     terrain: Scene['terrain'],
   ): Promise<Record<string, Draw>> {
     const constants = { COVE: Number(terrain === 'cove') };
-    const rock = ['rockbox', 'rockfield', 'pebbles', 'mineral'];
-    const water = [...BASE_FILES, 'grid', 'waves', ...rock, 'water'];
+    // Sand, buildings and the sides of a block. Scenes without them get empty stand-ins.
+    const extras = {
+      terrain: ['nosand', 'openstage'],
+      cove: ['nosand', 'openstage'],
+      bay: ['bayshore', 'sand', 'openstage'],
+      headland: ['sandbar', 'sand', 'plot', 'stage'],
+    }[terrain];
+    const box = terrain === 'headland' ? 'blockbox' : 'rockbox';
+    const rock = [box, ...extras, 'rockfield', 'pebbles', 'mineral'];
+    const water = [...BASE_FILES, 'grid', ...seaFiles(terrain), ...rock, 'water'];
     const views = ['capshape', 'caplight', 'capwire', 'beauty', 'clay', 'particles', 'wetness', 'wireframe', 'mesh'];
 
     return collect({
       // Takes longest, so it goes first.
-      shade: gpu.render([...water, 'focus', 'ripples', 'surf', 'waterlook', ...views, 'shade'], into(HDR), {
-        constants,
-      }),
+      shade: gpu.render(
+        [...water, 'focus', 'ripples', 'surf', 'waterlook', ...views, 'seathreads', 'shade'],
+        into(HDR),
+        {
+          constants,
+        },
+      ),
       rock: gpu.render([...BASE_FILES, ...rock, 'terrain', 'rock'], into(HDR, HDR, HDR, DISTANCE), { constants }),
       water: gpu.render([...water, 'waterg'], into(HDR, DISTANCE), { constants }),
       ...(terrain === 'cove'
@@ -207,7 +219,9 @@ export class Renderer {
             ),
           }
         : {}),
-      post: gpu.render(['post'], into(screenFormat), { constants }),
+      post: gpu.render(['post'], into(screenFormat), {
+        constants: { ...constants, SHARPNESS: terrain === 'headland' ? 0.55 : 0 },
+      }),
     });
   }
 
@@ -237,9 +251,15 @@ export class Renderer {
     const bubbles = [...whitewater, 'grid', 'domesize', 'calmheight', 'pitsize'];
     const constants = { COVE: Number(this.terrain === 'cove') };
     const sprite = { vs: 'vs', fs: 'fs', strip: true, vertexConstants: constants };
+    // Fine threads need finer specks.
+    const soft = { SOFT: this.terrain === 'headland' ? 1.7 : 2.6 };
 
     const pipelines = await collect({
-      foam: gpu.render([...bubbles, 'pores', 'foam'], [{ format: HDR, blend: addKeepHighest }], sprite),
+      foam: gpu.render([...bubbles, 'pores', 'foam'], [{ format: HDR, blend: addKeepHighest }], {
+        ...sprite,
+        constants: soft,
+        vertexConstants: { ...constants, ...soft },
+      }),
       domes: gpu.render([...whitewater, 'grid', 'pitsize', 'capshape', 'calmheight', 'pits'], into(HDR), {
         ...sprite,
         depth: true,

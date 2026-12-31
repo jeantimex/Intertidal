@@ -60,7 +60,7 @@ fn spawn(cell: vec3u, cellIndex: u32, count: u32, waveShare: f32, heavy: bool) {
 
     let slot = freeSlots.slots[top];
     particles[slot] = Particle(position, select(hash, (hash & ~HEAVY) | select(0u, HEAVY, heavy), ADAPTIVE));
-    motions[slot] = Motion(wave_velocity(position) * waveShare, 0.0, vec2f(0), vec2f(0), 0.0, 0.0, vec2f(0));
+    motions[slot] = Motion(sea_velocity(position) * waveShare, 0.0, vec2f(0), vec2f(0), 0.0, 0.0, vec2f(0));
   }
 }
 
@@ -79,7 +79,7 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
 
   // Start: flat water at sea level in the inlet, changing over to the shape of the waves in the band.
   if (INIT) {
-    if (openFractions[index].w > 0.0 && top < mix(SEA_LEVEL, wave_height(center), band)) {
+    if (openFractions[index].w > 0.0 && top < mix(SEA_LEVEL, sea_surface(center), band)) {
       let isDeep = top < SEA_LEVEL - 4.0 * params.dx && solidDistance[index] > 2.0 * params.dx;
       spawn(cell, index, 8u, band, ADAPTIVE && isDeep);
     }
@@ -94,14 +94,14 @@ fn main(@builtin(global_invocation_id) cell: vec3u) {
   // Top up cells below the wave surface that have become sparse. Waiting until several are missing avoids adding one
   // particle here and there all the time. On a calm sea it reacts sooner.
   // In the deep, where particles are heavy, a cell that has run empty gets a single one.
-  if (ADAPTIVE && fillLevels[index] >= 0.985 && top < wave_height(center) - 4.0 * params.dx) {
+  if (ADAPTIVE && fillLevels[index] >= 0.985 && top < sea_surface(center) - 4.0 * params.dx) {
     if (cellCounts[index] == 0u) {
       spawn(cell, index, HEAVY_WEIGHT, 1.0, true);
     }
     return;
   }
   let count = particle_count(cellCounts[index]);
-  if (f32(count) >= 5.0 + params.calm || top > wave_height(center)) {
+  if (f32(count) >= 5.0 + params.calm || top > sea_surface(center)) {
     return;
   }
   spawn(cell, index, 8u - count, 1.0, false);

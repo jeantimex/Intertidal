@@ -237,15 +237,18 @@ export function createPanel(hooks: Hooks): Panel {
     resolution: hooks.resolution,
     solver: hooks.solver,
   };
-  addChoice(
-    simulation,
-    appValues,
-    'scene',
-    'Scene',
-    'Reload with a different shoreline and camera.',
-    { Inlet: 'inlet', Cove: 'cove' },
-    hooks.setScene,
-  );
+  // The miniature has a page of its own, with nothing to choose from.
+  if (hooks.scene !== 'miniature') {
+    addChoice(
+      simulation,
+      appValues,
+      'scene',
+      'Scene',
+      'Reload with a different shoreline and camera.',
+      { Inlet: 'inlet', Cove: 'cove', Beach: 'beach' },
+      hooks.setScene,
+    );
+  }
   addChoice(
     simulation,
     appValues,

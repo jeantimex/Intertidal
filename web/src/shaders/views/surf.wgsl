@@ -36,14 +36,14 @@
 @group(0) @binding(9) var volumeTexture: texture_3d<f32>;
 
 /// Amount of bubbles (x) and wetness (y) at a point. A cell of this grid is two solver cells wide.
-fn volume_at(p: vec3f) -> vec2f {
+fn volume_at(p: vec3f) -> vec3f {
   return
     textureSampleLevel(
       volumeTexture,
       linearSampler,
       p / (vec3f(textureDimensions(volumeTexture)) * 2.0 * params.dx),
       0.0,
-    ).rg;
+    ).rgb;
 }
 
 /// Everything a view needs to know about the visible surface at one pixel. shade.wgsl fills it in.

@@ -39,5 +39,11 @@ fn main(@builtin(position) pixel: vec4f) -> Out {
   } else {
     n = water_normal(hit);
   }
+  if (DIORAMA) {
+    // The whole block is far away on purpose, and seen from above, so its waves do not flicker. Where it is cut, water
+    // looks like glass.
+    let face = cut_face(hit);
+    return Out(vec4f(select(n, face, any(face != vec3f(0))), 1), vec4f(t, 0, 0, 1));
+  }
   return Out(vec4f(normalize(mix(n, vec3f(0, 0, 1), smooth_ramp(2.5, 9.0, t))), 1), vec4f(t, 0, 0, 1));
 }

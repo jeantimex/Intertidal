@@ -13,7 +13,8 @@
 const DIRECTION = [-0.42, 0.907] as const;
 
 /** One set of surges: time of arrival in seconds, height in metres, duration in seconds. */
-const SURGES = [
+type Surges = readonly (readonly [arrival: number, height: number, duration: number])[];
+const SURGES: Surges = [
   [-1.15, 0.035, 0.17],
   [-0.02, 0.052, 0.16],
   [1.52, 0.066, 0.17],
@@ -21,7 +22,30 @@ const SURGES = [
   [4.42, 0.055, 0.17],
   [5.75, 0.03, 0.16],
   [6.85, 0.034, 0.16],
-] as const;
+];
+
+/**
+ * Fewer and taller waves, for a beach on which they rear up and curl over. Each needs a calm moment before it: water that
+ * still runs back down the beach holds its foot while the crest runs on.
+ */
+export const breakers = {
+  /** Arrival, height and duration, as in SURGES. */
+  surges: [
+    [-0.7, 0.1, 0.17],
+    [1.5, 0.12, 0.17],
+    [3.8, 0.1, 0.17],
+    [6.0, 0.12, 0.17],
+    [7.9, 0.085, 0.17],
+  ] as Surges,
+  /** How far they lean forward, 0 to 1: the front of the wave is that much shorter than usual, and its back longer. */
+  lean: 0.3,
+};
+
+/** Whether the sea sends breakers. A scene decides in `tune`. */
+let breaking = false;
+export const useBreakers = () => {
+  breaking = true;
+};
 
 /** The set repeats forever after this many seconds, each time with slightly different heights. */
 const PERIOD = 9.4;
@@ -87,6 +111,11 @@ export function writeWaves(params: Float32Array, time: number, waves: number, ga
 
   // Surges near the current time, from the repeats of the set that can matter now. Unused places stay zero.
   params.fill(0, PARAM_SURGE, PARAM_SURGE + 4 * MAX_SURGES);
+  const lean = breaking ? breakers.lean : 0;
+  // Every place holds the lean, used or not, because the shaders also take it as a sign of this kind of sea.
+  for (let i = 0; i < MAX_SURGES; i++) {
+    params[PARAM_SURGE + 4 * i + 3] = lean;
+  }
   let used = 0;
   const firstSet = Math.floor((time - 9) / PERIOD);
   const lastSet = Math.ceil((time + 3) / PERIOD);
@@ -94,14 +123,14 @@ export function writeWaves(params: Float32Array, time: number, waves: number, ga
     if (set < 0) {
       continue;
     }
-    SURGES.forEach(([arrival, height, duration], i) => {
+    (breaking ? breakers.surges : SURGES).forEach(([arrival, height, duration], i) => {
       const since = time - (arrival + set * PERIOD);
       if (since < -2.6 || since > 2.6 || used >= MAX_SURGES) {
         return;
       }
       // Use the original schedule for the first set. Later sets vary by up to 12 %.
       const variation = set ? 0.88 + 0.24 * Math.abs(Math.sin(set * 12.9 + i * 4.1)) : 1;
-      params.set([since, height * surgeSize * variation, duration, 0], PARAM_SURGE + 4 * used++);
+      params.set([since, height * surgeSize * variation, duration, lean], PARAM_SURGE + 4 * used++);
     });
   }
 

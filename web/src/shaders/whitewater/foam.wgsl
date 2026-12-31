@@ -19,7 +19,7 @@
 
 /// Specks are drawn this many times wider than they are, and faint, so that neighbours melt together into sheets with
 /// round edges.
-const SOFT = 2.6;
+override SOFT: f32 = 2.6;
 
 /// What the vertex shader hands to the fragment shaders.
 struct VertexOut {

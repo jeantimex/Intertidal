@@ -16,10 +16,22 @@ const WAVE_DIRECTION = vec2f(-0.42, 0.907);
 /// Water depth in metres that the long waves are computed for.
 const WAVE_DEPTH = 0.28;
 
+/// Whether tall waves come straight in and curl over on a beach (`useBreakers` in waves.ts).
+fn has_breakers() -> bool {
+  return params.surge[0].w > 0.0;
+}
+
+/// Direction of the long waves. Breakers come straight up the beach.
+fn long_wave_direction() -> vec2f {
+  return select(WAVE_DIRECTION, vec2f(-0.0998, 0.9950), has_breakers());
+}
+
 /// How strongly the formula rules the simulated water at p: 0 inside the inlet, 1 at the open edges of the box. Those
 /// are the front (small y) and the right side (large x).
 fn wave_band(p: vec2f) -> f32 {
-  return max(smooth_ramp(0.24, 0.05, p.y), smooth_ramp(DOMAIN.x - 0.20, DOMAIN.x - 0.05, p.x));
+  let front = smooth_ramp(0.24, 0.05, p.y);
+  // Breakers run between two walls, so that they are free to curl over all the way to the side.
+  return select(max(front, smooth_ramp(DOMAIN.x - 0.20, DOMAIN.x - 0.05, p.x)), front, has_breakers());
 }
 
 /// Swells and surges at p. x: height above sea level in metres; y: how fast that height changes, in m/s.
@@ -27,7 +39,11 @@ fn long_wave(p: vec2f) -> vec2f {
   // Long waves in shallow water all travel at the same speed, sqrt(g * depth). A wave therefore keeps its shape, and
   // a point further along just sees it later. (1.5, 0.15) is the reference point the schedule in waves.ts refers to.
   let waveSpeed = sqrt(9.81 * WAVE_DEPTH);
-  let delay = dot(p - vec2f(1.5, 0.15), WAVE_DIRECTION) / waveSpeed;
+  var delay = dot(p - vec2f(1.5, 0.15), long_wave_direction()) / waveSpeed;
+  if (has_breakers()) {
+    // Their crests are not quite straight, so they break in one place after the other.
+    delay += 0.030 * sin(p.x * 3.3 + 0.7) + 0.013 * sin(p.x * 8.1 + 2.0);
+  }
 
   // Two swells with angular frequencies of 5.1 and 8.3 rad/s and amplitudes of 16 and 9 mm. The second component is
   // the derivative of the first with respect to time.
@@ -48,11 +64,18 @@ fn long_wave(p: vec2f) -> vec2f {
     // Time since the surge passed this point, and its duration surge.z.
     let since = surge.x - delay;
 
+    // A leaning surge has a short, steep front and a long back.
+    let side = 1.0 + select(surge.w, -surge.w, since < 0.0);
+
     // A surge is a high sech^2 pulse, the shape of a solitary wave, with a shallow trough before it and another
     // behind. The three components are the pulse, the trough in front and the trough behind, each in its own scaled
     // time.
     let scaled =
-      vec3f(since / surge.z, (since + 2.6 * surge.z) / (1.5 * surge.z), (since - 3.0 * surge.z) / (1.6 * surge.z));
+      vec3f(
+        since / (surge.z * side),
+        (since + 2.6 * surge.z) / (1.5 * surge.z),
+        (since - 3.0 * surge.z) / (1.6 * surge.z),
+      );
     // The clamp keeps cosh from overflowing; the pulse is zero that far out anyway.
     let sech = 1.0 / cosh(clamp(scaled, vec3f(-20), vec3f(20)));
     let heights = vec3f(1.0, -0.30, -0.15) * surge.y;
@@ -62,7 +85,7 @@ fn long_wave(p: vec2f) -> vec2f {
       vec2f(
         dot(heights, sech * sech),
         dot(
-          heights * vec3f(1.0, 1.0 / 1.5, 1.0 / 1.6) / surge.z,
+          heights * vec3f(1.0 / side, 1.0 / 1.5, 1.0 / 1.6) / surge.z,
           -2.0 * sech * sech * tanh(clamp(scaled, vec3f(-20), vec3f(20))),
         ),
       );
@@ -89,7 +112,9 @@ fn wave_velocity(p: vec3f) -> vec3f {
 
   // Vertical speed is that of the surface at the top and falls to zero in proportion to the height above the bottom.
   let relativeHeight = clamp((p.z - (SEA_LEVEL - WAVE_DEPTH)) / (WAVE_DEPTH + wave.x), 0.0, 1.1);
-  var result = vec3f(WAVE_DIRECTION * speed, wave.y * relativeHeight);
+  // In a wave about to break the crest runs faster than the foot. The mean over the depth stays the same.
+  let shear = 1.0 + min(2.0 * params.surge[0].w, 1.0) * (1.5 * relativeHeight * relativeHeight - 0.5);
+  var result = vec3f(long_wave_direction() * (speed * shear), wave.y * relativeHeight);
 
   // Short waves: water moves in circles that shrink with depth as exp(k * z) (deep-water theory). Above the surface
   // the value at the surface is used, or the exponential would grow without limit.

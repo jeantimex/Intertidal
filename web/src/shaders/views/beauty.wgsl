@@ -29,6 +29,15 @@ fn foam_light(normal: vec3f, sunVisibility: f32) -> vec3f {
       * sunVisibility);
 }
 
+/// The same for threads of fine foam. Light spreads inside, so they are bright on all sides.
+fn light_on_threads(normal: vec3f, sunVisibility: f32) -> vec3f {
+  return
+    ambient_light(normal) * 0.80 + view.sunColor * ((0.16 + 0.34 * max(
+      dot(normal, view.sunDirection),
+      0.0,
+    )) * sunVisibility);
+}
+
 /// In the close view a cap reveals the water or deeper layers of foam.
 /// Its thin wall reflects the sky at grazing angles and scatters light on the far side.
 fn cove_foam(s: Surf, water: vec3f, thickness: f32, sunVisibility: f32) -> vec3f {
@@ -69,8 +78,34 @@ fn packed_foam(s: Surf, water: vec3f, film: vec3f, white: vec3f) -> vec3f {
   return mix(bed, cap, s.dome);
 }
 
+/// The floor under a block cut out of the world: a dark mirror, in which only the block itself shows.
+fn mirror_floor(direction: vec3f, empty: vec3f) -> vec3f {
+  if (direction.z > -0.001) {
+    return empty;
+  }
+  let origin = view.eye - direction * (view.eye.z / direction.z);
+  let up = vec3f(direction.xy, -direction.z);
+  let rock = rock_hit_coarse(origin, up, 0.0, 6.0);
+  let water = water_march(origin, up, 0.0, rock, 1.0);
+  if (min(rock, water) >= 6.0) {
+    return empty;
+  }
+
+  // Water glows with the light scattered in it. Rock seen from below lies in its own shadow.
+  var color = view.scatter / view.absorb * 0.16;
+  if (rock <= water) {
+    color = rock_color_coarse(origin + up * rock) * 0.10;
+  }
+  // The mirror image fades with depth.
+  let height = up.z * min(rock, water);
+  return mix(color, empty, smooth_ramp(0.05, 0.75, height));
+}
+
+/// Colour of a pixel in the Beauty view, built up from back to front: water or rock, fine foam, bubbles, haze.
 fn view_beauty(s: Surf) -> vec3f {
   var color = vec3f(0);
+  // 1 where the water is only a film on a beach.
+  let onSand = sand_film(s.position);
 
   // ---- How thick the foam is ----
 
@@ -98,7 +133,7 @@ fn view_beauty(s: Surf) -> vec3f {
   if (s.isWater) {
     // Water is dear to shade, so leave it out below foam that hides it. The last argument is a pattern that differs
     // from pixel to pixel (interleaved gradient noise) and hides the few steps taken through the water.
-    if (closeFilm || foamAlpha < 0.98 || s.dome > 0.0 || s.pores.y > 0.0) {
+    if (closeFilm || foamAlpha < 0.98 || DIORAMA || onSand > 0.0 || s.dome > 0.0 || s.pores.y > 0.0) {
       color =
         shade_water(
           s.position,
@@ -117,6 +152,9 @@ fn view_beauty(s: Surf) -> vec3f {
       wetness = smooth_ramp(0.12, 0.55, volume_at(s.position - s.rayDirection * 0.008).g + wet.a);
     }
     color = mix(dry, wet.rgb, wetness);
+    if (DIORAMA && !s.isNear) {
+      color = mirror_floor(s.rayDirection, dry);
+    }
   }
 
   // A narrow wet line clings to the rock even between patches of foam.
@@ -128,27 +166,47 @@ fn view_beauty(s: Surf) -> vec3f {
   // ---- Foam ----
 
   if (s.foamOpacity > 0.0) {
+    // A film is flat, see waterlook.wgsl.
+    let sheetNormal = normalize(mix(s.sheetNormal, vec3f(0, 0, 1), 0.75 * onSand));
     // Shadow of the rock, never quite black, because light also spreads inside foam. The start is 8 mm above the
-    // surface.
+    // surface, and more on a beach, or the sand itself would shade the foam that runs out on it.
     let sunVisibility =
       select(
         1.0,
-        mix(0.18, 1.0, rock_shadow(s.position + select(vec3f(0, 0, 1), s.normal, s.isWater) * 0.008)),
+        mix(
+          0.18,
+          1.0,
+          rock_shadow(s.position + select(vec3f(0, 0, 1), s.normal, s.isWater) * 0.008 + vec3f(0, 0, 0.024 * onSand)),
+        ),
         s.isNear,
       );
 
-    let white = foam_tint(0.65 + 0.35 * thickness) * foam_light(s.sheetNormal, sunVisibility);
+    let white = foam_tint(0.65 + 0.35 * thickness) * foam_light(sheetNormal, sunVisibility);
+    if (DIORAMA) {
+      // Fine foam is white all through. Only a thin veil lets the water show.
+      let relief = clamp(0.62 + 0.55 * (foam_height(s.pixel) - 0.0020) / 0.0050, 0.55, 1.12);
+      let threads = foam_tint(1.0) * light_on_threads(sheetNormal, sunVisibility) * (0.88 * relief);
+      return mix(color, threads, 0.96 * s.sheetOpacity) + lantern_beam(s.rayDirection, s.distance);
+    }
     if (closeFilm) {
       return packed_foam(s, color, cove_foam(s, color, thickness, sunVisibility), white);
     }
     let cavity = clamp(0.45 + 0.80 * (foam_height(s.pixel) - 0.0022) / 0.0060, 0.40, 1.0);
-    let light = foam_light(s.sheetNormal, sunVisibility);
+    let light = foam_light(sheetNormal, sunVisibility);
     let grainLight = mix(mix(0.52, 0.72, smooth_ramp(0.3, 1.5, s.foamWide)), 0.90, s.cellHeight);
-    let film = mix(color, foam_tint(thickness) * light * cavity * grainLight, foamAlpha);
+    // Between bubbles that lie on sand there is no dark water, only the sand. So thin foam there is clear instead of dark.
+    let warmth = mix(vec3f(1), vec3f(1.12, 1.07, 0.93), onSand); // light that comes back from the sand
+    let shading = mix(cavity * grainLight, 0.80, onSand);
+    let sheetAlpha = foamAlpha * mix(1.0, smooth_ramp(0.42, 0.85, cavity), onSand);
+    let film = mix(color, foam_tint(thickness) * light * shading * warmth, sheetAlpha);
     color = packed_foam(s, color, film, white);
   }
 
   // ---- Haze ----
+
+  if (DIORAMA) {
+    return color + lantern_beam(s.rayDirection, s.distance);
+  }
 
   // Beyond 3 m the open sea fades into the colour of the horizon.
   if (s.isWater && !inside_box(s.position.xy)) {

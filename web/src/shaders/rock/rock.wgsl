@@ -50,6 +50,11 @@ const TETRAHEDRON = array(vec3f(1, -1, -1), vec3f(-1, -1, 1), vec3f(-1, 1, -1), 
 /// Directions of x, y and z.
 const AXES = array(vec3f(1, 0, 0), vec3f(0, 1, 0), vec3f(0, 0, 1));
 
+/// How much of the fine relief a scene shows. Granite is smoother than basalt.
+fn detail_share() -> f32 {
+  return select(select(1.0, 0.25, COVE), 0.80, DIORAMA);
+}
+
 /// Grain of about a millimetre: two octaves of noise.
 fn rock_grain(p: vec3f) -> f32 {
   return 0.6 * noise(p * 700.0) + 0.55 * noise(p * 1500.0);
@@ -260,7 +265,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
 
       // Close by, include the relief. Within about a third of a pixel counts as a hit. Half steps, because relief
       // makes the distance less reliable.
-      let fineDistance = coarseDistance - rock_detail(p, roughness) * select(1.0, 0.25, COVE);
+      let fineDistance = coarseDistance - rock_detail(p, roughness) * detail_share() * (1.0 - 0.96 * sand_share(p));
       if (fineDistance < 0.35 * view.pixelSize * travelled) {
         rayDistance = travelled;
         break;
@@ -272,6 +277,11 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     if (i == 190) {
       rayDistance = travelled;
     }
+  }
+
+  // Buildings are not part of the rock volume.
+  if (DIORAMA) {
+    rayDistance = tower_hit(view.eye, rayDirection, rayDistance);
   }
 
   // ---- Step 2: while the camera moves, look the point up in the previous picture ----
@@ -325,6 +335,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     // relief is so large that each copy made the first visit to the page more than half a second longer.
     let spacing = max(0.0006, view.pixelSize * rayDistance * 0.8); // about a pixel; finer relief would only flicker
     roughness = rough_mask(p);
+    let sand = sand_share(p);
     var gradient = vec3f(0);
     var normal = vec3f(0);
     var cavity = 1.0;
@@ -349,7 +360,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
       }
 
       // What the sample is for.
-      let relief = rock_detail(samplePoint, roughness) * select(1.0, 0.25, COVE);
+      let relief = rock_detail(samplePoint, roughness) * detail_share() * (1.0 - 0.96 * sand);
       if (i < 4) {
         gradient += TETRAHEDRON[i] * (rock_distance_smooth(samplePoint) - relief);
       } else if (i == 4) {
@@ -375,7 +386,10 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     }
     let grainNormal =
       normalize(
-        normal - (grainSlope - normal * dot(grainSlope, normal)) * (0.0009 / grainSpacing) * mix(0.6, 0.85, roughness),
+        normal - (grainSlope - normal * dot(grainSlope, normal))
+          * (0.0009 / grainSpacing)
+          * mix(0.6, 0.85, roughness)
+          * (1.0 - 0.6 * sand),
       );
     let toEye = -rayDirection;
 
@@ -404,7 +418,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     let filmNormal = normalize(normal * 0.2 + grainNormal * 0.8);
     let reflected = reflect(rayDirection, filmNormal);
     wet =
-      albedo * 0.22 * diffuseLight + sky_color(reflected) * (schlick(dot(filmNormal, toEye), 0.022)
+      albedo * mix(0.22, 0.36, sand) * diffuseLight + sky_color(reflected) * (schlick(dot(filmNormal, toEye), 0.022)
         * occlusion
         * smooth_ramp(-0.25, 0.35, dot(reflected, normal))
         * 0.6);
@@ -443,7 +457,8 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     wet +=
       min(
         view.sunColor * (max(sunVisibility, 0.55)
-          * select(1.0, 0.31, COVE)
+          * select(1.0, 0.31, COVE || DIORAMA)
+          * (1.0 - 0.9 * sand)
           * smooth_ramp(-0.25, 0.35, noise(p * 21.0))
           * (ggx(facetNormal, toEye, view.sunDirection, 0.05) * 0.9 + ggx(
             filmNormal,
@@ -468,13 +483,19 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
       }
     }
     wetnessOffset = 0.22 * noise(p * 38.0) + 0.10 * noise(p * 120.0);
+    let isBuilding = DIORAMA && on_tower(p);
+    if (isBuilding) {
+      dry = tower_color(p, rayDirection);
+      wet = dry;
+      occlusion = 1.0;
+    }
 
     // Clay view: a plain grey material, lit softly from above and from a lamp at the upper left.
     let clayNormal = normalize(normal * 0.7 + grainNormal * 0.3);
-    clayShade = mix(0.165, 0.085, roughness) * occlusion * clay_light(clayNormal);
+    clayShade = select(mix(0.165, 0.085, roughness), 0.24, isBuilding) * occlusion * clay_light(clayNormal);
   } else {
     // No rock here: the sky and the haze at the horizon.
-    dry = backdrop(rayDirection);
+    dry = stage_backdrop(rayDirection);
     wet = dry;
   }
 

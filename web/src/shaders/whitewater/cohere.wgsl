@@ -23,7 +23,9 @@ fn reach() -> i32 {
   return select(8, 6, COVE_FOAM);
 }
 
-const STRIDE = 2;
+fn stride() -> i32 {
+  return select(2, 1, FILAMENTS);
+}
 
 /// Strength of the attraction, m²/s. Every speck drifts towards the centre of the foam around it. For a Gaussian
 /// neighbourhood that centre lies along the slope of the logarithm of the amount of foam, so sparse foam gathers as
@@ -54,8 +56,18 @@ const RIDGE = 4.0e-5;
 /// Gaussian with a standard deviation of 3 samples (2 in close-up).
 /// Divide by the sum over the sampled interval to preserve a uniform layer.
 fn weight(i: i32) -> f32 {
+  if (FILAMENTS) {
+    return exp(-f32(i * i) / 8.82) / 5.2466; // 2.1 cells, 13 mm
+  }
   return exp(-f32(i * i) / select(18.0, 8.0, COVE_FOAM)) / select(7.47, 5.008, COVE_FOAM);
 }
+
+/// Foam that gathers in threads, as on a real breaking sea, instead of lying in rafts. The potential is then only the
+/// logarithm of the amount of foam around; diffuse.wgsl does the rest.
+override FILAMENTS: bool = false;
+
+/// Layers that count. Threads are piles, so there it is more than for rafts.
+override MOST_LAYERS: f32 = 1.6;
 
 /// First pass: blur along x. A Gaussian blur in 2D equals one along x followed by one along y, which needs
 /// two short rows of samples per cell.
@@ -73,7 +85,8 @@ fn across(@builtin(global_invocation_id) invocation: vec3u) {
   for (var i = -reach(); i <= reach(); i++) {
     // Thickness counts up to 1.6 layers only, or a single thick pile would attract everything around it.
     // Beyond the edge the last cell is repeated.
-    sum += min(foamLayers[cell.y * mapSize.x + clamp(cell.x + i * STRIDE, 0, mapSize.x - 1)], 1.6) * weight(i);
+    sum +=
+      min(foamLayers[cell.y * mapSize.x + clamp(cell.x + i * stride(), 0, mapSize.x - 1)], MOST_LAYERS) * weight(i);
   }
   foamLayersBlurred[cell.y * mapSize.x + cell.x] = sum;
 }
@@ -91,10 +104,15 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
   // Finished blur: the average amount of foam in the neighbourhood.
   var blurred = 0.0;
   for (var i = -reach(); i <= reach(); i++) {
-    blurred += foamLayersBlurred[clamp(cell.y + i * STRIDE, 0, mapSize.y - 1) * mapSize.x + cell.x] * weight(i);
+    blurred += foamLayersBlurred[clamp(cell.y + i * stride(), 0, mapSize.y - 1) * mapSize.x + cell.x] * weight(i);
   }
 
   let layers = foamLayers[cell.y * mapSize.x + cell.x];
+
+  if (FILAMENTS) {
+    foamPotential[cell.y * mapSize.x + cell.x] = vec2f(-log(blurred + 0.02), blurred);
+    return;
+  }
 
   // Repulsion without cohesion: only crowding matters, and it starts at about a third of a layer.
   let crowding = clamp(layers - 0.35, 0.0, 8.0);

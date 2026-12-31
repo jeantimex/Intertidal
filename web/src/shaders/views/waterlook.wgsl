@@ -30,6 +30,10 @@ fn focused_light(p: vec3f, depth: f32) -> vec3f {
   return mix(vec3f(1), gain, weight);
 }
 
+/// How much thick clouds of sand weaken light, per metre, and the colour they glow in.
+const SILT_DENSITY = 95.0;
+const SILT_COLOR = vec3f(0.470, 0.285, 0.165);
+
 /// How strongly bubbles scatter light at a point, per metre. It levels off, so that dense clouds do not turn into
 /// solid white.
 fn bubble_density(p: vec3f) -> f32 {
@@ -43,6 +47,47 @@ fn rippled_normal(position: vec3f, normal: vec3f) -> vec3f {
   let scale = select(vec2f(1), vec2f(0.46, 0.92), COVE);
   let slope = ripples(position.xy * scale, view.time) * view.rippleStrength;
   return normalize(normal - vec3f(slope, 0) * max(normal.z, 0.0));
+}
+
+/// Glitter of the sun on water seen from afar: how bright, 0 for none.
+///
+/// Ripples smaller than a pixel tilt in all directions. Now and then one of them mirrors the sun into the eye for a moment.
+/// The surface is divided into cells a few pixels wide with one such ripple each. How likely it is to flash depends
+/// on how far it would have to tilt away from the wave that carries it (the slope distribution of Cox and Munk).
+fn sun_glitter(p: vec3f, normal: vec3f, toEye: vec3f, surfaceDistance: f32) -> f32 {
+  let halfway = normalize(toEye + view.sunDirection);
+  if (halfway.z < 0.1 || view.sunDirection.z < 0.02) {
+    return 0.0;
+  }
+  let tilt = halfway.xy / halfway.z - normal.xy / max(normal.z, 0.25);
+  let roughness = 0.265 * (1.0 - 0.7 * params.calm);
+  let chance = exp(-dot(tilt, tilt) / (2.0 * roughness * roughness));
+  if (chance < 0.004) {
+    return 0.0;
+  }
+
+  // Cells have sizes that double from one level to the next. Two levels are blended, so nothing jumps while zooming.
+  // They cover the same part of the screen however finely the picture is drawn.
+  let pixel = view.pixelSize * surfaceDistance * max(view.resolution.y / 1080.0, 1.0);
+  let level = log2(pixel * 2.3);
+  var light = 0.0;
+  for (var i = 0; i < 2; i++) {
+    let size = exp2(floor(level) + f32(i));
+    let place = p.xy / size;
+    let cell = vec2i(floor(place));
+    let random = hash3(cell.x, cell.y, i32(floor(level)) + i);
+    let a = f32(random & 255u) / 255.0;
+    let b = f32((random >> 8u) & 255u) / 255.0;
+    let c = f32((random >> 16u) & 255u) / 255.0;
+    let d = f32(random >> 24u) / 255.0;
+    let gap = length(place - floor(place) - 0.3 - 0.4 * vec2f(a, b)) * size / pixel;
+    // Each one flashes at its own pace.
+    let flash = pow(0.5 + 0.5 * sin(view.time * (3.0 + 5.0 * c) + 6.2832 * d), 6.0);
+    let share = select(1.0 - fract(level), fract(level), i == 1);
+    light +=
+      share * flash * (0.25 + 1.5 * a * b) * smooth_ramp(1.3, 0.3, gap) * smooth_ramp(0.0, 0.15, chance * 0.72 - c * d);
+  }
+  return light * 7.0 + 0.09 * chance;
 }
 
 /// Colour of the water surface at a point.
@@ -59,7 +104,15 @@ fn shade_water(
 ) -> vec3f {
   // ---- Normal with ripples ----
 
+  if (DIORAMA) {
+    rippleDistance = surfaceDistance;
+  }
   var normal = rippled_normal(surfacePoint, surfaceNormal);
+
+  // Water that runs out on sand is a flat film. The particles draw its edge as a round bead, whose steep side would mirror the
+  // dark surroundings.
+  let film = sand_film(surfacePoint);
+  normal = normalize(mix(normal, vec3f(0, 0, 1), 0.85 * film));
 
   // The tilt must not turn a visible surface away from the eye.
   let facing = dot(normal, rayDirection);
@@ -107,7 +160,7 @@ fn shade_water(
 
   // Where it leaves the water again, through the back of a crest or a sheet.
   var exitDistance = 1e3;
-  if (inside_box(surfacePoint.xy)) {
+  if (DIORAMA || inside_box(surfacePoint.xy)) {
     exitDistance = water_march(refractionStart, refractedRay, 0.010, rockHit, -1.0);
 
     // If water begins again within 35 mm, this was only a small gap, not the back of a wave. Ignore the exit.
@@ -123,6 +176,23 @@ fn shade_water(
       exitDistance = rockHit;
     }
   }
+  // A film has no back: past its round edge lies nothing but the sand next to it.
+  if (film > 0.3) {
+    exitDistance = 1e3;
+  }
+  if (DIORAMA) {
+    // Out through a side of the block.
+    let sides =
+      ray_box(
+        refractionStart,
+        safe_inverse(refractedRay),
+        vec3f(BLOCK_LEFT, BLOCK_FRONT, 0),
+        vec3f(WATER_RIGHT, water_box_max().yz),
+      );
+    exitDistance = min(exitDistance, select(max(sides.y, 0.0), 1e3, film > 0.3));
+  }
+  // Light comes from above, and enters through the surface even where the block is seen from its side.
+  let surfaceTop = select(surfacePoint.z, max(surfacePoint.z, SEA_LEVEL), DIORAMA);
   let isThin = exitDistance < rockHit;
   let pathLength = min(exitDistance, rockHit);
   let pathEnd = refractionStart + refractedRay * pathLength;
@@ -174,15 +244,15 @@ fn shade_water(
     // Rock under water. Inlet retains its inexpensive ripple approximation.
     isRock[1] = true;
     seen[1] = pathEnd;
-    behindFactor = 0.85 * exp(-view.absorb * max(surfacePoint.z - pathEnd.z, 0.0) * 0.8);
+    behindFactor = 0.85 * exp(-view.absorb * max(surfaceTop - pathEnd.z, 0.0) * 0.8);
     if (!COVE) {
       let r = ripples(pathEnd.xy * 0.8 + vec2f(3, 1), view.time);
       behindFactor *= 1.0 + 3.5 * max(0.10 - abs(r.x + r.y), -0.1) * min(view.rippleStrength, 1.0);
     }
   }
 
-  // Shadow of the rock on the surface. Water in shadow still gets 30 %, because light spreads sideways inside it.
-  let sunlit = mix(0.30, 1.0, rock_shadow(surfacePoint + surfaceNormal * 0.006));
+  // A film lies so close to the sand that the point is lifted, or the sand would shade it. Shadow of the rock on the surface. Water in shadow still gets 30 %, because light spreads sideways inside it.
+  let sunlit = mix(0.30, 1.0, rock_shadow(surfacePoint + surfaceNormal * 0.006 + vec3f(0, 0, 0.022 * film)));
 
   var focus = vec3f(1);
   if (view.caustics > 0.0 && isRock[1] && !isThin) {
@@ -229,6 +299,10 @@ fn shade_water(
   // Light scattered back through the thin layer of water above the bed.
   // Keep a fold readable as it crosses from pale quartz onto darker stones.
   let glimmer = max(focus - 1.0, vec3f(0)) * view.sunInWater * vec3f(0.041, 0.057, 0.062);
+  // `rock_color_coarse` is dim, which suits dark rock in deep water. Under a film, sand is as bright as the wet sand beside it.
+  if (film > 0.0 && isRock[1]) {
+    behindFactor = mix(behindFactor, vec3f(mix(1.0, 1.9, sunlit)), film * sand_share(seen[1]));
+  }
   let behind = (colors[1] + glimmer) * behindFactor + behindExtra;
 
   // ---- Light scattered inside the water ----
@@ -242,23 +316,30 @@ fn shade_water(
     // Squaring the fraction bunches the steps up at the start. `seed` shifts them, which turns bands into fine noise.
     let fraction = (f32(i) + seed) / 6.0;
     let p = refractionStart + refractedRay * (marchLength * fraction * fraction);
-    let stepLength = marchLength * (2.0 * fraction + 0.05) / 6.0;
-    let bubbles = bubble_density(p);
+    // Exact lengths for the block: across its large calm surface, the noise of the shorter formula shows as grain.
+    let stepLength = marchLength * select((2.0 * fraction + 0.05) / 6.0, (2.0 * f32(i) + 1.0) / 36.0, DIORAMA);
+    // Beyond the solver box nothing floats in the water.
+    let inside = select(1.0, smooth_ramp(WATER_FRONT, WATER_FRONT + 0.12, p.y), DIORAMA);
+    let bubbles = bubble_density(p) * inside;
+    // Clouds of sand, with wisps finer than the grid that carries them.
+    let silt = SILT_DENSITY * volume_at(p).b * inside * (0.75 + 0.8 * noise(p * 42.0 - vec3f(0, 0, view.time * 0.5)));
 
     // Light that arrives here from above, dimmed by the water over this point (Beer-Lambert law).
     let arriving =
-      exp(-view.absorb * max(surfacePoint.z - p.z, 0.0) * 0.9) * (0.42 * view.skyLight + 0.95
-        * sunlit
-        * view.sunInWater);
+      exp(-view.absorb * max(surfaceTop - p.z, 0.0) * 0.9) * (0.42 * view.skyLight + 0.95 * sunlit * view.sunInWater);
+
+    // The sides of a block let light in as well, most of all the one that faces the sun.
+    let sideLight = select(1.0, 2.1 + 3.2 * sunlit * max(dot(cut_face(surfacePoint), view.sunDirection), 0.0), DIORAMA);
 
     // Extinction is all that weakens light along the ray: absorption, and scattering by bubbles. Dividing by it and
     // multiplying by (1 - stepTransmittance) adds up the scattered light over the whole step exactly.
-    let extinction = view.absorb + bubbles;
+    let extinction = view.absorb + bubbles + silt;
     let stepTransmittance = exp(-extinction * stepLength);
     scattered +=
       transmittance
-        * (view.scatter * 0.55 + (vec3f(0.62, 0.90, 0.95) + view.paleTint) * (bubbles * 0.24))
+        * (view.scatter * 0.55 + (vec3f(0.62, 0.90, 0.95) + view.paleTint) * (bubbles * 0.24) + SILT_COLOR * silt)
         * arriving
+        * sideLight
         / extinction
         * (1.0 - stepTransmittance);
     transmittance *= stepTransmittance;
@@ -269,11 +350,17 @@ fn shade_water(
 
   // ---- Put it together ----
 
+  var glitter = 0.0;
+  if (DIORAMA && all(cut_face(surfacePoint) == vec3f(0))) {
+    glitter = sun_glitter(surfacePoint, normal, toEye, surfaceDistance) * sunlit * (1.0 - film);
+  }
+
   // Reflection, then everything from inside and behind the water, then the glitter of the sun. The highlight gets
   // broader with distance, when ripples become smaller than a pixel, and is capped so that single pixels do not
   // flash.
   return
     reflection * fresnel
+      + view.sunColor * glitter
       + (scattered + behind * transmittance) * (1.0 - fresnel)
       + min(
         view.sunColor * (sunlit

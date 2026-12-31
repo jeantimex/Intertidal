@@ -3,7 +3,8 @@
  * looks like in a reflection.
  *
  * This file has no entry point. The rock pass, the water pass and the final shading include it. It needs
- * rockbox.wgsl, view.wgsl (camera, light and sampler) and the noise functions of common.wgsl.
+ * rockbox.wgsl, view.wgsl (camera, light and sampler), the noise functions of common.wgsl, and stage.wgsl or openstage.wgsl
+ * for buildings that stand on the rock.
  *
  * All lengths are in metres. Numbers without an explanation were tuned by eye.
  */
@@ -86,7 +87,8 @@ fn rock_hit_coarse(origin: vec3f, direction: vec3f, minDistance: f32, maxDistanc
   // border.
   let boxRange = ray_box(origin, safe_inverse(direction), ROCK_ORIGIN + 0.004, ROCK_ORIGIN + ROCK_SIZE - 0.004);
   var t = max(minDistance, boxRange.x);
-  let end = min(maxDistance, boxRange.y);
+  let building = tower_hit(origin, direction, maxDistance);
+  let end = min(building, boxRange.y);
 
   // Sphere tracing: the distance to the nearest rock is a safe step length. 80 % of it leaves a margin, and a minimum
   // of 2.5 mm keeps rays that graze the surface moving.
@@ -97,7 +99,7 @@ fn rock_hit_coarse(origin: vec3f, direction: vec3f, minDistance: f32, maxDistanc
     }
     t += max(gap * 0.8, 0.0025);
   }
-  return maxDistance;
+  return building;
 }
 
 /// How much of the sun reaches a point: 0 in full shadow of the rock, 1 in full light.
@@ -124,7 +126,7 @@ fn rock_shadow(p: vec3f) -> f32 {
     }
     t += clamp(gap * 0.8, 0.004, 0.06);
   }
-  return clamp(light, 0.0, 1.0);
+  return clamp(light, 0.0, 1.0) * tower_shadow(p);
 }
 
 /// Ambient occlusion: how much of the sky a point sees, from 0 (deep in a crevice) to 1 (open).
@@ -157,18 +159,22 @@ fn rock_albedo(p: vec3f, roughness: f32) -> vec3f {
     mix(vec3f(0.020, 0.021, 0.023), vec3f(0.052, 0.050, 0.043), smooth_ramp(-0.1, 0.5, grain + 0.4 * patches));
 
   // Here and there a warm brown stain, at most 35 % strong.
-  return
+  let basalt =
     mix(
       mix(slabColor, crustColor, roughness),
       vec3f(0.095, 0.068, 0.045),
       0.35 * smooth_ramp(0.25, 0.5, fbm(p * 7.0 + 30.0, 2)),
     );
+  return mix(stone_albedo(p, basalt), sand_albedo(p), sand_share(p));
 }
 
 /// A cheap estimate of the light coming from a point on the rock, for rock seen in or through water.
 ///
 /// It leaves out shadows, occlusion, fine relief and highlights, which are hard to make out there anyway.
 fn rock_color_coarse(p: vec3f) -> vec3f {
+  if (DIORAMA && on_tower(p)) {
+    return tower_color(p, -view.sunDirection);
+  }
   let normal = rock_normal(p, 0.006);
 
   // The same mask as `rough_mask` in terrain.wgsl, with one octave less.

@@ -21,6 +21,9 @@
 /// Input and output.
 @group(0) @binding(7) var<storage, read_write> motions: array<Motion>;
 
+/// Share of the water lying on a beach that seeps into the sand per second. 0 for scenes of solid rock.
+override SOAK: f32 = 0.0;
+
 /// Particles in one cell beyond which some are removed.
 const JAM = 40.0;
 
@@ -120,7 +123,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // In the wave band the sea is given by a formula. Whatever sticks out above it goes; seed.wgsl fills up what is
   // missing.
   if (band > 0.55 && newPosition.z > SEA_LEVEL - 0.2) {
-    remove = remove || newPosition.z > wave_height(newPosition.xy) + 0.4 * params.dx;
+    remove = remove || newPosition.z > sea_surface(newPosition.xy) + 0.4 * params.dx;
   }
 
   // Thin out crowded cells in the band. Culling early loses some water; a big sea hides that, a calm one shows it, so
@@ -135,6 +138,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // holds 8 particles. Several times that is no longer water but a jam, which would burst upwards sooner or later.
   if (crowd > JAM) {
     remove = remove || random < 0.5 * (crowd - JAM) / crowd;
+  }
+
+  // Sand above the waterline drinks what a wave leaves behind. Water that still rushes over it is gone before it can sink in.
+  if (SOAK > 0.0 && distance < 1.2 * params.dx && newPosition.z > SEA_LEVEL + 0.015 && random < SOAK * params.dt) {
+    remove = remove || (length(newVelocity) < 0.45 && solid_normal(newPosition).z > 0.75);
   }
 
   if (remove) {

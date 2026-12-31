@@ -38,7 +38,7 @@ override THIN_AGEING: f32 = 1.9;
 
 override RAFT_AGEING: f32 = 0.95;
 
-const PILE_AGEING = 1.8;
+override PILE_AGEING: f32 = 1.8;
 
 /// Foam keeps up to this many cells away from steep rock, each speck its own distance. With 0 all specks that drift into
 /// a wall end up exactly on it, at the same height, and draw a thin white line along the water's edge. That only shows
@@ -109,6 +109,42 @@ fn slide_at(position: vec2f) -> vec2f {
     slope += potential * vec2f(slopes[offset.x].x * weights[offset.y].y, weights[offset.x].x * slopes[offset.y].y);
   }
   return -slope / params.foamMapCell;
+}
+
+/// Foam that gathers in threads, see cohere.wgsl.
+override FILAMENTS: bool = false;
+
+/// How hard foam is drawn onto the nearest thread, m²/s.
+const THREAD_PULL = 1.0e-3;
+
+/// Velocity that draws foam onto threads, m/s.
+///
+/// Pulling every speck towards the most foam would shrink a patch to a round blob and break a line into beads. So specks
+/// only move across the ridges of the foam map, never along them: along the direction in which the map curves down most
+/// (the "subspace constrained mean shift" of Ozertem and Erdogmus 2011). Patches then narrow into lines, and lines stay.
+fn thread_pull(position: vec2f) -> vec2f {
+  let mapPosition = clamp(position / params.foamMapCell, vec2f(1), vec2f(params.foamMapSize) - 1.01);
+  let cell = vec2i(mapPosition);
+  let f = mapPosition - vec2f(cell) - 0.5;
+  let weights = array(0.5 * (0.5 - f) * (0.5 - f), 0.75 - f * f, 0.5 * (0.5 + f) * (0.5 + f));
+  let slopes = array(f - 0.5, -2.0 * f, f + 0.5);
+  let bends = array(1.0, -2.0, 1.0);
+
+  // Slope and curvature of the logarithm of the amount of foam.
+  var slope = vec2f(0);
+  var curve = vec3f(0); // xx, yy, xy
+  for (var i = 0; i < 9; i++) {
+    let o = vec2i(i % 3, i / 3);
+    let other = cell + o - 1;
+    let amount = -foamPotential[other.y * i32(params.foamMapSize.x) + other.x].x;
+    slope += amount * vec2f(slopes[o.x].x * weights[o.y].y, weights[o.x].x * slopes[o.y].y);
+    curve += amount * vec3f(bends[o.x] * weights[o.y].y, weights[o.x].x * bends[o.y], slopes[o.x].x * slopes[o.y].y);
+  }
+
+  // Direction of the lowest curvature: an eigenvector of the 2 x 2 matrix, found from the angle that makes it diagonal.
+  let angle = 0.5 * atan2(2.0 * curve.z, curve.x - curve.y + 1e-9) + 1.5707963;
+  let across = vec2f(cos(angle), sin(angle));
+  return across * dot(across, slope) * (THREAD_PULL / params.foamMapCell);
 }
 
 /// Small eddies the grid cannot resolve: a flow made from noise that only turns and never gathers or thins out foam.
@@ -186,7 +222,8 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     // The flow between the grid's samples is only interpolated, and it gathers foam along the lines of the grid. Each
     // speck therefore reads it at its own fixed offset of up to half a cell, which blurs those rows and columns away.
     // Fixed, because an offset that changes would make the foam tremble.
-    let offset = vec2f(hash1(id ^ 0x51f3u), hash1(id ^ 0xa86du)) - 0.5;
+    let offset =
+      vec2f(hash1(id ^ 0x51f3u), hash1(id ^ 0xa86du)) * select(1.0, 0.3, FILAMENTS) - select(0.5, 0.15, FILAMENTS);
     var flow = sample_velocity(particle.position + vec3f(offset * params.dx, 0.0), particle.velocity);
     // On a calm sea the water under the foam still jostles. Foam follows only what lasts longer than half a second.
     if (previousKind == 1u) {
@@ -236,7 +273,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     // Keep a little residual swirl in a retreating wave, even after the resolved
     // spin subsides. It stretches the edges of fragments without gathering them.
     let residual = select(0.014, 0.011, COVE_FOAM) * (1.0 - params.calm);
-    let eddySpeed = max(residual, 0.012 * clamp((tearing.y - 6.0) / 29.0, 0.0, 1.0));
+    var eddySpeed = max(residual, 0.012 * clamp((tearing.y - 6.0) / 29.0, 0.0, 1.0));
 
     // Slide down the slope of the foam potential: away from crowds, towards foam nearby.
     let jitter = vec2f(hash1(id ^ (params.stepIndex * 31u)), hash1(id ^ (params.stepIndex * 57u))) * 2.0 - 1.0;
@@ -258,6 +295,12 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
       }
     }
 
+    if (FILAMENTS) {
+      // Fresh foam is a white mass. As it thins out it parts into threads, which the eddies then curl.
+      push = thread_pull(particle.position.xy) * mix(1.0, 0.35, smooth_ramp(2.0, 6.0, layers));
+      eddySpeed = (1.0 - params.calm) * mix(0.030, 0.075, unrest);
+    }
+
     // Shearing water can stretch a patch before it gathers again.
     if (COVE_FOAM) {
       push *= 1.0 - 0.7 * unrest;
@@ -269,19 +312,24 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     // Eddies of two sizes, about 4 cm and 1.6 cm. To save time each particle feels only one of them at a time, taking
     // turns, and that one is made stronger to make up for it.
     var curl = vec2f(0);
-    if ((((params.stepIndex >> 1u) ^ id) & 1u) == 0u) {
-      curl = swirl(particle.position, 24.0, params.time * 1.6) * 2.0;
+    // Specks of one thread must all feel the same, or it would fray.
+    if ((((params.stepIndex >> 1u) ^ select(id, 0u, FILAMENTS)) & 1u) == 0u) {
+      curl = swirl(particle.position, select(24.0, 11.0, FILAMENTS), params.time * select(1.6, 0.8, FILAMENTS)) * 2.0;
     } else {
-      curl = swirl(particle.position + 3.0, 62.0, params.time * 3.0) * 1.5;
+      curl =
+        swirl(particle.position + 3.0, select(62.0, 30.0, FILAMENTS), params.time * select(3.0, 1.3, FILAMENTS)) * 1.5;
     }
 
     // Eddies, potential and a random walk. The square root makes the walk independent of the time step: its variance
     // grows by about 5e-6 m² per second and axis. Inside a raft eddies and walk are weaker.
     drift +=
       vec3f(
-        curl * (eddySpeed * params.foamSpread * (1.0 - 0.6 * held))
+        curl * (eddySpeed * params.foamSpread * (1.0 - select(0.6, 0.0, FILAMENTS) * held))
           + push
-          + jitter * 1.7 * sqrt(5.0e-6 / longDt) * (1.0 - 0.9 * held),
+          + jitter
+            * 1.7
+            * sqrt(select(5.0e-6, 5.0e-7, FILAMENTS) / longDt)
+            * (1.0 - select(0.9, 0.0, FILAMENTS) * held),
         0.0,
       );
 

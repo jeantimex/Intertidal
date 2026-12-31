@@ -10,6 +10,9 @@
 
 override COVE: bool = false;
 
+/// How much to bring out fine detail, 0 for not at all. For scenes seen from afar.
+override SHARPNESS: f32 = 0.0;
+
 /// The shaded picture in linear light, without an upper limit. Alpha masks the foam detail filter.
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 
@@ -108,6 +111,15 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
     // If the long one leaves the range of the neighbours, it has reached something else. Then use the short one.
     let lumaLong = luminance(longBlur);
     color = mix(center, select(longBlur, shortBlur, lumaLong < darkest || lumaLong > brightest), 0.8);
+  }
+
+  // Sharpen: push the pixel away from the average of its neighbours, but never beyond the darkest and brightest of them by
+  // much, so that edges get no halo.
+  if (SHARPNESS > 0.0) {
+    let average = 0.25 * (lumaTopLeft + lumaTopRight + lumaBottomLeft + lumaBottomRight);
+    let luma = luminance(color);
+    let wanted = clamp(luma + SHARPNESS * (luma - average), darkest - 0.02, brightest + 0.02);
+    color *= max(wanted, 0.0) / max(luma, 1e-3);
   }
 
   // Resolve the finest foam detail at the scale of the output.

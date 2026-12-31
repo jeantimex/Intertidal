@@ -17,7 +17,7 @@ import { Census, type Counts } from './sim/census';
 import { Gpu } from './core/gpu';
 import { MODES, Renderer } from './render/renderer';
 import { OpenSea, QUALITY, Sim, SOLVERS, type Kernels, type QualityName, type Solver } from './sim/sim';
-import { Pace, waterFrame } from './core/pace';
+import { FINE_SCALES, Pace, waterFrame } from './core/pace';
 import { Timer } from './core/timer';
 import { dayOf, settings, sunAt } from './settings';
 import { createPanel } from './ui/panel';
@@ -111,7 +111,10 @@ async function main(): Promise<void> {
   // left out.
 
   const query = new URLSearchParams(location.search);
-  const scene = query.get('scene') === 'cove' ? 'cove' : 'inlet';
+  // miniature.html is a page of its own, which names its scene. Those of the main page are chosen in the address.
+  const requestedScene = document.body.dataset.scene ?? query.get('scene') ?? '';
+  const scene = Object.hasOwn(SCENES, requestedScene) ? (requestedScene as keyof typeof SCENES) : 'inlet';
+  const isBlock = scene === 'miniature';
   const preset = SCENES[scene];
   preset.tune?.(settings);
   const diagnostics = query.get('stats') === '1';
@@ -138,25 +141,27 @@ async function main(): Promise<void> {
   // -------------------------------------------------------------------------------------------------------------------
   // The parts of the app, and its state
 
-  const camera = new Camera(preset.framing);
+  // The whole block should be in the picture, so a screen narrower than 5:4 steps back.
+  const stepBack = isBlock ? Math.max(1, (1.25 * innerHeight) / innerWidth) : 1;
+  const camera = new Camera({ ...preset.framing, distance: preset.framing.distance * stepBack }, preset.limits);
   const timer = new Timer(gpu, 4); // simulation step, surface, picture without its rock, rock
-  const pace = new Pace();
+  const pace = isBlock && !phone ? new Pace(FINE_SCALES, FINE_SCALES.indexOf(1)) : new Pace();
   const census = new Census(gpu);
   // Both queue their shaders here and are waited for only where they are needed.
   const renderer = new Renderer(gpu, format, preset.terrain);
-  const compilingSim = Sim.compile(gpu);
+  const compilingSim = Sim.compile(gpu, preset.terrain);
   /** Shaders of each solver, from the moment it is first chosen. */
   const compilingSolvers: Partial<Record<Solver, Promise<Kernels>>> = {};
   // The first impact happens during warmup. Queue whitewater with the liquid
   // solver so even a cold shader cache produces foam from the first step.
   const compileSolver = (name: Solver) =>
     (compilingSolvers[name] ??= Promise.all([
-      Sim.compileSolver(gpu, name, scene === 'cove'),
-      Sim.compileWhitewater(gpu, name, scene === 'cove'),
+      Sim.compileSolver(gpu, name, preset.terrain),
+      Sim.compileWhitewater(gpu, name, preset.terrain),
     ]).then(([liquid, foam]) => ({ ...liquid, ...foam })));
 
   const compilingFirst = compileSolver(solver);
-  const compilingSurface = Sim.compileSurface(gpu);
+  const compilingSurface = Sim.compileSurface(gpu, preset.terrain);
   const drawingFoam = renderer.compiled.then(() => renderer.addWhitewater());
 
   // The ring follows the shaders until all are ready. When that takes a while, a line of text explains the wait.
@@ -210,10 +215,7 @@ async function main(): Promise<void> {
         sim.step();
       }
       if (!preparing) {
-        showLoading(
-          scene === 'cove' ? 'Filling the cove' : 'Filling the inlet',
-          progressFrom + ((1 - progressFrom) * sim.steps) / totalSteps,
-        );
+        showLoading(preset.filling, progressFrom + ((1 - progressFrom) * sim.steps) / totalSteps);
       }
       // Queue completion already yields to the browser. Waiting for a repaint as well costs up to a frame per batch.
       await gpu.device.queue.onSubmittedWorkDone();
@@ -808,7 +810,8 @@ async function main(): Promise<void> {
     lastFrame = now;
     if (!ready) {
       if (loadId === 1 && previewAvailable && now >= previewAfter && !statusScreen.classList.contains('error')) {
-        if (!preview && preparing) {
+        // The preview is an open sea, and a block cut out of the world has none.
+        if (!preview && preparing && !isBlock) {
           preview = startPreview();
         }
         preview?.frame(now);

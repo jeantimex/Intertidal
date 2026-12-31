@@ -12,7 +12,7 @@
  */
 
 import { clamp } from './core/math';
-import { SCENES, sceneQuality } from './scene';
+import { SCENES, sceneQuality, type Scene, type SceneName } from './scene';
 import { Camera } from './render/camera';
 import { Census, type Counts } from './sim/census';
 import { Gpu } from './core/gpu';
@@ -63,6 +63,45 @@ const MOST_PIXEL_RATIO = 2;
 // Page elements and loading screen
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The scene, from the address. It comes first, so that the loading screen shows the right picture at once.
+
+const requestedScene = new URLSearchParams(location.search).get('scene') ?? '';
+const sceneName = Object.hasOwn(SCENES, requestedScene) ? (requestedScene as SceneName) : 'inlet';
+const scene: Scene = SCENES[sceneName];
+document.querySelector<HTMLImageElement>('.backdrop')!.src = scene.picture;
+
+const KEPT_BETWEEN_SCENES = ['solver', 'detail', 'quality', 'resolution', 'stats'];
+
+/** Links to all scenes at the bottom of the screen. The choice of solver and detail comes along; the rest starts afresh. */
+const showSceneLinks = () => {
+  const links = document.createElement('nav');
+  links.id = 'scenes';
+  links.setAttribute('aria-label', 'Scene');
+  for (const [name, { name: label }] of Object.entries(SCENES)) {
+    const link = document.createElement('a');
+    link.textContent = label;
+    if (name === sceneName) {
+      link.setAttribute('aria-current', 'page');
+    }
+    // The address changes while the app runs, so it is read when the link is about to be used.
+    const update = () => {
+      const entries = [...new URLSearchParams(location.search)];
+      const kept = new URLSearchParams(entries.filter(([key]) => KEPT_BETWEEN_SCENES.includes(key)));
+      if (name !== 'inlet') {
+        kept.set('scene', name);
+      }
+      link.href = `./${kept.size ? `?${kept}` : ''}`;
+    };
+    update();
+    link.addEventListener('pointerenter', update);
+    link.addEventListener('focus', update);
+    links.append(link);
+  }
+  document.body.append(links);
+};
+showSceneLinks();
 const canvas = $<HTMLCanvasElement>('view');
 const statusScreen = $('status');
 const loadingRing = $('bar');
@@ -112,12 +151,7 @@ async function main(): Promise<void> {
   // left out.
 
   const query = new URLSearchParams(location.search);
-  // miniature.html is a page of its own, which names its scene. Those of the main page are chosen in the address.
-  const requestedScene = document.body.dataset.scene ?? query.get('scene') ?? '';
-  const scene = Object.hasOwn(SCENES, requestedScene) ? (requestedScene as keyof typeof SCENES) : 'inlet';
-  const isBlock = scene === 'miniature';
-  const preset = SCENES[scene];
-  preset.tune?.(settings);
+  scene.tune?.(settings);
   const diagnostics = query.get('stats') === '1';
   const requestedDetail = (query.get('detail') ?? query.get('quality') ?? '').toLowerCase(); // `quality` is the old name
   let quality: QualityName = Object.hasOwn(QUALITY, requestedDetail)
@@ -143,26 +177,26 @@ async function main(): Promise<void> {
   // The parts of the app, and its state
 
   // The whole block should be in the picture, so a screen narrower than 5:4 steps back.
-  const stepBack = isBlock ? Math.max(1, (1.25 * innerHeight) / innerWidth) : 1;
-  const camera = new Camera({ ...preset.framing, distance: preset.framing.distance * stepBack }, preset.limits);
+  const stepBack = scene.isBlock ? Math.max(1, (1.25 * innerHeight) / innerWidth) : 1;
+  const camera = new Camera({ ...scene.framing, distance: scene.framing.distance * stepBack }, scene.limits);
   const timer = new Timer(gpu, 4); // simulation step, surface, picture without its rock, rock
-  const pace = isBlock && !phone ? new Pace(FINE_SCALES, FINE_SCALES.indexOf(1)) : new Pace();
+  const pace = scene.isBlock && !phone ? new Pace(FINE_SCALES, FINE_SCALES.indexOf(1)) : new Pace();
   const census = new Census(gpu);
   // Both queue their shaders here and are waited for only where they are needed.
-  const renderer = new Renderer(gpu, format, preset.terrain);
-  const compilingSim = Sim.compile(gpu, preset.terrain);
+  const renderer = new Renderer(gpu, format, scene);
+  const compilingSim = Sim.compile(gpu, scene);
   /** Shaders of each solver, from the moment it is first chosen. */
   const compilingSolvers: Partial<Record<Solver, Promise<Kernels>>> = {};
   // The first impact happens during warmup. Queue whitewater with the liquid
   // solver so even a cold shader cache produces foam from the first step.
   const compileSolver = (name: Solver) =>
     (compilingSolvers[name] ??= Promise.all([
-      Sim.compileSolver(gpu, name, preset.terrain),
-      Sim.compileWhitewater(gpu, name, preset.terrain),
+      Sim.compileSolver(gpu, name, scene),
+      Sim.compileWhitewater(gpu, name, scene),
     ]).then(([liquid, foam]) => ({ ...liquid, ...foam })));
 
   const compilingFirst = compileSolver(solver);
-  const compilingSurface = Sim.compileSurface(gpu, preset.terrain);
+  const compilingSurface = Sim.compileSurface(gpu, scene);
   const drawingFoam = renderer.compiled.then(() => renderer.addWhitewater());
 
   // The ring follows the shaders until all are ready. When that takes a while, a line of text explains the wait.
@@ -210,13 +244,13 @@ async function main(): Promise<void> {
 
   /** Run the simulation up to the first surge, then show it. `progressFrom` is what the ring already shows. */
   const fillInlet = async (id: number, progressFrom = 0) => {
-    const totalSteps = Math.round(preset.warmup(sim.solver) / sim.quality.dt);
+    const totalSteps = Math.round(scene.warmup(sim.solver) / sim.quality.dt);
     while (sim.steps < totalSteps && id === loadId) {
       for (let i = 0; i < WARMUP_BATCH; i++) {
         sim.step();
       }
       if (!preparing) {
-        showLoading(preset.filling, progressFrom + ((1 - progressFrom) * sim.steps) / totalSteps);
+        showLoading(scene.filling, progressFrom + ((1 - progressFrom) * sim.steps) / totalSteps);
       }
       // Queue completion already yields to the browser. Waiting for a repaint as well costs up to a frame per batch.
       await gpu.device.queue.onSubmittedWorkDone();
@@ -285,11 +319,7 @@ async function main(): Promise<void> {
 
   const panel = createPanel({
     views: MODES,
-    scene,
-    setScene: (value) => {
-      rememberInAddress('scene', value, 'inlet');
-      location.reload();
-    },
+    hasCaustics: !!scene.isCloseUp,
     detail: quality,
     resolution,
     solver,
@@ -433,7 +463,7 @@ async function main(): Promise<void> {
   // -------------------------------------------------------------------------------------------------------------------
   // The light switch of the miniature. In the dark the lamp of the lighthouse shows.
 
-  let lightsOn = !isBlock || query.get('light') !== 'off';
+  let lightsOn = !scene.isBlock || query.get('light') !== 'off';
   settings.light.night = lightsOn ? 0 : 1;
   const lightSwitch = document.createElement('button');
   const showLightSwitch = () => {
@@ -445,7 +475,7 @@ async function main(): Promise<void> {
     showLightSwitch();
     rememberInAddress('light', lightsOn ? 'on' : 'off', 'on');
   };
-  if (isBlock) {
+  if (scene.isBlock) {
     lightSwitch.id = 'lights';
     lightSwitch.type = 'button';
     lightSwitch.setAttribute('aria-label', 'Room lights');
@@ -485,7 +515,7 @@ async function main(): Promise<void> {
       panel.toggle();
     } else if (event.key === 'Escape') {
       panel.toggle(false);
-    } else if (event.key === 'l' && isBlock) {
+    } else if (event.key === 'l' && scene.isBlock) {
       switchLights();
     } else if (event.key === 'h') {
       document.body.classList.toggle('bare');
@@ -843,7 +873,7 @@ async function main(): Promise<void> {
     if (!ready) {
       if (loadId === 1 && previewAvailable && now >= previewAfter && !statusScreen.classList.contains('error')) {
         // The preview is an open sea, and a block cut out of the world has none.
-        if (!preview && preparing && !isBlock) {
+        if (!preview && preparing && !scene.isBlock) {
           preview = startPreview();
         }
         preview?.frame(now);

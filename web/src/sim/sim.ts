@@ -119,10 +119,13 @@ const CALM_COURANT = 0.6;
 const CALM_WAVE_SPEED = 1.085;
 
 /** Width in metres of the strip along the open sides that is cut off a block. Same as in diorama/plot.wgsl. */
-const blockCut = (terrain: Scene['terrain']) => (terrain === 'headland' ? 0.06 : 0);
+const blockCut = (scene: Scene) => (scene.isBlock ? 0.06 : 0);
+
+/** Shader file with the region that the rock volume covers. */
+export const rockBox = (scene: Scene) => (scene.isBlock ? 'blockbox' : 'rockbox');
 
 /** Shader files for the open sea. The miniature also has waves that run back out. */
-export const seaFiles = (terrain: Scene['terrain']) => ['waves', terrain === 'headland' ? 'outgoing' : 'noutgoing'];
+export const seaFiles = (scene: Scene) => ['waves', scene.isBlock ? 'outgoing' : 'noutgoing'];
 
 /** Steps for which outgoing waves are remembered. Same value as in outgoing.wgsl. */
 const OUTGOING_ROWS = 256;
@@ -549,19 +552,17 @@ export class Sim {
    * Compile the kernels that every solver needs. A kernel is a list of shader files joined together, and the name of the
    * function to start. They do not depend on the level of detail, so once is enough.
    */
-  static async compile(gpu: Gpu, terrain: Scene['terrain']): Promise<Kernels> {
+  static async compile(gpu: Gpu, scene: Scene): Promise<Kernels> {
     const compile = compilerFor(gpu);
-    const box = terrain === 'headland' ? 'blockbox' : 'rockbox';
-    const shore = { terrain: '', cove: '', bay: 'bayshore', headland: 'sandbar' }[terrain];
 
     return collect({
       // Rock, once at the start
-      sampleRock: compile([box, 'solidgrid'], 'sample_field'),
+      sampleRock: compile([rockBox(scene), 'solidgrid'], 'sample_field'),
       smoothRock: compile(['solidblur'], 'blur'),
       openFaces: compile(['solidface'], 'faces'),
 
       // Emptying the inlet
-      clearParticles: compile([...seaFiles(terrain), 'seed'], 'reset'),
+      clearParticles: compile([...seaFiles(scene), 'seed'], 'reset'),
 
       // The liquid on the grid
       wipeTiles: compile(['tile', 'wipe']),
@@ -569,22 +570,22 @@ export class Sim {
       fillLevels: compile(['tile', 'fill']),
       waterLevel: compile(['waves', 'level']),
       calmSea: compile(['waves', 'calmsea']),
-      ...(terrain === 'headland' && { backwash: compile(['waves', 'backwash']) }),
+      ...(scene.isBlock && { backwash: compile(['waves', 'backwash']) }),
 
       // Wetness, and later bubbles
       volume: compile(['volume']),
       // Sand stirred up by the waves
-      ...(shore && { silt: compile(['solid', 'gather', shore, 'silt']) }),
+      ...(scene.beach && { silt: compile(['solid', 'gather', scene.beach, 'silt']) }),
     });
   }
 
   /** These passes are only needed after the last warmup step. */
-  static compileSurface(gpu: Gpu, terrain: Scene['terrain']): Promise<Kernels> {
+  static compileSurface(gpu: Gpu, scene: Scene): Promise<Kernels> {
     const compile = compilerFor(gpu);
     const smoothing = ['block', gpu.directSurface ? 'surfstore' : 'surfpack', 'surfblur'];
     return collect({
       listBlocks: compile(['blocks']),
-      resolve: compile([...seaFiles(terrain), 'block', 'calmheight', 'resolve'], 'main', { CUT: blockCut(terrain) }),
+      resolve: compile([...seaFiles(scene), 'block', 'calmheight', 'resolve'], 'main', { CUT: blockCut(scene) }),
       smoothSurface: compile(smoothing, 'blur'),
       storeSurface: compile(smoothing, 'blur_and_store'),
       occupancy: compile(['occupancy']),
@@ -592,16 +593,15 @@ export class Sim {
   }
 
   /** Compile foam, spray and bubbles before the first liquid step. */
-  static async compileWhitewater(gpu: Gpu, solver: Solver, terrain: Scene['terrain']): Promise<Kernels> {
+  static async compileWhitewater(gpu: Gpu, solver: Solver, scene: Scene): Promise<Kernels> {
     const compile = compilerFor(gpu);
-    const cove = terrain === 'cove';
-    const cut = { CUT: blockCut(terrain) };
+    const cove = !!scene.isCloseUp;
+    const cut = { CUT: blockCut(scene) };
     const move = ['solid', 'gather', 'diffuse'];
     // Shorten airborne arcs during half-speed playback without speeding up the sea.
     const flight = { FLIGHT_RATE: cove ? 1.55 : 1 };
     const foam = { COVE_FOAM: Number(cove) };
-    // Seen from as far as the miniature, foam is a net of fine threads.
-    const threads = terrain === 'headland' && { FILAMENTS: 1 };
+    const threads = scene.hasThreads && { FILAMENTS: 1 };
     return collect({
       emit: compile(['waves', 'droplet', 'threads', 'seathreads', 'emit'], 'main', {
         ...foam,
@@ -647,10 +647,10 @@ export class Sim {
    * Compile the kernels that only one solver needs. Done when it is first chosen: on a first visit every shader can cost
    * half a second, so nobody should wait for those of the other solver.
    */
-  static async compileSolver(gpu: Gpu, solver: Solver, terrain: Scene['terrain']): Promise<Kernels> {
+  static async compileSolver(gpu: Gpu, solver: Solver, scene: Scene): Promise<Kernels> {
     const compile = compilerFor(gpu);
-    const cove = terrain === 'cove';
-    const sea = seaFiles(terrain);
+    const cove = !!scene.isCloseUp;
+    const sea = seaFiles(scene);
 
     if (solver !== 'sph') {
       // Overrides must exist in the shader, so they are only named where they do.
@@ -692,7 +692,7 @@ export class Sim {
         pressureSweep: compile(['matrixlists', 'sor']),
         applyPressure: compile(['tile', 'freesurface', 'project']),
         gridToParticles: compile([...sea, 'solid', 'gather', 'g2p'], 'main', {
-          SOAK: terrain === 'bay' || terrain === 'headland' ? 3.5 : 0,
+          SOAK: scene.beach ? 3.5 : 0,
         }),
 
         splat: compile(['splat']),

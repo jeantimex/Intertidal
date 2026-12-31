@@ -50,6 +50,7 @@ This is a simulation made to look right in real time, not an engineering tool. K
 
 | Step | File |
 |---|---|
+| The scenes and what makes them different | [`scene.ts`](../web/src/scene.ts) |
 | Order of all passes | [`sim/sim.ts`](../web/src/sim/sim.ts) |
 | Shared parameters, noise, particle layouts, grid lookup | [`shared/common.wgsl`](../web/src/shaders/shared/common.wgsl), [`shared/records.wgsl`](../web/src/shaders/shared/records.wgsl), [`shared/grid.wgsl`](../web/src/shaders/shared/grid.wgsl) |
 | Particles to grid | [`solver/p2g.wgsl`](../web/src/shaders/solver/p2g.wgsl) |

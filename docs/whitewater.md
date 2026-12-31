@@ -111,6 +111,8 @@ Every life between the shortest and 9 is equally likely. With one fixed lifetime
 
 **Foam from the open sea.** Inside the wave band of [section 5](waves.md#5-making-waves) the rule above is switched off. There a second, much simpler source lets foam drift in from outside the box, in a lacy pattern made from noise. With small waves it also lays down some old foam: threads along the borders of slowly wandering cells about 10 cm wide (Worley 1996), and small islands, 1 to 3 cm wide, in the open holes between them ([`threads.wgsl`](../web/src/shaders/whitewater/threads.wgsl)). The smaller the waves, the fewer places have any, and without waves both sources are shut. Foam is what waves leave behind.
 
+In the lighthouse scene foam gathers in fine threads instead of rafts. [Its own page](lighthouse.md) explains how, and which settings shape them.
+
 **Storage.** New particles go into a ring buffer and replace the oldest. There is no list of free slots to manage.
 
 ### 6.3 Spray

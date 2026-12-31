@@ -24,11 +24,12 @@ Vite prints a local URL. For a production preview, run `npm run build` followed 
 | 1 through 5 | Beauty, Clay, Particles, Wetness and Mesh |
 | Drag the divider | Compare a view with Beauty. Double-click to centre it. |
 | Space / R / C | Pause or resume / restart / reset the camera |
+| L | Lights on or off, in Lighthouse |
 | S / H | Toggle settings / hide or show the interface |
 
-Under **Simulation**, choose **Inlet** or **Cove**. Changing scenes reloads the page. Double-click a setting label to restore its default.
+Choose **Inlet**, **Cove** or **Lighthouse** at the bottom of the screen. Changing scenes reloads the page and keeps the solver, detail and resolution. The settings panel is about the water. Double-click a setting label to restore its default.
 
-Links can open a particular configuration. Try [Cove in Clay](https://jeantimex.github.io/Intertidal/?scene=cove&view=clay) or [Inlet with SPH](https://jeantimex.github.io/Intertidal/?solver=sph&detail=medium). The solver values are `adaptive`, `apic` and `sph`. Use `resolution=100` for native rendering.
+Links can open a particular configuration. Try [Cove in Clay](https://jeantimex.github.io/Intertidal/?scene=cove&view=clay) [Inlet with SPH](https://jeantimex.github.io/Intertidal/?solver=sph&detail=medium) or [Lighthouse at night](https://jeantimex.github.io/Intertidal/?scene=lighthouse&light=off). The solver values are `adaptive`, `apic` and `sph`. Use `resolution=100` for native rendering.
 
 ## Loading and frame rate
 

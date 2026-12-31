@@ -27,9 +27,7 @@ const slimShaders = () => ({
 });
 
 // Relative addresses, so that the same build works at the root of a local server and in /Intertidal/ on GitHub Pages.
-// Two pages: the simulation and the miniature.
 export default defineConfig({
   base: './',
   plugins: [slimShaders()],
-  build: { rollupOptions: { input: ['index.html', 'miniature.html'] } },
 });

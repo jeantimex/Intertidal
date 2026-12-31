@@ -1,7 +1,7 @@
 /*
  * The rock as a volume of distances, computed once on the GPU when the page loads.
  *
- * The rock formula (terrain.wgsl, cove.wgsl, bay.wgsl or headland.wgsl) is far too slow to evaluate along every ray.
+ * The rock formula (terrain.wgsl, cove.wgsl or headland.wgsl) is far too slow to evaluate along every ray.
  * It is therefore sampled into a 3D texture. Each voxel holds the distance to the nearest rock surface, negative inside
  * rock, which lets a ray take large steps through empty space without ever passing through a wall.
  *
@@ -45,26 +45,20 @@ export class RockVolume {
   /** Starts compiling right away. `bake` waits for it. */
   constructor(
     private readonly gpu: Gpu,
-    private readonly terrain: Scene['terrain'],
+    private readonly scene: Scene,
   ) {
-    this.kernels = RockVolume.compile(gpu, terrain);
+    this.kernels = RockVolume.compile(gpu, scene);
   }
 
-  private static async compile(gpu: Gpu, terrain: Scene['terrain']) {
-    const helpers = {
-      terrain: [],
-      cove: ['pebbles'],
-      bay: ['bayshore', 'stones'],
-      headland: ['plot', 'sandbar', 'stones'],
-    }[terrain];
-    const shape = ['common', ...helpers, terrain, 'slab', 'bake'];
+  private static async compile(gpu: Gpu, scene: Scene) {
+    const shape = ['common', ...scene.rock, 'slab', 'bake'];
     const clearance = ['slab', 'clearance'];
     // A small one goes first: Gpu.enqueue judges the driver by it.
     const [seed, ground, field, settle, spread, limit] = await Promise.all([
       gpu.compute(clearance, 'seed'),
       gpu.compute(shape, 'ground'),
       gpu.compute(shape, 'rock'),
-      gpu.compute(shape, 'settle', { OVERHANGS: Number(terrain === 'headland') }),
+      gpu.compute(shape, 'settle', { OVERHANGS: Number(!!scene.isBlock) }),
       gpu.compute(clearance, 'spread'),
       gpu.compute(clearance, 'limit'),
     ]);
@@ -108,7 +102,7 @@ export class RockVolume {
 
     // The uniform, laid out like `Slab`: origin, voxel size, size in voxels, first slice of this slab.
     const slabBytes = new ArrayBuffer(32);
-    new Float32Array(slabBytes).set([...(this.terrain === 'headland' ? BLOCK_ORIGIN : ROCK_ORIGIN), voxel]);
+    new Float32Array(slabBytes).set([...(this.scene.isBlock ? BLOCK_ORIGIN : ROCK_ORIGIN), voxel]);
     const slabInts = new Uint32Array(slabBytes);
     slabInts.set([width, height, depth], 4);
 

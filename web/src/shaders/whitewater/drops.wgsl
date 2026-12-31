@@ -34,6 +34,9 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   let random = hash1(drop.id ^ 77u);
   let trueRadius = drop.radius * view.dropScale * pixelsPerMetre * (0.45 + 0.75 * random * random);
   let radius = max(trueRadius, 0.5);
+  if (is_off_block(drop.position)) {
+    return VertexOut();
+  }
 
   // Match the shutter to the faster flight in Cove.
   let motion =

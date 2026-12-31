@@ -113,6 +113,24 @@ fn view_beauty(s: Surf) -> vec3f {
   // 1 where the water is only a film on a beach.
   let onSand = sand_film(s.position);
 
+  // The turning lamp. It moves all the time, so it cannot be part of the kept picture of the rock. The table lies behind
+  // everything that the earlier passes know.
+  var visible = s.distance;
+  var lamp = vec3f(0);
+  if (DIORAMA && view.night > 0.0) {
+    var normal = vec3f(0, 0, 1);
+    if (s.isWater) {
+      normal = s.normal;
+    } else if (s.isNear) {
+      normal = rock_normal(s.position, 0.007);
+    } else {
+      visible = table_hit(view.eye, s.rayDirection);
+    }
+    if (visible < 1e3) {
+      lamp = lantern_light(view.eye + s.rayDirection * visible, normal);
+    }
+  }
+
   // ---- How thick the foam is ----
 
   // Fine foam is itself made of tiny bubbles, with thin gaps between them. Inside a thick raft they matter less.
@@ -148,18 +166,46 @@ fn view_beauty(s: Surf) -> vec3f {
           s.distance,
           fract(52.98 * fract(dot(s.fragCoord, vec2f(0.0671, 0.00584)))),
         );
+      if (DIORAMA) {
+        let toLamp = normalize(LAMP - s.position);
+        let glint = ggx(s.normal, -s.rayDirection, toLamp, 0.16) * schlick(dot(s.normal, -s.rayDirection), 0.02);
+        color += lamp * (view.scatter / view.absorb * 0.55 + min(glint * 1.5, 1.2));
+      }
     }
   } else {
     // Blend dry and wet rock by the wetness just in front of it. The offset in alpha makes wet patches ragged.
-    let dry = textureLoad(dryTexture, s.pixel, 0).rgb;
+    let kept = textureLoad(dryTexture, s.pixel, 0);
+    let dry = kept.rgb;
     let wet = textureLoad(wetTexture, s.pixel, 0);
     var wetness = 0.0;
+    var film = 0.0;
     if (s.isNear) {
-      wetness = smooth_ramp(0.12, 0.55, volume_at(s.position - s.rayDirection * 0.008).g + wet.a);
+      let stored = volume_at(s.position - s.rayDirection * 0.008).g;
+      wetness = smooth_ramp(0.12, 0.55, stored + wet.a);
+      if (DIORAMA && sand_share(s.position) > 0.5) {
+        // Time since the last wave, in seconds. The sand dries in patches, and from the top down: near the sea, water rises
+        // from below and keeps it damp.
+        let sinceWave = -9.0 * log(max(stored, 1e-3));
+        let drying = sinceWave * mix(0.22, 1.0, smooth_ramp(0.37, 0.47, s.position.z)) + 7.0 * wet.a;
+        // The cut sides of the block stay dry.
+        let onTop = smooth_ramp(0.012, 0.004, sand_height(s.position.xy) - s.position.z);
+        wetness = 0.96 * smooth_ramp(6.2, 0.8, drying) * onTop;
+        film = smooth_ramp(3.2, 0.2, sinceWave) * onTop;
+      }
     }
     color = mix(dry, wet.rgb, wetness);
+    if (film > 0.0) {
+      // Right after a wave, water still stands between the grains and mirrors the room.
+      let level = normalize(rock_normal(s.position, 0.02) + 0.05 * noise(s.position * 60.0));
+      color += surroundings(reflect(s.rayDirection, level)) * (film * 0.9 * schlick(-dot(level, s.rayDirection), 0.03));
+    }
     if (DIORAMA && !s.isNear) {
       color = mirror_table(s.rayDirection, dry);
+    }
+    if (DIORAMA) {
+      // The colour of the surface is that of the kept picture without the tint of the light in the room.
+      let tone = dry / max(view.skyLight, vec3f(0.01));
+      color += lamp * kept.a * (1.0 - 0.45 * wetness) * tone / max(dot(tone, vec3f(0.3, 0.6, 0.1)), 1e-4);
     }
   }
 
@@ -191,8 +237,8 @@ fn view_beauty(s: Surf) -> vec3f {
     if (DIORAMA) {
       // Fine foam is white all through. Only a thin veil lets the water show.
       let relief = clamp(0.62 + 0.55 * (foam_height(s.pixel) - 0.0020) / 0.0050, 0.55, 1.12);
-      let threads = foam_tint(1.0) * light_on_threads(sheetNormal, sunVisibility) * (0.88 * relief);
-      return mix(color, threads, 0.96 * s.sheetOpacity) + lantern_beam(s.rayDirection, s.distance);
+      let threads = foam_tint(1.0) * (light_on_threads(sheetNormal, sunVisibility) + 0.8 * lamp) * (0.88 * relief);
+      return mix(color, threads, 0.96 * s.sheetOpacity) + lantern_beam(s.rayDirection, visible);
     }
     if (closeFilm) {
       return packed_foam(s, color, cove_foam(s, color, thickness, sunVisibility), white);
@@ -211,7 +257,7 @@ fn view_beauty(s: Surf) -> vec3f {
   // ---- Haze ----
 
   if (DIORAMA) {
-    return color + lantern_beam(s.rayDirection, s.distance);
+    return color + lantern_beam(s.rayDirection, visible);
   }
 
   // Beyond 3 m the open sea fades into the colour of the horizon.

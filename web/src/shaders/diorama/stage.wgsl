@@ -405,8 +405,8 @@ fn on_tower(p: vec3f) -> bool {
   return (atTower || atBeach) && buildings(p).x < 0.0008;
 }
 
-/// Light coming from a point on a building towards a ray that hits it.
-fn tower_color(p: vec3f, direction: vec3f) -> vec3f {
+/// Light coming from a point on a building towards a ray that hits it. Alpha: how much light it scatters back.
+fn tower_color(p: vec3f, direction: vec3f) -> vec4f {
   let q = p - TOWER_FOOT;
   let material = buildings(p).y;
   let onBeach = p.x > 0.8;
@@ -574,12 +574,20 @@ fn tower_color(p: vec3f, direction: vec3f) -> vec3f {
   // Canvas is thin. Its shadow test starts past it, and the light that falls on the far side shines through.
   let start = select(p + normal * 0.0025, p + view.sunDirection * 0.0055, material == CANVAS);
   let sun = vec3f(rock_shadow(start));
-  var color = lit_surface(normal, -direction, albedo, roughness, metal, sun, open) + glow;
+  // Lamps look brighter in the dark, as the eye opens up.
+  var color = lit_surface(normal, -direction, albedo, roughness, metal, sun, open) + glow * (1.0 + 0.6 * view.night);
+  color += albedo * 0.52 * window_light(p, normal);
   if (material == CANVAS) {
     color += albedo * albedo * view.sunColor * sun * (0.34 * max(-dot(normal, view.sunDirection), 0.0));
     color += albedo * albedo * fill_light(-normal) * 0.12;
   }
-  return color;
+  return vec4f(color, 0.52 * dot(albedo, vec3f(0.3, 0.6, 0.1)) * open);
+}
+
+/// Direction of one of the two beams of the turning lamp. The other points the opposite way.
+fn beam_axis() -> vec3f {
+  let angle = view.time * 0.9;
+  return normalize(vec3f(cos(angle), sin(angle), -0.05));
 }
 
 /// Light of the turning lamp in the hazy air, along a ray from the eye up to `maxDistance`.
@@ -587,8 +595,7 @@ fn tower_color(p: vec3f, direction: vec3f) -> vec3f {
 /// There are two beams, opposite each other. The brightest point of a thin beam on a ray is where the two come closest,
 /// so that one point stands for all of it.
 fn lantern_beam(direction: vec3f, maxDistance: f32) -> vec3f {
-  let angle = view.time * 0.9;
-  let axis = normalize(vec3f(cos(angle), sin(angle), -0.05));
+  let axis = beam_axis();
   let toLamp = LAMP - view.eye;
 
   // Closest points of two lines: `t` along the ray, `s` along the beam.
@@ -601,8 +608,60 @@ fn lantern_beam(direction: vec3f, maxDistance: f32) -> vec3f {
   }
 
   let gap = length(toLamp + axis * s - direction * t);
-  let width = 0.013 + 0.075 * abs(s);
+  let width = 0.013 + mix(0.075, 0.055, view.night) * abs(s);
   // The light spreads out with distance, but a ray that crosses the beam sideways sees less of it than one along it.
-  let strength = exp(-gap * gap / (width * width)) * exp(-1.6 * abs(s)) * smooth_ramp(0.0, 0.03, abs(s));
-  return vec3f(1.0, 0.78, 0.45) * (0.050 * strength / max(sqrt(across), 0.25));
+  let fade = exp(-mix(1.6, 0.75, view.night) * abs(s));
+  let strength = exp(-gap * gap / (width * width)) * fade * smooth_ramp(0.0, 0.03, abs(s));
+  return vec3f(1.0, 0.78, 0.45) * (mix(0.050, 0.12, view.night) * strength / max(sqrt(across), 0.25));
+}
+
+/// Light of the turning lamp on a surface at p with normal n, at night. By day it is lost in the light of the room.
+///
+/// The lens throws two narrow beams, but some of the light spills down from them, as a bright strip that sweeps over sea and land.
+fn lantern_light(p: vec3f, n: vec3f) -> vec3f {
+  let away = p - LAMP;
+  let distance = length(away);
+  if (view.night <= 0.0 || distance < 0.06) {
+    return vec3f(0);
+  }
+  let axis = beam_axis();
+  let ground = length(away.xy);
+  let sideways = abs(away.x * axis.y - away.y * axis.x) / length(axis.xy);
+  let width = 0.020 + 0.115 * ground;
+  let beam = exp(-sideways * sideways / (width * width)) * smooth_ramp(0.03, 0.16, ground);
+  let facing = clamp(0.12 - 0.88 * dot(n, away) / distance, 0.0, 1.0);
+  // Falls off with distance, but less than it should, as eyes adapt.
+  let strength = view.night * facing * beam * 2.3 / (0.35 + distance * distance);
+  if (strength < 0.004) {
+    return vec3f(0);
+  }
+
+  // Shadow of the rocks. The march ends short of the lantern, or the tower would hide its own light.
+  let start = p + n * 0.012;
+  let toLamp = LAMP - start;
+  let reach = length(toLamp);
+  let range = ray_box(start, safe_inverse(toLamp / reach), ROCK_ORIGIN + 0.004, ROCK_ORIGIN + ROCK_SIZE - 0.004);
+  var t = max(range.x, 0.004);
+  let end = min(range.y, reach - 0.05);
+  var lit = 1.0;
+  for (var i = 0; i < 40 && t < end; i++) {
+    let gap = rock_distance(start + toLamp / reach * t);
+    lit = min(lit, 0.5 + gap * 30.0 / max(t, 0.05));
+    if (lit <= 0.0) {
+      return vec3f(0);
+    }
+    t += clamp(gap * 0.85, 0.005, 0.15);
+  }
+  return vec3f(1.0, 0.74, 0.42) * (strength * lit);
+}
+
+/// Steady lamplight around the lighthouse at night: from the windows and the door of the cottage.
+fn window_light(p: vec3f, n: vec3f) -> vec3f {
+  let toWindow = TOWER_FOOT + vec3f(0.02, -0.09, 0.055) - p;
+  let square = dot(toWindow, toWindow);
+  return
+    vec3f(1.0, 0.56, 0.22) * (view.night
+      * 0.0052
+      * clamp(0.35 + 0.65 * dot(n, toWindow) / sqrt(square + 1e-6), 0.0, 1.0)
+      / (square + 0.004));
 }

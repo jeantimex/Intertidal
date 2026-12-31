@@ -42,8 +42,8 @@ fn wood_place(pixel: vec2f) -> vec2f {
   return place.yx / WOOD_SIZE;
 }
 
-/// What a ray sees that misses the miniature. `pixel` is where it starts on the screen.
-fn stage_backdrop(direction: vec3f, pixel: vec2f) -> vec3f {
+/// What a ray sees that misses the miniature. Alpha: how much light it scatters back. `pixel` is where it starts on the screen.
+fn stage_backdrop(direction: vec3f, pixel: vec2f) -> vec4f {
   let distance = table_hit(view.eye, direction);
   if (distance > 1e3) {
     // The lens is focused on the miniature.
@@ -54,7 +54,7 @@ fn stage_backdrop(direction: vec3f, pixel: vec2f) -> vec3f {
       let offset = 0.030 * sqrt((f32(i) + 0.5) / 24.0) * vec2f(cos(turn), sin(turn));
       blurred += room_light(normalize(direction + view.right * offset.x + view.up * offset.y), 0.14);
     }
-    return blurred / 24.0;
+    return vec4f(blurred / 24.0, 0.0);
   }
   let p = view.eye + direction * distance;
   let onTop = p.z > -0.0005;
@@ -88,5 +88,6 @@ fn stage_backdrop(direction: vec3f, pixel: vec2f) -> vec3f {
   let open = 1.0 - 0.50 * exp(-gap / 0.10) - 0.28 * exp(-gap / 0.50);
 
   let roughness = 0.40 + 0.16 * (detail.x - 0.53);
-  return lit_surface(normal, -direction, albedo, roughness, 0.0, light_past_block(p + normal * 0.002), open);
+  let color = lit_surface(normal, -direction, albedo, roughness, 0.0, light_past_block(p + normal * 0.002), open);
+  return vec4f(color, 0.52 * dot(albedo, vec3f(0.3, 0.6, 0.1)) * open);
 }

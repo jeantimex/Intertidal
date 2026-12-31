@@ -173,7 +173,7 @@ fn rock_albedo(p: vec3f, roughness: f32) -> vec3f {
 /// It leaves out shadows, occlusion, fine relief and highlights, which are hard to make out there anyway.
 fn rock_color_coarse(p: vec3f) -> vec3f {
   if (DIORAMA && on_tower(p)) {
-    return tower_color(p, -view.sunDirection);
+    return tower_color(p, -view.sunDirection).rgb;
   }
   let normal = rock_normal(p, 0.006);
 

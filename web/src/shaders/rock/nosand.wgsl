@@ -6,6 +6,10 @@ fn sand_share(p: vec3f) -> f32 {
   return 0.0;
 }
 
+fn sand_height(p: vec2f) -> f32 {
+  return 0.0;
+}
+
 fn sand_film(p: vec3f) -> f32 {
   return 0.0;
 }

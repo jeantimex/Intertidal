@@ -11,6 +11,7 @@
  *   3. draw if the scene changed or the rock still needs samples
  */
 
+import { clamp } from './core/math';
 import { SCENES, sceneQuality } from './scene';
 import { Camera } from './render/camera';
 import { Census, type Counts } from './sim/census';
@@ -430,6 +431,35 @@ async function main(): Promise<void> {
   };
 
   // -------------------------------------------------------------------------------------------------------------------
+  // The light switch of the miniature. In the dark the lamp of the lighthouse shows.
+
+  let lightsOn = !isBlock || query.get('light') !== 'off';
+  settings.light.night = lightsOn ? 0 : 1;
+  const lightSwitch = document.createElement('button');
+  const showLightSwitch = () => {
+    lightSwitch.title = lightsOn ? 'Turn off the lights (L)' : 'Turn on the lights (L)';
+    lightSwitch.setAttribute('aria-pressed', String(lightsOn));
+  };
+  const switchLights = () => {
+    lightsOn = !lightsOn;
+    showLightSwitch();
+    rememberInAddress('light', lightsOn ? 'on' : 'off', 'on');
+  };
+  if (isBlock) {
+    lightSwitch.id = 'lights';
+    lightSwitch.type = 'button';
+    lightSwitch.setAttribute('aria-label', 'Room lights');
+    lightSwitch.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M8.5 14.5a6 6 0 1 1 7 0c-.6.5-.9 1-.9 1.7H9.4c0-.7-.3-1.2-.9-1.7z"/></svg>';
+    lightSwitch.onclick = () => {
+      switchLights();
+      lightSwitch.blur(); // or Space would press it again instead of pausing
+    };
+    showLightSwitch();
+    document.body.append(lightSwitch);
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
   // Keyboard
 
   addEventListener('keydown', (event) => {
@@ -455,6 +485,8 @@ async function main(): Promise<void> {
       panel.toggle();
     } else if (event.key === 'Escape') {
       panel.toggle(false);
+    } else if (event.key === 'l' && isBlock) {
+      switchLights();
     } else if (event.key === 'h') {
       document.body.classList.toggle('bare');
     }
@@ -849,6 +881,13 @@ async function main(): Promise<void> {
     if (renderer.drifting && !paused) {
       timeOfDay = (timeOfDay + elapsed / DAY_LENGTH) % 1;
       Object.assign(settings.light, sunAt(timeOfDay));
+    }
+
+    // The lights fade within a second.
+    const { night } = settings.light;
+    const wantedNight = lightsOn ? 0 : 1;
+    if (night !== wantedNight) {
+      settings.light.night = clamp(night + Math.sign(wantedNight - night) * Math.min(elapsed, 0.1) * 1.3, 0, 1);
     }
 
     const waterChanged = steps > 0 || offset !== displayOffset;

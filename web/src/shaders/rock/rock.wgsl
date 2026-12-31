@@ -320,6 +320,8 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
   var dry = vec3f(0);
   var wet = vec3f(0);
   var wetnessOffset = 0.0;
+  // How much light the surface scatters back, for the lamp that shade.wgsl adds.
+  var paleness = 0.0;
   var clayShade = 0.13;
   var occlusion = 1.0;
   if (rayDistance < 1e3) {
@@ -408,11 +410,11 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
       albedo = mix(albedo, moss.rgb, moss.a);
       bare = 1.0 - moss.a;
     }
+    paleness = 0.52 * dot(albedo, vec3f(0.3, 0.6, 0.1)) * occlusion;
     let diffuseLight =
-      fill_light(grainNormal) * occlusion + view.sunColor * (max(
-        dot(grainNormal, view.sunDirection),
-        0.0,
-      ) * sunVisibility);
+      fill_light(grainNormal) * occlusion
+        + view.sunColor * (max(dot(grainNormal, view.sunDirection), 0.0) * sunVisibility)
+        + window_light(p, grainNormal) * occlusion;
     dry =
       albedo * 0.52 * diffuseLight + view.sunColor * (sunVisibility
         * ggx(grainNormal, toEye, view.sunDirection, 0.55)
@@ -424,7 +426,9 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     let filmNormal = normalize(normal * 0.2 + grainNormal * 0.8);
     let reflected = reflect(rayDirection, filmNormal);
     wet =
-      albedo * mix(0.22, 0.36, sand) * diffuseLight + surroundings(reflected) * (schlick(dot(filmNormal, toEye), 0.022)
+      albedo
+        * mix(vec3f(0.22), select(vec3f(0.36), vec3f(0.195, 0.162, 0.125), DIORAMA), sand)
+        * diffuseLight + surroundings(reflected) * (schlick(dot(filmNormal, toEye), 0.022)
         * occlusion
         * smooth_ramp(-0.25, 0.35, dot(reflected, normal))
         * 0.6);
@@ -491,7 +495,9 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     wetnessOffset = 0.22 * noise(p * 38.0) + 0.10 * noise(p * 120.0);
     let isBuilding = DIORAMA && on_tower(p);
     if (isBuilding) {
-      dry = tower_color(p, rayDirection);
+      let building = tower_color(p, rayDirection);
+      dry = building.rgb;
+      paleness = building.a;
       wet = dry;
       occlusion = 1.0;
     }
@@ -501,11 +507,13 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     clayShade = select(mix(0.165, 0.085, roughness), 0.24, isBuilding) * occlusion * clay_light(clayNormal);
   } else {
     // No rock here: the sky and the haze at the horizon.
-    dry = stage_backdrop(rayDirection, fragCoord.xy + view.jitter);
+    let backdrop = stage_backdrop(rayDirection, fragCoord.xy + view.jitter);
+    dry = backdrop.rgb;
+    paleness = backdrop.a;
     wet = dry;
   }
 
-  out.dry = vec4f(dry, 1);
+  out.dry = vec4f(dry, paleness);
   out.wet = vec4f(wet, wetnessOffset);
   out.misc = vec4f(clayShade, occlusion, select(0.0, 1.0, rayDistance < 1e3), 1);
   out.rayDistance = vec4f(rayDistance, 0, 0, 1);

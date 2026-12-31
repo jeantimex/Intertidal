@@ -12,7 +12,7 @@ import { clamp, DEGREE, smoothstep } from './core/math';
 
 export const DEFAULTS = {
   water: { color: '#1a8d9a', transparency: 1, ripples: 1, reflections: 1, caustics: 0 },
-  light: { direction: -25.8, height: 51.3, sun: 1, sky: 1 },
+  light: { direction: -25.8, height: 51.3, sun: 1, sky: 1, night: 0 },
   motion: { waves: 1, apic: 1, stiffness: 5, viscosity: 3 },
   emission: { amount: 1, openSea: 1, shear: 1, speed: 1 },
   foam: {
@@ -116,6 +116,10 @@ const DUSK_SHIFT = [0.1, -0.04, -0.12];
 /** The glow around a low sun. */
 const DUSK_GLOW = [1.5, 0.62, 0.22];
 
+/** With the room dark, what is left of the sun is the moon in the window, and little of the light from all around. */
+const MOONLIGHT = [0.085, 0.115, 0.18];
+const DARK_ROOM = [0.3, 0.38, 0.54];
+
 /** Air the sunlight crosses, relative to the sun overhead (Kasten and Young 1989). `height` in degrees. */
 const airMass = (height: number) => 1 / (Math.sin(height * DEGREE) + 0.50572 * (height + 6.07995) ** -1.6364);
 
@@ -152,15 +156,16 @@ export function lightBlock({ light }: Settings, caustics = false): number[] {
   // Like a camera or an eye, open up part of the way when the light is weak because of the hour, but not because of the
   // strength sliders.
   const exposure = Math.min((sceneBrightness(usualHeight) / Math.max(sceneBrightness(height), 1e-3)) ** 0.45, 2.2);
-  const sun = sunShare.map((value) => value * exposure);
-  const sky = skyShare.map((value) => value * exposure);
+  const dim = (value: number, dark: number) => value * exposure * dark ** light.night;
+  const sun = sunShare.map((value, i) => dim(value, MOONLIGHT[i]!));
+  const sky = skyShare.map((value, i) => dim(value, DARK_ROOM[i]!));
 
   // Zeros fill up each vector to four numbers, as WGSL lays them out.
   return [
     Math.sin(azimuth) * level,
     Math.cos(azimuth) * level,
     Math.sin(height * DEGREE),
-    0,
+    light.night,
     ...sun.map((value, i) => value * SUN_COLOR[i]!),
     0,
     ...sky,

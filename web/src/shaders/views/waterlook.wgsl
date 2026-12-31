@@ -318,7 +318,12 @@ fn shade_water(
   if (film > 0.0 && isRock[1]) {
     behindFactor = mix(behindFactor, vec3f(mix(1.0, 1.9, sunlit)), film * sand_share(seen[1]));
   }
-  let behind = (colors[1] + glimmer) * behindFactor + behindExtra;
+  var behind = (colors[1] + glimmer) * behindFactor + behindExtra;
+  if (DIORAMA) {
+    // Past the back edge of the block there may be no water to take a normal from. The result is then not a number, which would
+    // light up as a white patch. `max` turns it into 0.
+    behind = max(behind, vec3f(0));
+  }
 
   // ---- Light scattered inside the water ----
 

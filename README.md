@@ -54,4 +54,5 @@ Created by [Yong Su](https://github.com/jeantimex) and released under the [MIT l
 
 - Thanks to [Kyle McDonald](https://github.com/kylemcdonald) for [demonstrating direct writes to a 3D surface texture](https://github.com/kylemcdonald/Intertidal/tree/fast-ultra), which saves memory and speeds up surface reconstruction on supported GPUs.
 - The SPH solver builds on the approach in Sebastian Lague’s [Fluid-Sim](https://github.com/SebLague/Fluid-Sim) (MIT).
+- The room light [Lebombo](https://polyhaven.com/a/lebombo) and the wood [Oak Veneer 01](https://polyhaven.com/a/oak_veneer_01) of the lighthouse miniature are by [Poly Haven](https://polyhaven.com) (CC0).
 - [This simulation by @tuzuminami](https://x.com/tuzuminami/status/2136673791803543788) inspired the project. The [reading list](docs/reading.md) covers the research behind the methods.

@@ -690,6 +690,51 @@ svg {
   text-underline-offset: 3px;
 }
 
+/* Light switch of the miniature */
+#lights {
+  position: fixed;
+  z-index: 1;
+  right: 24px;
+  bottom: 20px;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(13 21 25 / 62%);
+  backdrop-filter: blur(30px) saturate(1.6);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%);
+  color: rgb(255 255 255 / 70%);
+  cursor: pointer;
+  transition:
+    color 0.4s,
+    background 0.3s;
+}
+
+#lights svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#lights:is(:hover, :focus-visible) {
+  background: rgb(38 54 60 / 72%);
+}
+
+#lights[aria-pressed='true'] {
+  color: #ffd98a;
+}
+
+.loading #lights {
+  display: none;
+}
+
 /* One line of help, until the first drag */
 #hint {
   position: fixed;
@@ -868,7 +913,7 @@ svg {
   cursor: none;
 }
 
-.bare :is(#census, #panel, #hint, #lite, #source) {
+.bare :is(#census, #panel, #hint, #lite, #source, #lights) {
   display: none;
 }
 

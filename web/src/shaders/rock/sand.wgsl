@@ -26,7 +26,8 @@ fn sand_albedo(p: vec3f) -> vec3f {
   // Under water the sand stays pale: the water colours it.
   let height = p.z + 0.010 * noise(p * vec3f(5.0, 5.0, 0.0) + 9.0);
   let damp = smooth_ramp(0.415, 0.385, height) * smooth_ramp(0.330, 0.352, height);
-  let surface = dry * mix(vec3f(1), vec3f(0.60, 0.54, 0.47), damp);
+  // The miniature keeps track of what the waves have wetted instead.
+  let surface = dry * mix(vec3f(1), vec3f(0.60, 0.54, 0.47), select(damp, 0.0, DIORAMA));
 
   let depth = sand_height(p.xy) - p.z;
   if (depth < 0.008) {

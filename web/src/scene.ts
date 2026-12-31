@@ -35,7 +35,7 @@ export const SCENES: Record<'inlet' | 'cove' | 'beach' | 'miniature', Scene> = {
     warmup: (solver) => (solver === 'sph' ? 3.1 : 2.6),
     tune(settings) {
       settings.water = { color: '#739caf', transparency: 1.27, ripples: 0.24, reflections: 1.25, caustics: 1 };
-      settings.light = { direction: -115, height: 48, sun: 1.2, sky: 0.95 };
+      settings.light = { ...settings.light, direction: -115, height: 48, sun: 1.2, sky: 0.95 };
       settings.motion.waves = 0.72;
       settings.emission.openSea = 0.62;
       settings.bubbles.brightness = 0.55;
@@ -77,7 +77,7 @@ export const SCENES: Record<'inlet' | 'cove' | 'beach' | 'miniature', Scene> = {
     warmup: () => 2.4,
     tune(settings) {
       settings.water = { color: '#1292f2', transparency: 1.32, ripples: 1.0, reflections: 1.2, caustics: 0.4 };
-      settings.light = { direction: 28, height: 43, sun: 1.35, sky: 1.0 };
+      settings.light = { ...settings.light, direction: 28, height: 43, sun: 1.35, sky: 1.0 };
       settings.motion.waves = 0.85;
       useBreakers();
       settings.foam.birthRate = 0; // no bubbles large enough to see

@@ -58,7 +58,12 @@ fn sprite(vertex: u32, instance: u32, points: bool) -> VertexOut {
   }
 
   // Off screen, with a margin for sprites that reach in from outside.
-  if (projected.z < 0.1 || any(projected.xy < vec2f(-40)) || any(projected.xy > view.resolution + 40.0)) {
+  if
+    (is_off_block(particle.position)
+      || projected.z < 0.1
+      || any(projected.xy < vec2f(-40))
+      || any(projected.xy > view.resolution + 40.0))
+  {
     return out;
   }
 

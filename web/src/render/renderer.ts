@@ -258,7 +258,7 @@ export class Renderer {
 
     const whitewater = [...BASE_FILES, 'records'];
     const bubbles = [...whitewater, 'grid', 'domesize', 'calmheight', 'pitsize'];
-    const constants = { COVE: Number(this.terrain === 'cove') };
+    const constants = { COVE: Number(this.terrain === 'cove'), BLOCK: Number(this.terrain === 'headland') };
     const sprite = { vs: 'vs', fs: 'fs', strip: true, vertexConstants: constants };
     // Fine threads need finer specks.
     const soft = { SOFT: this.terrain === 'headland' ? 1.7 : 2.6 };

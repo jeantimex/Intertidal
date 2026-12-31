@@ -42,17 +42,18 @@ var<private> BOULDERS: array<Boulder, 9> =
   );
 
 /// Middle of the stones that stand in the water and lie on the sand. The first three stand on the shelf, behind the line where waves break.
+/// Those on the beach reach well below the sand at their lowest side, or they would hover.
 var<private> STONES: array<vec3f, 11> =
   array(
     vec3f(1.10, 1.17, 0.31),
     vec3f(1.82, 1.13, 0.31),
     vec3f(0.84, 1.10, 0.24),
     vec3f(1.44, 1.10, 0.31),
-    vec3f(1.63, 1.21, 0.36),
-    vec3f(1.29, 1.27, 0.37),
-    vec3f(1.26, 1.44, 0.425),
-    vec3f(1.87, 1.36, 0.41),
-    vec3f(1.81, 1.43, 0.42),
+    vec3f(1.63, 1.21, 0.326),
+    vec3f(1.29, 1.27, 0.336),
+    vec3f(1.26, 1.44, 0.386),
+    vec3f(1.87, 1.36, 0.351),
+    vec3f(1.81, 1.43, 0.358),
     // Reefs that stay under water, far out
     vec3f(0.62, -0.52, 0.08),
     vec3f(1.42, -0.92, 0.06),
@@ -65,11 +66,11 @@ var<private> STONE_SIZES: array<vec3f, 11> =
     vec3f(0.085, 0.070, 0.175),
     vec3f(0.120, 0.095, 0.195),
     vec3f(0.135, 0.105, 0.175),
-    vec3f(0.070, 0.060, 0.100),
-    vec3f(0.050, 0.042, 0.050),
-    vec3f(0.060, 0.048, 0.045),
-    vec3f(0.075, 0.062, 0.060),
-    vec3f(0.032, 0.028, 0.028),
+    vec3f(0.070, 0.060, 0.134),
+    vec3f(0.050, 0.042, 0.084),
+    vec3f(0.060, 0.048, 0.084),
+    vec3f(0.075, 0.062, 0.119),
+    vec3f(0.032, 0.028, 0.036),
     vec3f(0.190, 0.130, 0.110),
     vec3f(0.150, 0.120, 0.090),
   );

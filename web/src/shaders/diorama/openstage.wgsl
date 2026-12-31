@@ -11,6 +11,7 @@ const WATER_FRONT = 0.0;
 const WATER_RIGHT = 0.0;
 const BLOCK_FRONT = 0.0;
 const BLOCK_LEFT = 0.0;
+const LAMP = vec3f(0);
 
 fn tower_hit(origin: vec3f, direction: vec3f, maxDistance: f32) -> f32 {
   return maxDistance;
@@ -24,8 +25,8 @@ fn on_tower(p: vec3f) -> bool {
   return false;
 }
 
-fn tower_color(p: vec3f, direction: vec3f) -> vec3f {
-  return vec3f(0);
+fn tower_color(p: vec3f, direction: vec3f) -> vec4f {
+  return vec4f(0);
 }
 
 fn table_hit(origin: vec3f, direction: vec3f) -> f32 {
@@ -41,5 +42,13 @@ fn fill_light(n: vec3f) -> vec3f {
 }
 
 fn lantern_beam(direction: vec3f, maxDistance: f32) -> vec3f {
+  return vec3f(0);
+}
+
+fn lantern_light(p: vec3f, n: vec3f) -> vec3f {
+  return vec3f(0);
+}
+
+fn window_light(p: vec3f, n: vec3f) -> vec3f {
   return vec3f(0);
 }

@@ -636,7 +636,7 @@ export class Sim {
               ...flight,
               WALL_ROOM: cove ? 0 : 1.5,
               // Loose specks go soon, so the water between threads is clear.
-              ...(threads && { ...threads, THIN_AGEING: 2.6, RAFT_AGEING: 0.6, PILE_AGEING: 0.3 }),
+              ...(threads && { ...threads, THIN_AGEING: 4, RAFT_AGEING: 1, PILE_AGEING: 0.45 }),
             }),
       listDrops: compile(['waves', 'compact'], 'liquid'),
       listWhitewater: compile(['waves', 'compact'], 'white', { ...flight, ...cut }),

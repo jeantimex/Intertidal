@@ -176,7 +176,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     if (FILAMENTS) {
       if
         (edge < 0.8
-          && r.x < 34.0 * waves * params.dt * perParticle * params.swell.w * params.seaFoam
+          && r.x < 20.0 * waves * params.dt * perParticle * params.swell.w * params.seaFoam
           && r.y < sea_threads(particle.position.xy))
       {
         create_whitewater(particle.position, 3.0 + 6.0 * r.z, motion.velocity, 1u, random);
@@ -285,7 +285,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3u) {
     if
       (r.y < 60.0 * breaking * (1.0 - smooth_ramp(2.0, 5.0, layers)) * waves * params.dt * perParticle * params.swell.w)
     {
-      create_whitewater(particle.position, 1.5 + 7.0 * r.z, motion.velocity, 1u, random ^ 0x5bd1u);
+      create_whitewater(particle.position, 1.0 + 5.0 * r.z, motion.velocity, 1u, random ^ 0x5bd1u);
     }
   }
 

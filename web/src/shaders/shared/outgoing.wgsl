@@ -18,8 +18,9 @@ const OUTGOING_ROWS = 256u;
 const OUTGOING_LINE = 0.20;
 
 fn outgoing_height(p: vec2f) -> f32 {
-  let away = OUTGOING_LINE - p.y;
-  if (params.gridSize.x == 0u || away < 0.0) {
+  // Further in, the difference on the line itself counts. Falling to 0 there would leave a step in the water.
+  let away = max(OUTGOING_LINE - p.y, 0.0);
+  if (params.gridSize.x == 0u) {
     return 0.0;
   }
   let waveSpeed = sqrt(9.81 * WAVE_DEPTH);

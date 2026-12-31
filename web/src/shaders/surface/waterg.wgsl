@@ -38,6 +38,15 @@ fn main(@builtin(position) pixel: vec4f) -> Out {
     n = sea_normal(hit.xy);
   } else {
     n = water_normal(hit);
+    if (DIORAMA && hit.y > WATER_FRONT) {
+      // The formula's surface is smoother than one made of particles. Go over from one to the other gently, wherever both agree on
+      // the height.
+      let agree = smooth_ramp(0.05, 0.02, abs(hit.z - sea_surface(hit.xy)));
+      let own = smooth_ramp(WATER_FRONT, WATER_FRONT + 0.24, hit.y);
+      if (own < 1.0 && agree > 0.0) {
+        n = normalize(mix(n, sea_normal(hit.xy), (1.0 - own) * agree));
+      }
+    }
   }
   if (DIORAMA) {
     // The whole block is far away on purpose, and seen from above, so its waves do not flicker. Where it is cut, water

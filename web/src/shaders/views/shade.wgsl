@@ -76,9 +76,13 @@ fn main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
 
   // Outside the simulated box there are no foam particles. Paint a drifting net of foam streaks instead. It matches
   // the foam that the simulation lets in from the open sea (`lace` in emit.wgsl), so the border does not show.
-  if (DIORAMA && isWater && !inside_box(position.xy)) {
-    if (all(cut_face(position) == vec3f(0))) {
-      opacity = max(opacity, open_threads(position.xy));
+  if (DIORAMA && isWater) {
+    // Both kinds of foam overlap for a few decimetres, where one fades out while the other fades in. Particles are born from
+    // the same net (emit.wgsl) and then drift away from it, so a sharp change would cut every thread in two.
+    let painted = smooth_ramp(WATER_FRONT + 0.42, WATER_FRONT + 0.10, position.y);
+    opacity *= smooth_ramp(WATER_FRONT + 0.02, WATER_FRONT + 0.24, position.y);
+    if (painted > 0.0 && all(cut_face(position) == vec3f(0))) {
+      opacity = max(opacity, painted * open_threads(position.xy) * smooth_ramp(0.2, 0.6, normal.z));
     }
   } else if (isWater && !inside_box(position.xy)) {
     // Drifts with the waves at 0.45 m/s and changes slowly over time.

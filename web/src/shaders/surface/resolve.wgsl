@@ -97,11 +97,12 @@ fn main(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_id) l
   if (CUT > 0.0) {
     let place = (vec3f(voxel) + 0.5) * params.voxel;
     let fromEdge = select(min(place.y, DOMAIN.x - place.x), place.y, has_breakers()) - CUT;
-    if (fromEdge < 0.07 && abs(place.z - SEA_LEVEL) < 0.24) {
+    if (fromEdge < 0.15 && abs(place.z - SEA_LEVEL) < 0.24) {
       let formula = 0.36 + (sea_surface(place.xy) - place.z) / 0.08;
-      // Up to there the particles are held to the formula (g2p.wgsl). The gentle fall of its density turns a difference in height into a slope instead of a step.
-      density = clamp(mix(formula, density, smooth_ramp(0.0, 0.065, fromEdge)), 0.0, 1.0);
-    } else if (fromEdge < 0.09 && place.z <= SEA_LEVEL - 0.24) {
+      // Near the edge the particles are held to the formula (g2p.wgsl). The gentle fall of its density turns what is left of a
+      // difference in height into a slope instead of a step.
+      density = clamp(mix(formula, density, smooth_ramp(0.0, 0.145, fromEdge)), 0.0, 1.0);
+    } else if (fromEdge < 0.17 && place.z <= SEA_LEVEL - 0.24) {
       density = 1.0;
     }
   }

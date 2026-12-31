@@ -85,10 +85,14 @@ fn sun_glitter(p: vec3f, normal: vec3f, toEye: vec3f, surfaceDistance: f32) -> f
     let flash = pow(0.5 + 0.5 * sin(view.time * (3.0 + 5.0 * c) + 6.2832 * d), 6.0);
     let share = select(1.0 - fract(level), fract(level), i == 1);
     light +=
-      share * flash * (0.25 + 1.5 * a * b) * smooth_ramp(1.3, 0.3, gap) * smooth_ramp(0.0, 0.03, chance * 0.07 - c * d);
+      share
+        * flash
+        * (0.25 + 1.5 * a * b)
+        * smooth_ramp(1.3, 0.3, gap)
+        * smooth_ramp(0.0, 0.02, chance * 0.028 - c * d);
   }
   // Seen close up the ripples themselves can be seen to shine, and only a few flashes are left.
-  let far = select(1.0, mix(0.18, 1.0, smooth_ramp(0.7, 2.4, surfaceDistance)), DIORAMA);
+  let far = select(1.0, mix(0.10, 1.0, smooth_ramp(0.9, 2.8, surfaceDistance)), DIORAMA);
   return (light * 5.0 + 0.016 * chance) * far;
 }
 
@@ -177,6 +181,10 @@ fn shade_water(
     {
       exitDistance = rockHit;
     }
+  }
+  // Particles are sparse right above the sand, which looks like a gap in the water. It is not one: the ray goes on to the bed.
+  if (DIORAMA && exitDistance < rockHit && rockHit - exitDistance < 0.07) {
+    exitDistance = rockHit;
   }
   // A film has no back: past its round edge lies nothing but the sand next to it.
   if (film > 0.3) {

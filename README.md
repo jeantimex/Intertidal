@@ -18,7 +18,7 @@ Turn off the lights in the room with **L**, and the lamp of the lighthouse sweep
 
 [![The lighthouse at night, its beam glittering on the water](docs/images/lighthouse-night.jpg)](https://jeantimex.github.io/Intertidal/?scene=lighthouse&light=off)
 
-Switch between the three scenes at the bottom of the screen. Drag to orbit and scroll or pinch to zoom. Right-drag or Shift-drag to stir the water. Press **Space** to freeze a wave, then try the five views. Drag the divider to compare each view with Beauty.
+Switch between the three scenes at the bottom of the screen. Drag to orbit. Release while moving to glide, or hold still before lifting to stop. Scroll or pinch to zoom. Right-drag or Shift-drag to stir the water. Press **Space** to freeze a wave, then try the five views. Drag the divider to compare each view with Beauty.
 
 | 1 · Beauty | 2 · Clay | 3 · Particles | 4 · Wetness | 5 · Mesh |
 |---|---|---|---|---|

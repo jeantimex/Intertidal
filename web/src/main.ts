@@ -567,6 +567,7 @@ async function main(): Promise<void> {
 
   canvas.oncontextmenu = (event) => event.preventDefault();
   canvas.onpointerdown = (event) => {
+    camera.beginDrag();
     canvas.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, event);
     stirring = event.button === 2 || event.shiftKey;
@@ -577,6 +578,7 @@ async function main(): Promise<void> {
     if (!previous) {
       return;
     }
+    pointers.set(event.pointerId, event);
     if (pointers.size === 2) {
       const other = [...pointers.values()].find((pointer) => pointer.pointerId !== event.pointerId)!;
       const gap = (pointer: PointerEvent) =>
@@ -584,18 +586,23 @@ async function main(): Promise<void> {
       camera.zoom(gap(previous) / Math.max(gap(event), 1));
     } else if (stirring) {
       stirWater(event);
-    } else {
-      camera.orbit(event.clientX - previous.clientX, event.clientY - previous.clientY);
+    } else if (pointers.size === 1) {
+      camera.drag(event.clientX - previous.clientX, event.clientY - previous.clientY, event.timeStamp);
     }
-    pointers.set(event.pointerId, event);
   };
-  canvas.onpointerup = canvas.onpointercancel = (event) => {
-    pointers.delete(event.pointerId);
+  const release = (event: PointerEvent) => {
+    if (!pointers.delete(event.pointerId)) {
+      return;
+    }
+    if (event.type === 'pointerup' && !stirring && pointers.size === 0) {
+      camera.releaseDrag(event.timeStamp);
+    }
     stirring = false;
     if (sim) {
       sim.stir.strength = 0;
     }
   };
+  canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = release;
   canvas.addEventListener(
     'wheel',
     (event) => {

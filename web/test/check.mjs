@@ -122,6 +122,8 @@ try {
     await page.mouse.move(300, 250);
     await page.mouse.down();
     await page.mouse.move(420, 280, { steps: 8 });
+    const held = await page.evaluate(() => Math.atan2(app.camera.right[1], app.camera.right[0]));
+    report(Math.abs(held + 0.48) < 1e-6, 'Preview drag', 'yaw before release ' + held);
     await page.mouse.up();
     await page.waitForFunction((x) => Math.abs(app.camera.eye[0] - x) > 0.1, {}, startX);
     const yaw = await page.evaluate(() => {
@@ -658,6 +660,25 @@ try {
     });
     report(crowded, 'SPH neighbours', 'cached start, stale mask, self density, short group and overflow viscosity');
   }
+  // Fixed event times keep release behaviour independent of the speed of the test machine.
+  const drag = await page.evaluate(() => {
+    const { camera } = app;
+    camera.home();
+    camera.update(10);
+    camera.beginDrag();
+    camera.drag(40, 0, 100);
+    const direct = Math.abs(camera.right[1] - Math.sin(-0.16)) < 1e-6;
+    const redraw = camera.update(1 / 60) && !camera.update(1 / 60);
+    camera.releaseDrag(110);
+    const glide = camera.update(1 / 60) && camera.right[1] < Math.sin(-0.16);
+    camera.beginDrag();
+    const stopped = !camera.update(1 / 60);
+    camera.drag(-20, 0, 200);
+    camera.update(1 / 60);
+    camera.releaseDrag(400);
+    return { direct, redraw, glide, stopped, held: !camera.update(1 / 60) };
+  });
+  report(Object.values(drag).every(Boolean), 'Camera drag', JSON.stringify(drag));
   report(errors.length === 0, 'Errors', errors[0] ?? 'none');
 } finally {
   await browser?.close();
